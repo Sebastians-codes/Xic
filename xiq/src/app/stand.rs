@@ -238,13 +238,40 @@ pub enum Walls {
     Bubbles,
     /// A pile, of which the top one is dealt.
     Deck,
+    /// On the wall of a tunnel you fly through.
+    Tunnel,
+    /// On the arms of a disc that turns.
+    Galaxy,
+    /// On a ball.
+    Globe,
+    /// On a high wall that bends around you.
+    Wall,
+    /// On stairs around an upright line.
+    Spiral,
+    /// One on slats that turn over, and a row of small ones.
+    Billboard,
 }
 
 impl Look for Walls {
-    const ALL: &'static [Self] = &[Walls::Slices, Walls::Flow, Walls::Ring, Walls::Fan, Walls::Deck, Walls::Bubbles, Walls::Film, Walls::Grid];
+    const ALL: &'static [Self] = &[
+        Walls::Tunnel,
+        Walls::Galaxy,
+        Walls::Globe,
+        Walls::Wall,
+        Walls::Spiral,
+        Walls::Billboard,
+        Walls::Slices,
+        Walls::Flow,
+        Walls::Ring,
+        Walls::Fan,
+        Walls::Deck,
+        Walls::Bubbles,
+        Walls::Film,
+        Walls::Grid,
+    ];
 
     fn name(self) -> &'static str {
-        ["Slices", "Grid", "Filmstrip", "Cover flow", "Ring", "Fan", "Bubbles", "Deck"][self as usize]
+        ["Slices", "Grid", "Filmstrip", "Cover flow", "Ring", "Fan", "Bubbles", "Deck", "Tunnel", "Galaxy", "Globe", "Video wall", "Spiral", "Billboard"][self as usize]
     }
 }
 

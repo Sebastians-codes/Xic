@@ -94,7 +94,8 @@ launcher/     the app launcher
 services/     talking to the system
   mod.rs        volume/backlight read, set, change events; command runner
   mpris.rs      native MPRIS over D-Bus (libdbus)
-  arrival.rs    the ways a new wallpaper comes to the screen (pure)
+  arrival.rs    the ways a new wallpaper comes to the screen (pure);
+                arrival/moves.rs: those in which the pictures move
   tray.rs       the tray's icons and their menus (StatusNotifierItem, DBusMenu)
   steam.rs      the games Steam has here, from its own files
   xlip/         clips: edit.rs (an edit -> ffmpeg's arguments), keep.rs (what
@@ -492,9 +493,22 @@ hides (`over`) is not drawn, which is what makes a deck of them affordable:
 `bench_glide` says what a frame costs. Behind the cards is the chosen one's
 light (`glow.rs`), which passes into the next one's.
 
-A new wallpaper comes in one of the ways of `services/arrival.rs`. A way is only
+The large looks (`space.rs`: tunnel, galaxy, globe, video wall, spiral,
+billboard) have a body of their own size and lean into the turn by how fast the
+selection goes. The globe and the wall have the wallpapers on `Lines`, so up and
+down go from one to the next. They show the chosen picture larger than its
+thumbnail is: once it is about to come to rest the worker is asked for it at
+1280 by 720 (`Job::Sharp`), and that comes up over the thumbnail. At a side of
+the screen each look but the grid is the same drum.
+
+A new wallpaper comes in one of the ways of `services/arrival.rs`. Many are only
 the moment at which each point of the screen changes (`Field`): the worker works
 it out once, and a frame looks up how far each point is, for the rows that move.
+In the others the two pictures themselves break, bend or turn in space
+(`arrival/moves.rs`): each frame is all of the screen, by several threads, and on
+a very large screen what is under way is drawn half as large, but for its first
+and last frames, in which it is slow enough to tell. `bench_arrival` says what
+a frame costs (`XIQ_LARGE=1` for 2560 by 1600), `arrival_preview` shows them.
 Picked in the picker, it comes out of its card.
 
 ## xlip

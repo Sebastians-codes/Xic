@@ -1,6 +1,6 @@
 //! The wallpaper picker: it stands where Settings → Launcher & pickers says (`stand`) and
 //! shows the wallpapers as chosen there: a grid (`grid`), cards standing in
-//! space (`cards`), or a row of slim ones — a centre slice of each wallpaper —
+//! space (`cards`, and `space` for the large looks), or a row of slim ones — a centre slice of each wallpaper —
 //! where the selected one opens up into a full preview. The selection rides a
 //! critically damped spring and where every card is follows from it, so moving
 //! (or holding an arrow) glides. Below them: the name, then auto-rotate /
@@ -25,9 +25,11 @@ use crate::ui::scene::{Align, HAlign, Item, Style};
 mod cards;
 mod glow;
 mod grid;
+mod space;
 use cards::{smooth, Bubbles};
 use glow::{Glow, Light};
 use grid::Grid;
+use space::Lines;
 
 const PAD: u32 = 24;
 const TITLE_H: u32 = 18;
@@ -51,6 +53,8 @@ const INTRO_S: f32 = 0.75;
 const PULSE_S: f32 = 0.55;
 /// How wide the picker is at a side of the screen.
 const ASIDE_W: u32 = 360;
+/// How large the chosen wallpaper is had for the large looks.
+const SHARP: (u32, u32) = (1280, 720);
 /// How long it may wait for thumbnails before opening anyway.
 const READY_WAIT: Duration = Duration::from_millis(250);
 /// Cards around the selection that must be ready before it opens.
@@ -100,14 +104,19 @@ pub struct Carousel {
     aside: bool,
     grid: Option<Grid>,
     bubbles: Option<Bubbles>,
-    /// Where among the bubbles, or on the grid, the chosen one is, sprung; and
-    /// how far down the grid is.
+    lines: Option<Lines>,
+    /// Where among the bubbles, or on the grid or its line, the chosen one is,
+    /// sprung; and how far down the grid is.
     at: (Anim, Anim),
     down: Anim,
     /// The chosen one's light behind them.
     glow: Glow,
     /// When a picture came last, until that is all there.
     late: Option<Instant>,
+    /// The chosen one as sharp as a large card asks for, and when it came; and
+    /// which was asked for.
+    sharp: Option<(PathBuf, Arc<Vec<u32>>, Instant)>,
+    asked: Option<PathBuf>,
     /// The cards coming in, and the ring running off the one that was taken.
     intro: Tween,
     pulse: Tween,
@@ -142,16 +151,19 @@ impl Carousel {
             aside: place.aside(),
             grid: None,
             bubbles: None,
+            lines: if place.aside() { None } else { Lines::new(look, paths.len()) },
             at: (Anim::spring(0.0, 170.0, 1.0), Anim::spring(0.0, 170.0, 1.0)),
             down: Anim::spring(0.0, 170.0, 1.0),
             glow: Glow::default(),
             late: None,
+            sharp: None,
+            asked: None,
             intro: Tween::out_cubic(0.0, INTRO_S),
             pulse: Tween::out_cubic(0.0, PULSE_S),
             paths,
         };
         if look == Walls::Grid {
-            let (stand, lines) = (c.stand(panels.spot(Which::Picker), screen), set_lines(body_of(place, screen).0));
+            let (stand, lines) = (c.stand(panels.spot(Which::Picker), screen), set_lines(body_of(look, place, screen).0));
             let (w, h) = (stand.w - 2 * PAD, stand.h - around(lines));
             let mut grid = match place {
                 _ if place.aside() => Grid::filling(1, w, h),
@@ -173,6 +185,11 @@ impl Carousel {
             c.at.1.set(y);
             c.bubbles = Some(b);
         }
+        if let Some(lines) = c.lines {
+            let (x, y) = lines.place(sel);
+            c.at.0.set(x);
+            c.at.1.set(y);
+        }
         c
     }
 
@@ -186,7 +203,7 @@ impl Carousel {
 
     /// Its body, on such a screen.
     fn stand(&self, spot: Spot, screen: (u32, u32)) -> Stand {
-        let (w, tall) = body_of(spot.place, screen);
+        let (w, tall) = body_of(self.look, spot.place, screen);
         let around = around(set_lines(w));
         let pictures = match self.look {
             Walls::Grid => Grid::new(5, 3).height(w - 2 * PAD),
@@ -200,6 +217,7 @@ impl Carousel {
         let most = stand.h - around(lines);
         let high = match (&self.grid, stand.spot.place) {
             (Some(grid), _) => grid.height(x1 - x0).min(most),
+            (None, Place::Full) if space::large(self.look) => most.min(1000),
             // (Any larger and the thumbnails are drawn far above their size.)
             (None, Place::Full) => most.min(480),
             _ => most,
@@ -216,6 +234,36 @@ impl Carousel {
     fn came(&self, k: f32) -> f32 {
         let t = (self.intro.value() * 1.7 - k * 0.09).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
+    }
+
+    /// Card `i` as sharp as it came: `(px, w, h)`.
+    fn sharp(&self, i: usize) -> Option<(&Arc<Vec<u32>>, u32, u32)> {
+        self.sharp.as_ref().filter(|s| s.0 == self.paths[i]).map(|s| (&s.1, SHARP.0, SHARP.1))
+    }
+
+    /// How far that has come up over the other (0 to 1).
+    fn sharper(&self) -> f32 {
+        self.sharp.as_ref().map_or(0.0, |s| (s.2.elapsed().as_secs_f32() / LATE_S).min(1.0))
+    }
+
+    /// The one that is to be had sharper now: the chosen one, once it is about
+    /// to come to rest.
+    fn wants_sharp(&mut self) -> Option<PathBuf> {
+        if !self.ready || !space::large(self.look) || self.aside || (self.pos.value() - self.sel as f32).abs() > 0.1 {
+            return None;
+        }
+        let it = self.paths.get(self.sel)?;
+        if self.asked.as_ref() == Some(it) {
+            return None;
+        }
+        self.asked = Some(it.clone());
+        self.asked.clone()
+    }
+
+    /// How far all of it leans over as it glides, in radians.
+    fn lean(&self) -> f32 {
+        let speed = if self.lines.is_some() { self.at.0.speed() } else { self.pos.speed() };
+        if self.look == Walls::Spiral { 0.0 } else { -0.075 * (speed * 0.07).tanh() }
     }
 
     /// How much darker card `i` is as another one is taken.
@@ -242,10 +290,11 @@ impl Carousel {
 }
 
 /// How wide its body is there, and how high where that isn't as it needs.
-fn body_of(place: Place, (sw, sh): (u32, u32)) -> (u32, Option<u32>) {
+fn body_of(look: Walls, place: Place, (sw, sh): (u32, u32)) -> (u32, Option<u32>) {
     match place {
         Place::Full => (sw, Some(sh)),
         _ if place.aside() => (ASIDE_W.min(sw), Some(place.tall(sh))),
+        _ if space::large(look) => (space::wide(look, sw).max(520), None),
         _ => {
             let want = (WIDE + 12.0 * (SLIM + GAP)) as u32 + 2 * PAD;
             (want.min(sw.saturating_sub(120)).max(520), None)
@@ -295,12 +344,20 @@ impl AppState {
         // Only a card that's (nearly) on screen is worth a repaint.
         let shows = |i: usize| match c.grid {
             Some(_) => c.near().contains(&i),
-            None if c.bubbles.is_some() => true,
-            None => (i as f32 - c.pos.value()).abs() < 14.0,
+            None if c.bubbles.is_some() || c.lines.is_some() => true,
+            None => (i as f32 - c.pos.value()).abs() < 20.0,
         };
         if i.is_some_and(shows) {
             self.dirty_carousel();
         }
+    }
+
+    /// The chosen one came sharper.
+    pub(super) fn on_sharp(&mut self, path: PathBuf, px: Arc<Vec<u32>>) {
+        let Some(c) = self.carousel.as_mut().filter(|c| c.asked.as_ref() == Some(&path)) else { return };
+        let now = Instant::now();
+        (c.sharp, c.late) = (Some((path, px, now)), Some(now));
+        self.dirty_carousel();
     }
 
     pub(super) fn dirty_carousel(&mut self) {
@@ -317,6 +374,11 @@ impl AppState {
             c.ready = c.near().all(|i| c.thumbs.contains_key(&c.paths[i])) || c.opened.elapsed() >= READY_WAIT;
             if !c.ready {
                 return true; // keep waking until it can open
+            }
+        }
+        if let Some(path) = c.wants_sharp() {
+            if let Some(l) = self.wall_loader.as_ref() {
+                l.send(Job::Sharp { path, w: SHARP.0, h: SHARP.1 });
             }
         }
         let moved = c.pos.step(dt) | c.ext.step(dt) | c.at.0.step(dt) | c.at.1.step(dt) | c.down.step(dt) | c.intro.step(dt) | c.pulse.step(dt);
@@ -352,8 +414,7 @@ impl AppState {
                 c.at.1.to(y);
                 c.down.to(down);
             }
-            if let Some(b) = c.bubbles {
-                let (x, y) = b.place(c.sel);
+            if let Some((x, y)) = c.bubbles.map(|b| b.place(c.sel)).or(c.lines.map(|l| l.place(c.sel))) {
                 c.at.0.to(x);
                 c.at.1.to(y);
             }
@@ -366,6 +427,7 @@ impl AppState {
         match self.carousel.as_ref() {
             Some(Carousel { grid: Some(g), sel, paths, .. }) => self.carousel_select(g.below(*sel, lines, paths.len())),
             Some(Carousel { bubbles: Some(b), sel, .. }) => self.carousel_select(b.below(*sel, lines)),
+            Some(Carousel { lines: Some(l), sel, .. }) => self.carousel_select(l.below(*sel, lines)),
             _ => self.carousel_move(lines),
         }
     }
@@ -665,6 +727,7 @@ fn layout(c: &Carousel, wall: &WallSettings, arrival: Arrival, stand: &Stand, ho
 
     match (&c.grid, c.look) {
         (Some(grid), _) => grid.draw(c, wall, f.cards, hover, &mut items, &mut hits),
+        (None, Walls::Billboard) if !c.aside => space::billboard(c, wall, f.cards, hover, &mut items, &mut hits),
         (None, Walls::Slices) if !c.aside => row(c, wall, f.cards, hover, &mut items, &mut hits),
         _ => cards::draw(c, wall, f.cards, hover, &mut items, &mut hits),
     }
@@ -960,6 +1023,24 @@ mod tests {
         }
     }
 
+    /// The large looks ask for the chosen one as sharp as they show it: once
+    /// for each, and not while it glides by.
+    #[test]
+    fn the_chosen_one_is_had_sharper_once_it_is_there() {
+        let mut c = carousel(9, 2, &chosen(Place::Middle, Walls::Tunnel), SCREEN);
+        assert_eq!(c.wants_sharp(), Some(c.paths[2].clone()));
+        assert_eq!(c.wants_sharp(), None);
+        c.sel = 5;
+        assert_eq!(c.wants_sharp(), None, "on its way");
+        c.pos.set(5.0);
+        assert_eq!(c.wants_sharp(), Some(c.paths[5].clone()));
+        c.sharp = Some((c.paths[5].clone(), Arc::default(), Instant::now() - Duration::from_secs(1)));
+        assert!(c.sharp(5).is_some() && c.sharp(2).is_none() && c.sharper() == 1.0);
+        for (place, look) in [(Place::Middle, Walls::Ring), (Place::Left, Walls::Tunnel)] {
+            assert_eq!(carousel(9, 2, &chosen(place, look), SCREEN).wants_sharp(), None, "{place:?} {look:?}");
+        }
+    }
+
     /// `XIQ_PREVIEW=/path.ppm cargo test --release carousel_preview -- --ignored`
     #[test]
     #[ignore]
@@ -969,7 +1050,7 @@ mod tests {
         let fonts = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
         let wall = WallSettings::load();
         let paths = list(&wall.dir);
-        let sel = 8.min(paths.len().saturating_sub(1));
+        let sel = 16.min(paths.len().saturating_sub(1));
         let loader = crate::services::wallpaper::Loader::spawn().unwrap();
         loader.send(Job::Thumbs(paths.clone()));
         let mut thumbs = HashMap::new();
@@ -995,8 +1076,22 @@ mod tests {
             let pal = c.thumbs.get(&p).and_then(|t| crate::services::wallpaper::palette(&t.full));
             c.pals.insert(p, pal);
         }
+        if std::env::var_os("XIQ_SHARP").is_some() {
+            loader.send(Job::Sharp { path: c.paths[sel].clone(), w: SHARP.0, h: SHARP.1 });
+            while c.sharp.is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                for d in loader.take() {
+                    if let crate::services::wallpaper::Done::Sharp { path, px } = d {
+                        c.sharp = Some((path, px, Instant::now() - Duration::from_secs(1)));
+                    }
+                }
+            }
+        }
         let pos = std::env::var("XIQ_POS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(sel as f32);
         c.pos = Anim::spring(pos, 220.0, 1.0);
+        if c.lines.is_some() {
+            c.at.0.set(c.at.0.value() + pos - sel as f32);
+        }
         if let Some(came) = std::env::var("XIQ_INTRO").ok().and_then(|v| v.parse().ok()) {
             c.intro = Tween::new(came, 1.0);
         }
@@ -1030,6 +1125,7 @@ mod bench {
     use super::*;
 
     /// `cargo test --release bench_glide -- --ignored --nocapture`
+    /// (XIQ_LARGE=1: over a whole screen of 2560 by 1600.)
     #[test]
     #[ignore]
     fn bench_glide() {
@@ -1037,20 +1133,24 @@ mod bench {
         let fonts = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
         let wall = WallSettings { dir: "/w".into(), current: None, auto: true, minutes: 3, shuffle: true, per_monitor: false, monitors: Default::default(), next_at: None, match_colours: false, accent_picks: Default::default() };
         let px = Arc::new(vec![0xff336699u32; (THUMB_W * THUMB_H) as usize]);
+        let (place, screen) = if std::env::var_os("XIQ_LARGE").is_some() { (Place::Full, (2560, 1600)) } else { (Place::Bottom, (1920, 1080)) };
         for &look in Walls::ALL {
-        let panels = tests::chosen(Place::Bottom, look);
-        let mut c = tests::carousel(33, 8, &panels, (1920, 1080));
+        let panels = tests::chosen(place, look);
+        let mut c = tests::carousel(33, 8, &panels, screen);
         for p in c.paths.clone() {
             c.thumbs.insert(p, Thumb::new(px.clone(), None));
         }
         c.glow.step(Some(&c.thumbs[&c.paths[8]].light), 0.01);
-        let stand = c.stand(Place::Bottom.into(), (1920, 1080));
+        let stand = c.stand(place.into(), screen);
         let (w, h) = stand.surface();
         let mut fb = crate::ui::render::fb::Framebuf::new(w, h);
         let band = Rect::new(0, PAD - 4, stand.w, c.frame(&stand).set);
         let (mut full, mut part) = (Duration::ZERO, Duration::ZERO);
         for k in 0..60 {
             c.pos = Anim::spring(8.0 + k as f32 / 60.0, 220.0, 1.0);
+            if let Some(lines) = c.lines {
+                c.at.0.set(lines.place(8).0 + k as f32 / 60.0);
+            }
             let (items, _) = layout(&c, &wall, Arrival::Ripple, &stand, None, &fonts);
             let t = Instant::now();
             crate::ui::scene::CpuRenderer::new(&fonts).render(&items, &mut fb.view());

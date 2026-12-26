@@ -26,6 +26,12 @@ const PLACES: [(&str, &[Piece]); Place::ALL.len()] = [
 /// The picker's looks, in the order of [`Walls::ALL`].
 fn picture(look: Walls) -> &'static [Piece] {
     match look {
+        Walls::Tunnel => &[(3.0, 4.0, 15.0, 11.0, 2.0), (80.0, 5.0, 17.0, 12.0, 2.0), (6.0, 33.0, 17.0, 12.0, 2.0), (78.0, 34.0, 15.0, 11.0, 2.0), (22.0, 12.0, 9.0, 6.0, 1.0), (69.0, 13.0, 9.0, 6.0, 1.0), (23.0, 27.0, 8.0, 5.0, 1.0), (69.0, 27.0, 8.0, 5.0, 1.0), (34.0, 14.0, 32.0, 21.0, 3.0)],
+        Walls::Galaxy => &[(62.0, 6.0, 9.0, 6.0, 1.0), (75.0, 9.0, 11.0, 7.0, 1.0), (85.0, 19.0, 11.0, 7.0, 1.0), (78.0, 30.0, 12.0, 8.0, 1.0), (64.0, 38.0, 13.0, 8.0, 1.0), (24.0, 38.0, 13.0, 8.0, 1.0), (10.0, 30.0, 12.0, 8.0, 1.0), (4.0, 19.0, 11.0, 7.0, 1.0), (14.0, 9.0, 11.0, 7.0, 1.0), (29.0, 6.0, 9.0, 6.0, 1.0), (36.0, 15.0, 28.0, 19.0, 3.0)],
+        Walls::Globe => &[(39.0, 2.0, 10.0, 5.0, 2.0), (51.0, 2.0, 10.0, 5.0, 2.0), (29.0, 9.0, 11.0, 7.0, 2.0), (60.0, 9.0, 11.0, 7.0, 2.0), (25.0, 19.0, 8.0, 12.0, 2.0), (67.0, 19.0, 8.0, 12.0, 2.0), (29.0, 34.0, 11.0, 7.0, 2.0), (60.0, 34.0, 11.0, 7.0, 2.0), (39.0, 43.0, 10.0, 5.0, 2.0), (51.0, 43.0, 10.0, 5.0, 2.0), (35.0, 16.0, 30.0, 18.0, 3.0)],
+        Walls::Wall => &[(3.0, 3.0, 17.0, 14.0, 2.0), (22.0, 5.0, 15.0, 12.0, 2.0), (63.0, 5.0, 15.0, 12.0, 2.0), (80.0, 3.0, 17.0, 14.0, 2.0), (3.0, 19.0, 17.0, 13.0, 2.0), (80.0, 19.0, 17.0, 13.0, 2.0), (3.0, 34.0, 17.0, 14.0, 2.0), (22.0, 34.0, 15.0, 12.0, 2.0), (63.0, 34.0, 15.0, 12.0, 2.0), (80.0, 34.0, 17.0, 14.0, 2.0), (39.0, 5.0, 22.0, 7.0, 2.0), (39.0, 39.0, 22.0, 7.0, 2.0), (22.0, 19.0, 14.0, 13.0, 2.0), (64.0, 19.0, 14.0, 13.0, 2.0), (38.0, 14.0, 24.0, 23.0, 3.0)],
+        Walls::Spiral => &[(60.0, 3.0, 13.0, 8.0, 2.0), (43.0, 7.0, 10.0, 5.0, 1.0), (22.0, 9.0, 13.0, 8.0, 2.0), (34.0, 15.0, 32.0, 20.0, 3.0), (66.0, 33.0, 13.0, 8.0, 2.0), (47.0, 38.0, 10.0, 5.0, 1.0), (28.0, 39.0, 13.0, 8.0, 2.0)],
+        Walls::Billboard => &[(24.0, 3.0, 9.0, 32.0, 1.0), (34.5, 3.0, 9.0, 32.0, 1.0), (45.0, 3.0, 9.0, 32.0, 1.0), (55.5, 3.0, 9.0, 32.0, 1.0), (66.0, 3.0, 9.0, 32.0, 1.0), (12.0, 39.0, 13.0, 8.0, 1.0), (27.0, 39.0, 13.0, 8.0, 1.0), (42.0, 38.0, 16.0, 10.0, 2.0), (60.0, 39.0, 13.0, 8.0, 1.0), (75.0, 39.0, 13.0, 8.0, 1.0)],
         Walls::Slices => &[(4.0, 10.0, 7.0, 30.0, 3.0), (13.0, 10.0, 7.0, 30.0, 3.0), (22.0, 10.0, 7.0, 30.0, 3.0), (31.0, 8.0, 38.0, 34.0, 4.0), (71.0, 10.0, 7.0, 30.0, 3.0), (80.0, 10.0, 7.0, 30.0, 3.0), (89.0, 10.0, 7.0, 30.0, 3.0)],
         Walls::Flow => &[(4.0, 15.0, 8.0, 20.0, 2.0), (14.0, 13.0, 9.0, 24.0, 2.0), (25.0, 11.0, 10.0, 28.0, 2.0), (37.0, 7.0, 26.0, 36.0, 3.0), (65.0, 11.0, 10.0, 28.0, 2.0), (77.0, 13.0, 9.0, 24.0, 2.0), (88.0, 15.0, 8.0, 20.0, 2.0)],
         Walls::Ring => &[(30.0, 5.0, 16.0, 8.0, 2.0), (54.0, 5.0, 16.0, 8.0, 2.0), (8.0, 13.0, 20.0, 12.0, 2.0), (72.0, 13.0, 20.0, 12.0, 2.0), (31.0, 22.0, 38.0, 22.0, 4.0)],
@@ -52,12 +58,12 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     c.group("Wallpaper picker");
     stands(c, v, Which::Picker, "Where the picker opens");
     c.label(c.y, "The wallpapers are", "each moves in its own way");
-    c.also("picker style look animation cover flow ring fan deck bubbles film grid slices");
+    c.also("picker style look animation cover flow ring fan deck bubbles film grid slices tunnel galaxy globe video wall spiral billboard");
     c.y += ROW_I;
     let looks: Vec<_> = Walls::ALL.iter().map(|w| (w.name(), Picture::Pieces(picture(*w)))).collect();
     c.tiles(4, &looks, Walls::ALL.iter().position(|w| *w == p.walls).unwrap_or(0), &Act::WallsLook);
     c.label(c.y, "How a new one comes to the screen", "hold the pointer over one to see it");
-    c.also("wallpaper transition animation ripple burn fade");
+    c.also("wallpaper transition animation ripple burn fade shatter black hole water cube page doors flip warp melt glitch");
     c.y += ROW_I;
     arrivals(c, v);
 
@@ -107,11 +113,13 @@ const SHOT: (u32, u32) = tiles::size(4);
 /// So many pictures of one coming are kept.
 const FRAMES: f32 = 48.0;
 
+type Shot = Arc<Vec<u32>>;
+
 #[derive(Default)]
 struct Shots {
     ways: Vec<Field>,
     /// The two pictures one turns into the other, and the colour they are of.
-    ends: Option<([u8; 4], Vec<u32>, Vec<u32>)>,
+    ends: Option<([u8; 4], Shot, Shot)>,
     drawn: HashMap<(usize, u8), Arc<Vec<u32>>>,
 }
 
@@ -133,7 +141,7 @@ fn shot(k: usize, t: f32) -> Arc<Vec<u32>> {
                     let c = mix(top, foot, if hill { 0.15 } else { y });
                     u32::from_be_bytes([255, c[0], c[1], c[2]])
                 };
-                (0..w * h).map(at).collect::<Vec<u32>>()
+                Arc::new((0..w * h).map(at).collect::<Vec<u32>>())
             };
             let (dark, white) = ([18, 20, 30, 255], [255, 255, 255, 255]);
             s.ends = Some((accent, sky(dark, mix(dark, white, 0.35)), sky(mix(accent, dark, 0.35), mix(accent, white, 0.55))));
@@ -147,7 +155,7 @@ fn shot(k: usize, t: f32) -> Arc<Vec<u32>> {
                 ways[k].draw(frame / FRAMES, 0..h, (old, new), &mut out, accent);
                 out
             };
-            Arc::new(if Arrival::ALL[k] == Arrival::Surprise { some_of_each([1, 4, 7, 9].map(drawn)) } else { drawn(k) })
+            Arc::new(if Arrival::ALL[k] == Arrival::Surprise { some_of_each([1, 2, 5, 13].map(drawn)) } else { drawn(k) })
         });
         picture.clone()
     })
@@ -205,7 +213,7 @@ mod tests {
         let mut app = one_monitor();
         app.settings = Some(0);
         app.settings_page = PAGE_PANELS;
-        for act in [Act::PanelPlace(1, 3), Act::PanelOff(1), Act::AppsLook(2), Act::AppsRows(3), Act::WallsLook(1), Act::Arrives(9), Act::ClipsLook(3), Act::Mirrored] {
+        for act in [Act::PanelPlace(1, 3), Act::PanelOff(1), Act::AppsLook(2), Act::AppsRows(3), Act::WallsLook(7), Act::Arrives(19), Act::ClipsLook(3), Act::Mirrored] {
             app.settings_press(act.target());
         }
         let p = app.panels;

@@ -17,7 +17,7 @@ use crate::services::wallpaper::{list, Done, Job};
 use crate::ui::anim::Tween;
 
 /// How long a new one takes to arrive.
-const ARRIVE_S: f32 = 1.2;
+const ARRIVE_S: f32 = crate::services::arrival::LASTS_S;
 /// A colour you changed eases over this.
 const COLOUR_S: f32 = 0.35;
 /// The same on a compositor whose window with the focus is on another
@@ -164,7 +164,13 @@ impl WallOut {
     /// How long its colours take to turn: with a wallpaper that arrives, as
     /// long as that does.
     fn turn_s(&self) -> f32 {
-        if self.fade.as_ref().is_some_and(|t| t.is_active()) { ARRIVE_S } else { COLOUR_S }
+        if self.fade.as_ref().is_some_and(|t| t.is_active()) { self.lasts() } else { COLOUR_S }
+    }
+
+    /// How long the wallpaper that arrives takes to: some ways have more to
+    /// show than others.
+    fn lasts(&self) -> f32 {
+        self.field.as_ref().map_or(ARRIVE_S, |f| f.lasts())
     }
 }
 
@@ -327,7 +333,7 @@ impl AppState {
                     // (How it comes was worked out before both.)
                     let ready = o.new_px.is_some() && (!o.need_old || o.old_px.is_some());
                     if ready {
-                        let mut t = Tween::new(0.0, ARRIVE_S);
+                        let mut t = Tween::new(0.0, o.lasts());
                         t.to(1.0);
                         o.fade = if o.need_old { Some(t) } else { None };
                         let colours_changed = o.colours != o.next_colours || o.colours_of != o.want;
@@ -346,6 +352,7 @@ impl AppState {
                     }
                 }
                 Done::Thumb { path, px } => self.on_thumb(path, px),
+                Done::Sharp { path, px } => self.on_sharp(path, px),
             }
         }
     }

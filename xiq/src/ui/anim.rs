@@ -55,6 +55,11 @@ impl Anim {
         self.target
     }
 
+    /// How fast it goes, in what it is of a second.
+    pub fn speed(&self) -> f32 {
+        self.vel
+    }
+
     /// Animate toward a new target.
     pub fn to(&mut self, target: f32) {
         self.target = target;

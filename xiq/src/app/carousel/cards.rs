@@ -8,7 +8,7 @@ use crate::ui::render::quad::{Over, Paint, Within};
 pub(super) type P = (f32, f32);
 
 /// A picture's shape.
-const WIDE: f32 = THUMB_W as f32 / THUMB_H as f32;
+pub(super) const WIDE: f32 = THUMB_W as f32 / THUMB_H as f32;
 /// How far off the eye is, in heights of the pictures' area.
 const EYE: f32 = 3.2;
 
@@ -25,32 +25,32 @@ pub(super) type Place<'a> = (&'a Within, Option<Over>);
 pub(super) struct Pose {
     /// Its corners from the left top one on, clockwise, from the middle of the
     /// area.
-    at: [P; 4],
+    pub at: [P; 4],
     /// How far back it is: what is nearer lies over it.
-    back: f32,
-    dim: f32,
+    pub back: f32,
+    pub dim: f32,
     /// How much of it is there (0 to 1).
-    there: f32,
+    pub there: f32,
     /// Its foot, upside down on the floor below.
-    mirrored: Option<[P; 4]>,
+    pub mirrored: Option<[P; 4]>,
 }
 
 /// A card in space, `w` by `h` about its middle: turned about the upright line
 /// through that (`yaw`), tipped about the level one (`pitch`) and rolled as a
 /// wheel is, then put at `(x, y, z)`.
-struct Card {
-    w: f32,
-    h: f32,
-    yaw: f32,
-    pitch: f32,
-    roll: f32,
-    x: f32,
-    y: f32,
-    z: f32,
+pub(super) struct Card {
+    pub w: f32,
+    pub h: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
 }
 
 impl Card {
-    fn flat(w: f32, h: f32) -> Self {
+    pub fn flat(w: f32, h: f32) -> Self {
         Self { w, h, yaw: 0.0, pitch: 0.0, roll: 0.0, x: 0.0, y: 0.0, z: 0.0 }
     }
 
@@ -69,7 +69,7 @@ impl Card {
         [(-side, top), (side, top), (side, bottom), (-side, bottom)].map(|p| self.seen(p, eye))
     }
 
-    fn pose(&self, eye: f32) -> Pose {
+    pub fn pose(&self, eye: f32) -> Pose {
         let half = self.h / 2.0;
         Pose { at: self.corners(eye, -half, half), back: self.z, dim: 0.0, there: 1.0, mirrored: None }
     }
@@ -87,6 +87,7 @@ pub(super) fn high(look: Walls) -> u32 {
         Walls::Slices => 270,
         Walls::Film => 190,
         Walls::Bubbles => 420,
+        _ if space::large(look) => 580,
         _ => 340,
     }
 }
@@ -97,6 +98,7 @@ pub(super) fn reach(look: Walls) -> f32 {
         Walls::Ring => 6.0,
         Walls::Deck => 5.0,
         Walls::Fan => 6.0,
+        _ if space::large(look) => space::reach(look),
         _ => 9.0,
     }
 }
@@ -105,7 +107,7 @@ pub(super) fn reach(look: Walls) -> f32 {
 /// `ah`; `None` where it isn't. `odd` is a number of its own.
 pub(super) fn pose(look: Walls, aside: bool, d: f32, (aw, ah): P, odd: u32) -> Option<Pose> {
     let (far, eye) = (d.abs(), EYE * ah);
-    if far >= reach(look) {
+    if far >= if aside { 9.0 } else { reach(look) } {
         return None;
     }
     if aside {
@@ -119,6 +121,9 @@ pub(super) fn pose(look: Walls, aside: bool, d: f32, (aw, ah): P, odd: u32) -> O
         let eye = EYE * w;
         let card = Card { pitch: -turn, y: round * turn.sin(), z: round * (1.0 - turn.cos()), ..Card::flat(w, h) };
         return Some(Pose { dim: 0.55 * smooth(0.0, 2.5, far), there: 1.0 - smooth(1.15, 1.45, turn.abs()), ..card.pose(eye) });
+    }
+    if space::large(look) {
+        return space::pose(look, d, (aw, ah), odd);
     }
     Some(match look {
         Walls::Film => {
@@ -294,9 +299,20 @@ pub(super) fn picture(c: &Carousel, i: usize, at: [P; 4], radius: f32, round: bo
         let across = far(at[0], at[1]).max(far(at[3], at[2]));
         // (On a round one there is the middle of it.)
         let side = if round { (1.0 - 1.0 / WIDE) / 2.0 } else { 0.0 };
-        let (px, sw, sh) = thumb.picture(across / (1.0 - 2.0 * side));
+        let across = across / (1.0 - 2.0 * side);
+        let (px, sw, sh) = thumb.picture(across);
         let there = there * come;
-        items.push(Item::Quad { at, radius, paint: Paint::Picture { px: px.clone(), sw, sh, part: ((side, 0.0), (1.0 - side, 1.0)), dim, seen: (there, there) }, rim, within: *within, over });
+        let mut put = |px: &Arc<Vec<u32>>, sw, sh, there: f32| items.push(Item::Quad { at, radius, paint: Paint::Picture { px: px.clone(), sw, sh, part: ((side, 0.0), (1.0 - side, 1.0)), dim, seen: (there, there) }, rim, within: *within, over });
+        // (Drawn larger than the thumbnail is, by the sharper one, once that
+        // has come.)
+        let sharp = c.sharp(i).filter(|_| across > sw as f32 && sw == THUMB_W);
+        let sharper = c.sharper();
+        if sharp.is_none() || sharper < 1.0 {
+            put(px, sw, sh, there);
+        }
+        if let Some((px, sw, sh)) = sharp {
+            put(px, sw, sh, there * sharper);
+        }
     }
 }
 
@@ -360,12 +376,16 @@ pub(super) fn draw(c: &Carousel, wall: &WallSettings, area: Rect, hover: Option<
     let (x0, y0, x1, y1) = (area.x as f32, area.y as f32, area.right() as f32, area.bottom() as f32);
     let (below, soft) = match c.look {
         _ if c.aside => (0.0, 40.0),
+        _ if space::large(c.look) => (0.0, 34.0),
         Walls::Fan => (0.0, 44.0),
         _ => (12.0, 6.0),
     };
-    let within = Within { from: (x0, y0 - 12.0 - if c.aside { 0.0 } else { soft }), to: (x1, y1 + below), soft: (if c.aside { 1.0 } else { EDGE_FADE as f32 }, soft) };
+    let within = Within { from: (x0, y0 - 12.0 - if c.aside { 0.0 } else { soft }), to: (x1, y1 + below), soft: (if c.aside { 1.0 } else if space::large(c.look) { 2.0 * EDGE_FADE as f32 } else { EDGE_FADE as f32 }, soft) };
     if c.look == Walls::Film && !c.aside {
         film(area, p * ((size.1 - 2.0 * HOLES) * WIDE + 10.0), within, items);
+    }
+    if c.look == Walls::Tunnel && !c.aside {
+        space::frames(p, came, area, within, items);
     }
     let mut all: Vec<Shown> = Vec::new();
     if let Some(bubbles) = c.bubbles {
@@ -384,6 +404,17 @@ pub(super) fn draw(c: &Carousel, wall: &WallSettings, area: Rect, hover: Option<
             let pose = Pose { at, back: far, dim: 0.3 * smooth(0.5, 4.0, far), there: came, mirrored: None };
             all.push(Shown { i, at, radius: r, pose, round: true });
         }
+    } else if let Some(lines) = c.lines {
+        let at = (c.at.0.value(), c.at.1.value());
+        for i in 0..n {
+            let Some((mut pose, far)) = lines.pose(c.look, i, at, size) else { continue };
+            // They come out of the middle of it.
+            let came = come(far);
+            pose.there *= came;
+            let by = 0.72 + 0.28 * came;
+            let at = pose.at.map(|(x, y)| (cx + x * by, cy + y * by));
+            all.push(Shown { i, at, radius: 10.0, pose, round: false });
+        }
     } else {
         let reach = reach(c.look).ceil() as usize + 1;
         for i in (p.max(0.0) as usize).saturating_sub(reach)..(p.max(0.0) as usize + reach + 1).min(n) {
@@ -395,6 +426,13 @@ pub(super) fn draw(c: &Carousel, wall: &WallSettings, area: Rect, hover: Option<
             let on = |at: [P; 4]| at.map(|(x, y)| (x + dx, y + dy));
             pose.mirrored = pose.mirrored.map(on);
             all.push(Shown { i, at: on(pose.at), radius: 12.0, pose, round: false });
+        }
+    }
+    if space::large(c.look) && !c.aside {
+        // It leans into the turn.
+        let (sin, cos) = c.lean().sin_cos();
+        for s in &mut all {
+            s.at = s.at.map(|(x, y)| (cx + (x - cx) * cos - (y - cy) * sin, cy + (x - cx) * sin + (y - cy) * cos));
         }
     }
     all.sort_by(|a, b| b.pose.back.total_cmp(&a.pose.back));
@@ -452,7 +490,7 @@ mod tests {
     use super::*;
 
     const AREA: P = (1100.0, 340.0);
-    const LOOKS: [Walls; 5] = [Walls::Flow, Walls::Ring, Walls::Fan, Walls::Deck, Walls::Film];
+    const LOOKS: [Walls; 8] = [Walls::Flow, Walls::Ring, Walls::Fan, Walls::Deck, Walls::Film, Walls::Tunnel, Walls::Galaxy, Walls::Spiral];
 
     fn all() -> impl Iterator<Item = (Walls, bool, P)> {
         LOOKS.into_iter().map(|l| (l, false, AREA)).chain([(Walls::Ring, true, (312.0, 700.0))])
@@ -466,6 +504,12 @@ mod tests {
             assert_eq!((it.dim, it.there), (0.0, 1.0), "{look:?}");
             for d in [-3.0, -2.0, -1.0, 1.0, 2.0, 3.0] {
                 let Some(other) = pose(look, aside, d, area, 3) else { continue };
+                if look == Walls::Tunnel && !aside && d < 0.0 {
+                    // (It is past you: before the chosen one, but beside it.)
+                    let clear = |p: &P| p.0.abs() > it.at[1].0 || p.1.abs() > it.at[2].1;
+                    assert!(other.at.iter().all(clear) && other.back < it.back, "{d}: {:?}", other.at);
+                    continue;
+                }
                 assert!(other.back > it.back && other.dim > 0.0, "{look:?} {d}");
             }
         }
@@ -476,7 +520,7 @@ mod tests {
     fn a_card_moves_without_a_leap() {
         for (look, aside, area) in all() {
             let mut last: Option<Pose> = None;
-            for k in -900..=900 {
+            for k in -2000..=2000 {
                 let now = pose(look, aside, k as f32 / 100.0, area, 5);
                 if let (Some(a), Some(b)) = (&last, &now) {
                     for (p, q) in a.at.iter().zip(&b.at) {

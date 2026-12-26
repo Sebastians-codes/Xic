@@ -208,6 +208,8 @@ fn fill(b: &mut Buf, at: [P; 4], radius: f32, paint: &Paint, (rim, rim_color): (
         Paint::Flat(_) => true,
         Paint::Picture { px, sw, sh, .. } => px.len() >= (*sw * *sh) as usize && *sw > 1 && *sh > 1,
     };
+    // (Of a frame there is only the rim.)
+    let nothing = matches!(paint, Paint::Flat([_, _, _, 0]));
     let clear = (from.0 + within.soft.0.max(1.0), to.0 - within.soft.0.max(1.0));
     for y in y0..y1 {
         let (u, v, by) = lie.row(y);
@@ -232,6 +234,9 @@ fn fill(b: &mut Buf, at: [P; 4], radius: f32, paint: &Paint, (rim, rim_color): (
                 if let Some((color, cover)) = one(x, y, &row) {
                     b.blend_cov(x, y, color, (cover * 255.0) as u8);
                 }
+            }
+            if nothing {
+                continue;
             }
             let first = b.row(y);
             let to = &mut b.px[first + inside.0 as usize..first + inside.1 as usize];

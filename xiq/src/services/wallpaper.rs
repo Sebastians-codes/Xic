@@ -21,6 +21,8 @@ pub enum Job {
     Field { way: Arrival, w: u32, h: u32, out: usize, from: (f32, f32), seed: u32 },
     /// Thumbnails for these, in order.
     Thumbs(Vec<PathBuf>),
+    /// This one so large, for the picker.
+    Sharp { path: PathBuf, w: u32, h: u32 },
 }
 
 pub enum Done {
@@ -29,6 +31,7 @@ pub enum Done {
     Full { path: PathBuf, out: usize, px: Option<Arc<Vec<u32>>>, w: u32, h: u32, pal: Option<Palette> },
     Field { out: usize, w: u32, h: u32, field: Arc<Field> },
     Thumb { path: PathBuf, px: Option<Arc<Vec<u32>>> },
+    Sharp { path: PathBuf, px: Arc<Vec<u32>> },
 }
 
 pub struct Loader {
@@ -335,6 +338,14 @@ impl Loader {
                         Job::Field { way, w, h, out, from, seed } => {
                             let field = Arc::new(Field::new(way, (w, h), from, seed));
                             if done_tx.send(Done::Field { out, w, h, field }).is_err() {
+                                break;
+                            }
+                            poke();
+                        }
+                        Job::Sharp { path, w, h } => {
+                            let Some(img) = decode(&path) else { continue };
+                            let px = Arc::new(cover_scale(&img.rgba, img.w, img.h, w, h));
+                            if done_tx.send(Done::Sharp { path, px }).is_err() {
                                 break;
                             }
                             poke();
