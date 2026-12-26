@@ -1,7 +1,7 @@
 # xic behaviour spec
 
-What xic does, taken from the user's niri setup on 2026-12-01
-(`dotfiles/niri/config.kdl`, `hosts/*.kdl`, `autofull.py`, `ws-move.py`,
+What xic does, taken from the user's niri setup on 2026-12-01 (in the fedup
+repo: `dotfiles/niri/config.kdl`, `hosts/*.kdl`, `autofull.py`, `ws-move.py`,
 `ws-pin.py`, `output-pin.py`). The goal: the same desktop, with everything
 the Python scripts do built in, and a better workspace model. This file is
 the M2 layout spec and the default `config.rs`.
@@ -122,8 +122,8 @@ the M2 layout spec and the default `config.rs`.
   - The night light is off, gliding there and back. A display that shows a
     game takes the change in one step along with the game's own picture (by
     itself only where the game draws nothing for half a second).
-  - No build is started beside another (the cargo wrapper in the repository's
-    dotfiles; without a game, four at once). A build that runs is neither
+  - No build is started beside another (the cargo wrapper in fedup's dotfiles;
+    without a game, four at once). A build that runs is neither
     stopped nor slowed.
 - `game-mode` turns all of it off; `game-notifications`, `game-night-light`
   and `game-builds` each their part. All four start on.

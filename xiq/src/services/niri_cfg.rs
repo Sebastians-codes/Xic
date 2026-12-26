@@ -1503,13 +1503,11 @@ pub fn apply_sections(niri_dir: &Path, cut: &[&str], sections: &[Section]) -> Re
 mod tests {
     use super::*;
 
-    const CONFIG: &str = include_str!("../../../dotfiles/niri/config.kdl");
-    /// The live host file: only round-tripped, never asserted on, so editing
-    /// monitors can't break tests.
-    const HOME_LIVE: &str = include_str!("../../../dotfiles/niri/hosts/home.kdl");
-    /// A frozen copy of a host file for the typed-value tests.
+    /// A real setup's files, as they were on 2026-12-26: the config and two
+    /// host files.
+    const CONFIG: &str = include_str!("fixtures/niri/config.kdl");
     const HOME: &str = include_str!("fixtures/home.kdl");
-    const CENTUNTU: &str = include_str!("../../../dotfiles/niri/hosts/centuntu.kdl");
+    const WORK: &str = include_str!("fixtures/niri/work.kdl");
 
     /// A unique temp dir under the build/scratch area (never /tmp, which is RAM
     /// on this machine). Honours CARGO_TARGET_DIR when set.
@@ -1524,7 +1522,7 @@ mod tests {
 
     #[test]
     fn round_trip_real_files_byte_identical() {
-        for (name, src) in [("config", CONFIG), ("home", HOME_LIVE), ("home fixture", HOME), ("centuntu", CENTUNTU)] {
+        for (name, src) in [("config", CONFIG), ("home", HOME), ("work", WORK)] {
             let doc = Doc::parse(src).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(doc.serialize(), src, "{name} must round-trip byte-for-byte");
         }
@@ -1707,7 +1705,7 @@ mod tests {
 
     #[test]
     fn upsert_is_idempotent() {
-        let doc = Doc::parse(CENTUNTU).unwrap();
+        let doc = Doc::parse(WORK).unwrap();
         let key = "AU Optronics 0xC1A5 0x0000C1A5";
         let u = OutputUpdate { position: Some(Change::Set((0, 0))), scale: Some(Change::Set(1.5)), ..Default::default() };
         let once = upsert_output(&doc, key, &u);

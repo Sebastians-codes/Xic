@@ -9,7 +9,7 @@ project `fedup`) and update this file in the same change.
 ## Dependencies
 
 - **Allowed crates: `libc`, `ash`, and crates we write ourselves** (workspace
-  members or path crates inside the fedup repo). Nothing else, including
+  members or path crates inside this repo). Nothing else, including
   dev-dependencies. Adding a crate needs a recorded decision first.
 - **No copied code.** xic is private and unlicensed. Read niri, wlroots, sway
   etc. to learn *behaviour*; write our own code. Never paste from them.
@@ -225,12 +225,14 @@ a headless KWin with real terminals and is not part of `check.sh`.
 
 ## Commits
 
-fedup auto-syncs the repo ("fedup sync" commits): those are backups and may
-hold unfinished work. Our own commits are the checked ones: one per finished
-step, with a message saying what it does, and `scripts/check.sh` passing
-first. Build output, recordings (`*.xicrec`) and profiling files are
-git-ignored (fedup's `.gitignore`); a recording that becomes a regression
-test is copied into `tests/` on purpose.
+One per finished step, with a message saying what it does, and
+`scripts/check.sh` passing first. Nothing commits by itself: what is not
+committed is on this machine only, and `fedup sync` builds it all the same. On
+the author's laptop a sync also pushes `main`, so unfinished work goes on a
+branch. Commits up to 2026-12-26 are from when xic and xiq were part of the
+fedup repo; "fedup sync" ones were its backups. Build output, recordings
+(`*.xicrec`) and profiling files are git-ignored; a recording that becomes a
+regression test is copied into `tests/` on purpose (`git add -f`).
 
 ## Monitors
 
@@ -416,8 +418,8 @@ A display that shows a game is told so (`Tint::rides`): a commit of colours
 alone there would be a flip of the old picture in the next one's way.
 Builds are told by a lock on `$XDG_RUNTIME_DIR/xic-game`, which only the tty
 backend takes (`hold_games_at`) and which goes with the process;
-`dotfiles/cargo/cargo` reads it, and `tests/cargo_wrapper.rs` runs a copy of
-it with a stand-in for cargo.
+the cargo wrapper in the fedup repo reads it (`dotfiles/cargo/cargo`, with its
+test in fedup's `tests/`): change neither the name nor the lock alone.
 
 ## Clips
 
@@ -602,7 +604,7 @@ stays ignored.
 
 Each copy of the workspace (the main checkout, every git worktree) builds
 apart, through `.cargo/config.toml`: finished programs in its own `xic/target/`
-(git-ignored, as fedup auto-pushes and build output must never be committed),
+(git-ignored),
 everything else under `~/.cache/xic/build/<hash of the workspace path>`. Don't
 point two copies at one `CARGO_TARGET_DIR`: one would run the other's binary.
 xiq builds the same way, under `~/.cache/xiq/build`, swept with xic's.
@@ -644,12 +646,18 @@ Keep the loop fast (details in PLAN.md → Development loop):
 
 ## Booting and updating
 
+xic and xiq are a repo of their own; what makes them the author's desktop is in
+another, fedup (`~/.config/fedup`): the login files named below, which hook
+installs when, and the links to `session/`. A change to `scripts/`, `session/`
+or `pam/` that moves or renames a file has to be made there too, after this one
+is pushed; `tests/` in fedup says which paths it goes by.
+
 The laptop boots into xic: tty1 logs in by itself, `~/.zprofile` runs
 `scripts/xic-session.sh` (in the repo root) unless the boot lock picked niri
 or Hyprland, and that starts the installed xic covered, with `xiq lock --boot`
 as its locker (`XIC_LOCK_AT_START`). The cover is the login: never let that
 session show anything before it is unlocked, nor tty1 end at a prompt: there
-the getty's login program (`dotfiles/systemd/tty1-login.sh`, root's) takes the
+the getty's login program (fedup's `dotfiles/systemd/tty1-login.sh`, root's) takes the
 keys that interrupt from the terminal before there is a shell, `~/.zshenv`
 does again, and `~/.zprofile`
 waits until a session may start rather than leave a shell. A Ctrl+C in the
@@ -659,11 +667,12 @@ xiq is missing, whenever xic ends with an error or is killed, and after any end
 within 10 s (a switch picked on the boot lock excepted); only a clean quit after
 that ends the login. Logs are in `~/.local/state/xic/`.
 
-`fedup sync` builds and installs xic and xiq into `~/.local/bin` when the
-installed `--version` differs from `scripts/source-version.sh`, and gives xic
+`fedup sync` first brings this repo up to date (fast-forward only; what is here
+and not pushed stays), then builds and installs xic and xiq into `~/.local/bin`
+when the installed `--version` differs from `scripts/source-version.sh`, and gives xic
 `CAP_SYS_NICE`. That script lists what each is built from, and `build.rs`
 watches the same: a new input to the build goes into its list. Never try these
-hooks or the session on the real home or login; `tests/session_sh.rs` and
+scripts or the session on the real home or login; `tests/session_sh.rs` and
 `tests/going_back_sh.rs` run them with stand-ins.
 
 The install first keeps the pair the running session runs, as `xic.before` and

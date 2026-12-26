@@ -1,0 +1,13 @@
+*.swp
+*.swo
+.DS_Store
+__pycache__/
+
+# Build output: finished programs in xic/target and xiq/target, the rest under
+# ~/.cache (each one's .cargo/config.toml)
+target/
+# Session recordings (XIC_RECORD) and profiling output; recordings that become
+# regression tests are copied into xic/tests/ deliberately
+*.xicrec
+*.profraw
+perf.data*

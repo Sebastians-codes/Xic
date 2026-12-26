@@ -2,7 +2,6 @@
 //! their own with stand-ins for every program they run.
 
 use std::fs;
-use std::path::Path;
 use std::process::Command;
 
 mod script_home;
@@ -16,7 +15,7 @@ fn a_version_names_the_last_commit_of_the_sources_and_how_they_differ_from_it() 
     let (xic, xiq) = (version(&root, "xic"), version(&root, "xiq"));
     assert_eq!(xic.len(), 12, "{xic}");
     // A change elsewhere in the repo is no new version.
-    write(&root.join("dotfiles/x"), "x");
+    write(&root.join("session/x"), "x");
     git(&root, &["add", "-A"]);
     git(&root, &["commit", "-qm", "elsewhere"]);
     assert_eq!(version(&root, "xic"), xic);
@@ -115,7 +114,7 @@ fn installing_xic_gives_it_its_capability_in_the_same_step() {
     );
     program(&home.join("stubs/sudo"), &sudo);
     let run = |arguments: &[&str]| install(&root, &home, arguments);
-    // A fresh install, as fedup does it: the condition, then the hook.
+    // A fresh install, as a sync does it: the condition, then the install.
     assert!(!run(&["xic", "--check"]), "nothing installed");
     assert!(run(&["xic"]));
     assert!(cap.exists(), "installed without it");
@@ -138,117 +137,9 @@ fn installing_xic_gives_it_its_capability_in_the_same_step() {
 }
 
 #[test]
-fn a_login_starts_xic_locked_unless_another_was_picked() {
+fn a_login_starts_xic_locked() {
     let login = Login::new("login", "exit 0");
     assert_eq!(login.log_in("0"), [XIC]);
-    let niri = Login::new("login-niri", "exit 0");
-    niri.pick("niri\n");
-    assert_eq!(niri.log_in("10"), ["niri-session -l"]);
-    let hyprland = Login::new("login-hyprland", "exit 0");
-    hyprland.pick("hyprland\n");
-    assert_eq!(hyprland.log_in("10"), ["uwsm start hyprland-uwsm.desktop"]);
-    let named = Login::new("login-xic", "exit 0");
-    named.pick("xic\n");
-    assert_eq!(named.log_in("0"), [XIC]);
-}
-
-/// `uwsm` says no `times` times before it lets a session start; waiting for
-/// that takes no time.
-fn slow_to_start(login: &Login, times: u32) {
-    let asked = login.home.join("asked");
-    let body = format!(
-        "[ \"$1\" = check ] || exit 0\necho >>{0}\n[ \"$(wc -l <{0})\" -gt {times} ]",
-        asked.display()
-    );
-    program(&login.home.join("stubs/uwsm"), &body);
-    program(&login.home.join("stubs/sleep"), "true");
-}
-
-/// Whoever sits down at the laptop is on tty1 without a password.
-#[test]
-fn a_login_without_a_password_never_ends_at_a_shell() {
-    let login = Login::new("by-itself", "exit 0");
-    assert_eq!(login.log_in_on("/dev/tty1"), [XIC]);
-    // The session before is still ending: the next one waits for it.
-    let login = Login::new("by-itself-later", "exit 0");
-    slow_to_start(&login, 3);
-    assert_eq!(login.log_in_on("/dev/tty1"), [XIC]);
-    let login = Login::new("by-itself-niri", "exit 0");
-    slow_to_start(&login, 1);
-    login.pick("niri\n");
-    assert_eq!(login.log_in_on("/dev/tty1"), ["niri-session -l"]);
-}
-
-#[test]
-fn a_login_with_a_password_is_a_shell_where_no_session_may_start() {
-    let login = Login::new("tty2", "exit 0");
-    slow_to_start(&login, u32::MAX);
-    assert_eq!(login.log_in_on("/dev/tty2"), ["shell"]);
-}
-
-/// No key may stop what tty1 does before the session, from its first line on.
-#[test]
-fn the_shells_first_file_takes_the_keys_of_tty1() {
-    let packages = repo().join("profiles/cachyos/packages.toml");
-    let packages = fs::read_to_string(packages).unwrap();
-    for file in [".zshenv", ".zprofile"] {
-        let entry = format!("dotfiles/zsh/{file}\", link = \"~/{file}\"");
-        assert!(packages.contains(&entry), "{entry}");
-        let text = fs::read_to_string(repo().join("dotfiles/zsh").join(file)).unwrap();
-        assert!(text.contains("stty -isig"), "{file}");
-        assert!(text.contains("$TTY == /dev/tty1"), "{file}");
-    }
-}
-
-/// Not even before the shell reads its first file: the getty's login program
-/// takes them, and is login from then on, terminal or not.
-#[test]
-fn the_login_program_of_tty1_takes_its_keys_and_then_is_login() {
-    let home = fresh("tty1-login");
-    let login = home.join("login");
-    program(&login, "echo \"args:$*\"; stty -a 2>/dev/null; true");
-    let theirs = repo().join("dotfiles/systemd/tty1-login.sh");
-    let theirs = fs::read_to_string(theirs).unwrap();
-    let ours = theirs.replace(
-        "exec /usr/bin/login ",
-        &format!("exec {} ", login.display()),
-    );
-    assert_ne!(ours, theirs, "it ends as login");
-    let script = home.join("tty1-login");
-    write(&script, &ours);
-    let run = format!("sh {} -p -f -- pmp", script.display());
-    let mut on_a_terminal = Command::new("script");
-    on_a_terminal.args(["-qec", &run, "/dev/null"]);
-    let (text, well) = said(&mut on_a_terminal);
-    assert!(well && text.contains("args:-p -f -- pmp"), "{text}");
-    assert!(text.contains("-isig"), "{text}");
-    let mut without = Command::new("sh");
-    let (text, well) = said(without.args(["-c", &format!("{run} </dev/null")]));
-    assert!(well && text.contains("args:-p -f -- pmp"), "{text}");
-}
-
-/// A setting that names a program that is not there would keep tty1 from
-/// logging in at all.
-#[test]
-fn the_login_program_of_tty1_is_installed_before_what_names_it() {
-    const INSTALLED: &str = "/usr/local/lib/fedup/tty1-login";
-    let read = |file: &str| fs::read_to_string(repo().join(file)).unwrap();
-    let getty = read("dotfiles/systemd/getty-autologin.conf");
-    assert!(getty.contains(&format!("--login-program {INSTALLED} ")));
-    let packages = read("profiles/cachyos/packages.toml");
-    let hook = packages.lines().find(|l| l.contains("tty1-login.sh"));
-    let (install, unless) = hook.unwrap().split_once("unless").unwrap();
-    let first = install.find(&format!("tty1-login.sh {INSTALLED} && "));
-    let then = install.find("getty-autologin.conf /etc/systemd");
-    assert!(first.unwrap() < then.unwrap(), "{install}");
-    assert!(install.contains("-Dm755"), "{install}");
-    // Either of them changed has both installed again.
-    for one in [
-        &format!("tty1-login.sh {INSTALLED}"),
-        "getty-autologin.conf",
-    ] {
-        assert!(unless.contains(one), "{unless}");
-    }
 }
 
 #[test]
@@ -303,10 +194,6 @@ fn a_switch_picked_on_its_boot_lock_at_once_is_no_failure() {
     let login = Login::new("switched", pick);
     login.pick("xic\n");
     assert_eq!(login.log_in("10"), [XIC]);
-    assert_eq!(
-        login.log_in("10"),
-        [XIC, "uwsm start hyprland-uwsm.desktop"]
-    );
 }
 
 #[test]
@@ -317,8 +204,6 @@ fn a_switch_that_ends_xic_by_the_signal_itself_is_no_failure_either() {
         let login = Login::new(&format!("switch-killed-{fail_seconds}"), pick);
         login.pick("xic\n");
         assert_eq!(login.log_in(fail_seconds), [XIC], "{fail_seconds}");
-        let next = login.log_in(fail_seconds);
-        assert_eq!(next, [XIC, "uwsm start hyprland-uwsm.desktop"]);
     }
 }
 
@@ -331,47 +216,23 @@ fn without_a_xic_or_a_xiq_to_lock_it_niri_starts() {
     }
 }
 
-/// fedup asks every hook's condition before it runs any, so the capability
-/// cannot be a hook of its own after the install.
+/// The session script starts and ends it by name; without the polkit agent no
+/// program could ask for more rights.
 #[test]
-fn fedup_installs_xic_and_caps_it_in_one_hook() {
-    let packages = repo().join("profiles/cachyos/packages.toml");
-    let packages = fs::read_to_string(packages).unwrap();
-    let hook = "{ cmd = \"sh ~/.config/fedup/scripts/install-built.sh xic\", \
-                unless = \"sh ~/.config/fedup/scripts/install-built.sh xic --check\" }";
-    assert!(packages.contains(hook));
-    assert!(!packages.contains("scripts/xic-cap.sh"));
-}
-
-/// The files fedup links into the home, which the session starts by name.
-#[test]
-fn fedup_puts_the_sessions_units_and_portals_in_place() {
-    let packages = repo().join("profiles/cachyos/packages.toml");
-    let packages = fs::read_to_string(packages).unwrap();
-    for (file, link) in [
-        ("systemd/user/xic-session.target", ".config/systemd/user"),
-        ("systemd/user/xic-shutdown.target", ".config/systemd/user"),
-        (
-            "xdg-desktop-portal/xic-portals.conf",
-            ".config/xdg-desktop-portal",
-        ),
-    ] {
-        assert!(repo().join("dotfiles").join(file).exists(), "{file}");
-        let name = Path::new(file).file_name().unwrap().to_str().unwrap();
-        let entry = format!("dotfiles/{file}\", link = \"~/{link}/{name}\"");
-        assert!(packages.contains(&entry), "{entry}");
-    }
-    let target = repo().join("dotfiles/systemd/user/xic-session.target");
-    let target = fs::read_to_string(target).unwrap();
+fn the_sessions_target_brings_the_desktop_session_and_the_polkit_agent() {
+    let read = |file: &str| fs::read_to_string(repo().join("session").join(file)).unwrap();
+    let target = read("xic-session.target");
     assert!(target.contains("BindsTo=graphical-session.target"));
     assert!(target.contains("plasma-polkit-agent.service"));
+    let shutdown = read("xic-shutdown.target");
+    assert!(shutdown.contains("Conflicts=graphical-session.target"));
 }
 
 /// What only GNOME's portal has must be named, or `XDG_CURRENT_DESKTOP`'s
 /// GNOME starts it; the keyring's secrets must stay.
 #[test]
 fn no_portal_is_asked_that_needs_gnomes_shell() {
-    let conf = repo().join("dotfiles/xdg-desktop-portal/xic-portals.conf");
+    let conf = repo().join("session/xic-portals.conf");
     let conf = fs::read_to_string(conf).unwrap();
     let asked = |interface: &str| {
         let key = format!("org.freedesktop.impl.portal.{interface}=");

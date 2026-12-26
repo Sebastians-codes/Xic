@@ -1068,7 +1068,7 @@ driver thread that a display being looked at anew can stall for 3 s a head.
 The user switched on 2026-12-05, after a TTY run that worked: the laptop
 boots into xic, niri stays installed as the fallback.
 
-- **Boot:** autologin on tty1; `~/.zprofile` (dotfiles/zsh) starts xic unless
+- **Boot:** autologin on tty1; `~/.zprofile` (in fedup) starts xic unless
   the boot lock's switch picked niri or Hyprland
   (`~/.local/state/xiq/session`). `scripts/xic-session.sh` runs the installed
   xic on the terminal, covered from the start (`XIC_LOCK_AT_START`) with `xiq
@@ -1083,7 +1083,7 @@ boots into xic, niri stays installed as the fallback.
   (`scripts/xic-cap.sh`), and runs too when only that is missing. A running
   session keeps the old programs until it ends.
 - **Going back:** each install keeps the pair in use as `xic.before` and
-  `xiq.before`; `sh ~/.config/fedup/scripts/xic-back.sh`, also from a text
+  `xiq.before`; `sh ~/source/projects/xic/scripts/xic-back.sh`, also from a text
   terminal, puts them back for the next login and keeps syncs from bringing
   the same sources again. `xic/scripts/rehearse.sh` rehearses update, mixed
   versions, the fall to niri and the way back.

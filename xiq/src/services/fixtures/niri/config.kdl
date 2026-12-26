@@ -1,0 +1,266 @@
+// niri config, mirrors the movement binds of hypr/hyprland.lua.
+// Symlinked to ~/.config/niri by fedup (dotfiles.toml).
+
+input {
+    keyboard {
+        xkb {
+            layout "us,se"
+            options "caps:escape"
+        }
+    }
+    // Hyprland: accel_profile flat, sensitivity 0 (niri defaults to adaptive accel)
+    mouse {
+        accel-profile "flat"
+        accel-speed 0.0
+    }
+    touchpad {
+        tap
+        accel-profile "flat"
+        accel-speed 0.0
+    }
+    // focus follows the mouse (Hyprland follow_mouse = 1); max-scroll-amount stops
+    // it from scrolling the column strip when you just brush a window
+    focus-follows-mouse max-scroll-amount="0%"
+}
+
+// Per-machine monitors + workspace pins live in hosts/<hostname>.kdl; fedup links the
+// right one to host.kdl (profile packages.toml). ws-pin.py and output-pin.py write
+// there too (run by hand for now), so machines don't overwrite each other.
+include optional=true "host.kdl"
+
+layout {
+    // Hyprland: gaps_in 2 / gaps_out 4, no border
+    gaps 4
+    // Mod+R cycles these (1/3, 1/2, 2/3, full), same as the Hyprland WIDTHS.
+    preset-column-widths {
+        proportion 0.33333
+        proportion 0.5
+        proportion 0.66667
+        proportion 1.0
+    }
+    default-column-width { proportion 0.5; }
+    border { off; }
+    // faint dark outline on the focused window (Hyprland active_border 00000055)
+    // faint dark outline on the focused window (Hyprland active_border 00000055)
+    focus-ring {
+        width 1
+        active-color "#00000055"
+        inactive-color "#00000000"
+    }
+    shadow { off; }
+}
+
+cursor {
+    xcursor-size 24
+    hide-when-typing
+    hide-after-inactive-ms 3000
+}
+
+environment {
+    // Electron/Chromium only pick the gnome-keyring (libsecret) backend when they
+    // recognise the desktop; on plain "niri" they fall back to basic_text and
+    // can't read saved credentials (Flow, Vesktop, Spotify...). Same trick as
+    // the Hyprland host config. Colon list: portals still match "niri".
+    XDG_CURRENT_DESKTOP "niri:GNOME"
+    QT_QPA_PLATFORMTHEME "kde"
+    QT_WAYLAND_DISABLE_WINDOWDECORATION "1"
+    // the terminal for anything that asks (Edi's debugger, launchers, scripts)
+    TERMINAL "hyq"
+}
+
+// Rounded corners 20, opacity 0.95 focused / 0.90 unfocused (as Hyprland).
+window-rule {
+    geometry-corner-radius 20
+    clip-to-geometry true
+}
+// Blur behind every window and xiq's frosted surfaces (Hyprland: passes 3, size
+// 9). Only visible where the surface is semi-transparent. Tuned for frosted glass:
+// a smoother, wider blur, a little grain, colours lifted only slightly.
+blur {
+    passes 3
+    offset 4
+    noise 0.03
+    saturation 1.2
+}
+window-rule {
+    // hyq blurs itself as its own blur setting says (ext-background-effect)
+    exclude app-id="^hyq$"
+    background-effect {
+        blur true
+    }
+}
+// xiq's frosted surfaces (Frosted widgets, a translucent theme background):
+// blur what's actually behind them (windows), not just the backdrop.
+layer-rule {
+    match namespace="^xiq"
+    background-effect {
+        xray false
+    }
+}
+window-rule {
+    match is-active=true
+    // keep these opaque (text stays solid; ghostty makes its own background transparent)
+    exclude app-id="^com\\.mitchellh\\.ghostty$"
+    exclude app-id="^hyq$"
+    exclude app-id="^flow$"
+    exclude app-id="^microsoft-edge"
+    exclude app-id="^msedge-"
+    exclude app-id="^brave"
+    opacity 0.95
+}
+window-rule {
+    match is-active=false
+    // keep these opaque (text stays solid; ghostty makes its own background transparent)
+    exclude app-id="^com\\.mitchellh\\.ghostty$"
+    exclude app-id="^hyq$"
+    exclude app-id="^flow$"
+    exclude app-id="^microsoft-edge"
+    exclude app-id="^msedge-"
+    exclude app-id="^brave"
+    opacity 0.90
+}
+
+prefer-no-csd
+
+// niri's "Important Hotkeys" help overlay pops up at every login by default
+hotkey-overlay {
+    skip-at-startup
+}
+
+// Animations
+animations {
+    // Off: niri's slide shows a dark strip between workspaces (no setting for it)
+    workspace-switch { off; }
+    // snappy column scrolling (also keeps the SUPER+F un-pin refocus short)
+    horizontal-view-movement {
+        spring damping-ratio=1.0 stiffness=2500 epsilon=0.0001
+    }
+}
+
+// No display manager (autologin on tty1, cachy): lock straight away so xiq's lock acts
+// as the login screen (its PAM service includes login, so it also unlocks gnome-keyring).
+spawn-at-startup "sh" "-c" "test -f /etc/systemd/system/getty@tty1.service.d/autologin.conf && exec $HOME/.local/bin/xiq lock --boot"
+spawn-at-startup "sh" "-c" "$HOME/.config/niri/autofull.py"
+// The bar (xiq, built from ~/.config/fedup/xiq); it restarts itself if it crashes.
+// Its `xiq <command>` client drives the media/volume/brightness keys below, and works
+// even when the bar isn't up (the power menu falls back to niri's exit dialog).
+spawn-at-startup "sh" "-c" "exec $HOME/.local/bin/xiq"
+
+
+binds {
+    Mod+Return { spawn "sh" "-c" "$HOME/.config/niri/autofull.py prepare & exec $HOME/.local/bin/hyq"; }
+    // xiq launcher: apps/windows/files/run/calc (Tab = windows); Esc closes
+    Mod+BackSpace { spawn-sh "$HOME/.local/bin/xiq launcher toggle"; }
+    // Wallpapers: the next one, or the carousel to pick one.
+    Mod+W { spawn-sh "$HOME/.local/bin/xiq wallpaper next"; }
+    Mod+Shift+W { spawn-sh "$HOME/.local/bin/xiq wallpaper picker"; }
+    Mod+Space { switch-layout "next"; }
+    Mod+Q { close-window; }
+    Mod+V { toggle-window-floating; }
+    // Lock (xiq lock; idle locking, lock-before-suspend and screens-off are xiq's too).
+    Mod+Ctrl+L { spawn-sh "$HOME/.local/bin/xiq lock"; }
+    // xiq launcher in power mode: lock / logout / suspend / reboot / shutdown
+    Mod+Escape { spawn-sh "$HOME/.local/bin/xiq launcher power"; }
+
+    // Focus: H/L (and arrows) step columns and cross to the neighbouring
+    // monitor at the end of the strip; J/K move within a column.
+    Mod+H     { focus-column-or-monitor-left; }
+    Mod+L     { focus-column-or-monitor-right; }
+    Mod+Left  { focus-column-or-monitor-left; }
+    Mod+Right { focus-column-or-monitor-right; }
+    Mod+J     { focus-window-or-monitor-down; }
+    Mod+K     { focus-window-or-monitor-up; }
+    Mod+Down  { focus-window-or-monitor-down; }
+    Mod+Up    { focus-window-or-monitor-up; }
+
+    // Move: Shift+H/L moves the column (crossing monitors at the edge),
+    // Alt+H/L stacks the window into the neighbouring column (or pops it
+    // back out), Shift+J/K reorders within a column.
+    Mod+Shift+H     { move-column-left-or-to-monitor-left; }
+    Mod+Shift+L     { move-column-right-or-to-monitor-right; }
+    Mod+Alt+H       { consume-or-expel-window-left; }
+    Mod+Alt+L       { consume-or-expel-window-right; }
+    Mod+Shift+J     { move-window-down; }
+    Mod+Shift+K     { move-window-up; }
+    Mod+Shift+Comma  { move-column-left; }
+    Mod+Shift+Period { move-column-right; }
+
+    // Column width
+    Mod+R { switch-preset-column-width; }
+    Mod+Minus { set-column-width "-10%"; }
+    Mod+Equal { set-column-width "+10%"; }
+    // pin a window full width: it stays full when more windows open (autofull.py)
+    Mod+F { spawn "sh" "-c" "$HOME/.config/niri/autofull.py pin"; }
+    Mod+Shift+F { fullscreen-window; }
+
+    // Workspaces 1-10 (key 0 = 10)
+    Mod+1 { focus-workspace "1"; }
+    Mod+2 { focus-workspace "2"; }
+    Mod+3 { focus-workspace "3"; }
+    Mod+4 { focus-workspace "4"; }
+    Mod+5 { focus-workspace "5"; }
+    Mod+6 { focus-workspace "6"; }
+    Mod+7 { focus-workspace "7"; }
+    Mod+8 { focus-workspace "8"; }
+    Mod+9 { focus-workspace "9"; }
+    Mod+0 { focus-workspace "10"; }
+    Mod+Shift+1 { move-column-to-workspace "1"; }
+    Mod+Shift+2 { move-column-to-workspace "2"; }
+    Mod+Shift+3 { move-column-to-workspace "3"; }
+    Mod+Shift+4 { move-column-to-workspace "4"; }
+    Mod+Shift+5 { move-column-to-workspace "5"; }
+    Mod+Shift+6 { move-column-to-workspace "6"; }
+    Mod+Shift+7 { move-column-to-workspace "7"; }
+    Mod+Shift+8 { move-column-to-workspace "8"; }
+    Mod+Shift+9 { move-column-to-workspace "9"; }
+    Mod+Shift+0 { move-column-to-workspace "10"; }
+
+    // Mod+scroll steps workspaces on the current monitor
+    Mod+WheelScrollDown cooldown-ms=150 { focus-workspace-down; }
+    Mod+WheelScrollUp   cooldown-ms=150 { focus-workspace-up; }
+
+    Print { screenshot; }
+    Shift+Print { screenshot-screen; }
+
+    // Through xiq so the bar reacts instantly; same 5% steps / 100% cap /
+    // brightness curve (-e4 -n2) as before. Mic mute stays on wpctl.
+    XF86AudioRaiseVolume allow-when-locked=true { spawn-sh "$HOME/.local/bin/xiq volume up"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn-sh "$HOME/.local/bin/xiq volume down"; }
+    XF86AudioMute        allow-when-locked=true { spawn-sh "$HOME/.local/bin/xiq volume toggle-mute"; }
+    XF86AudioMicMute     allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "toggle"; }
+    XF86MonBrightnessUp   allow-when-locked=true { spawn-sh "$HOME/.local/bin/xiq brightness up"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn-sh "$HOME/.local/bin/xiq brightness down"; }
+    XF86AudioPlay { spawn-sh "$HOME/.local/bin/xiq media play-pause"; }
+    XF86AudioNext { spawn-sh "$HOME/.local/bin/xiq media next"; }
+    XF86AudioPrev { spawn-sh "$HOME/.local/bin/xiq media previous"; }
+}
+
+// The window borders / shadows follow xiq's theme (written by xiq; ignored by git).
+include optional=true "xiq.kdl"
+
+// The niri settings GUI's managed include (written by xiq; ignored by git). Last
+// so its binds override the defaults above (niri >= 25.11 positional merge).
+include optional=true "settings.kdl"
+
+// Games: fully opaque, no blur or rounding, VRR on. A translucent or blurred
+// window can't be scanned out directly, so the global opacity/blur rules above
+// (and settings.kdl's) would force every fullscreen game through compositing.
+// Last in the file so it overrides settings.kdl's opacity.
+window-rule {
+    match app-id="^gamescope$"
+    match app-id="^steam_app_"
+    match app-id="^steam_proton$"
+    opacity 1.0
+    geometry-corner-radius 0
+    clip-to-geometry false
+    background-effect {
+        blur false
+    }
+    variable-refresh-rate true
+}
+
+// Render and present on the RTX 4070 (both screens hang off it), pinned by PCI
+// path so renderD numbering can't swap it for the iGPU.
+debug {
+    render-drm-device "/dev/dri/by-path/pci-0000:01:00.0-render"
+}

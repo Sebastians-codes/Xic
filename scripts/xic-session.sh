@@ -1,10 +1,11 @@
 #!/bin/sh
-# The login session in xic, started by ~/.zprofile on tty1: xic on this
-# terminal, covered and locked from the start, its log in a file. Should it end
-# with an error, killed or not, at any time, niri is started instead, and so it
-# is after any end within the first seconds: a broken xic never leaves a dead
-# login, nor one logging in over and over. Only a clean quit later, or a switch
-# picked on its boot lock, ends the login.
+# The login session in xic, started by the login shell on a text terminal (for
+# its author by fedup's ~/.zprofile, on tty1): xic on this terminal, covered and
+# locked from the start, its log in a file. Should it end with an error, killed
+# or not, at any time, niri is started instead, and so it is after any end
+# within the first seconds: a broken xic never leaves a dead login, nor one
+# logging in over and over. Only a clean quit later, or a switch picked on its
+# boot lock, ends the login.
 #   XIC_BINARY=PATH       default ~/.local/bin/xic
 #   XIC_FAIL_SECONDS=N    how soon even a clean end is a failure, default 10
 set -u
@@ -18,7 +19,8 @@ soon=${XIC_FAIL_SECONDS:-10}
 
 niri_instead() {
     echo "xic-session.sh: $1; starting niri" >>"$log"
-    # -l: see ~/.zprofile.
+    # -l: this is a login shell already. Without it niri-session runs itself
+    # anew through one, which would start this again.
     exec niri-session -l >/dev/null 2>&1
 }
 

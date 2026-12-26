@@ -13,14 +13,14 @@ Design choices locked in (2026-11-24):
 
 ## Where it lives
 
-The source is part of the fedup dotfiles repo (`~/.config/fedup/xiq`;
-`~/source/projects/xiq` is a symlink to it). Each copy of it (a git worktree
-too) builds apart, by `.cargo/config.toml`: finished programs in its own
-git-ignored `target/`, the rest (~1.5 GB) under
-`~/.cache/xiq/build/<hash of the workspace path>`, outside the auto-pushed
-repo; xic's `scripts/sweep-builds.sh` deletes those of copies gone. fedup's shared `packages.toml` has a post hook that runs
-`cargo install --path . --root ~/.local --locked` when the source is newer
-than `~/.local/bin/xiq`; niri and Hyprland start and bind that binary.
+Beside xic, in one repo (`~/source/projects/xic`; until 2026-12-26 both were
+part of the fedup dotfiles). Each copy of it (a git worktree too) builds apart,
+by `.cargo/config.toml`: finished programs in its own git-ignored `target/`, the
+rest (~1.5 GB) under `~/.cache/xiq/build/<hash of the workspace path>`; xic's
+`scripts/sweep-builds.sh` deletes those of copies gone. The repo's
+`scripts/install-built.sh xiq` installs it into `~/.local/bin` when that one is
+of other sources; fedup's shared `packages.toml` runs it on every sync. niri and
+Hyprland start and bind that binary.
 
 ## Layering
 

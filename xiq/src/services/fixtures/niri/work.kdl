@@ -1,0 +1,38 @@
+// A laptop at a desk: two Dells + built-in eDP-1. Display manager (greetd)
+// login: no autologin, so xiq's boot lock is skipped (see config.kdl).
+
+output "Dell Inc. DELL U2412M AAAA11111111" {
+    position x=2460 y=-120
+}
+
+output "Dell Inc. DELL U2412M AAAA22222222" {
+    position x=4380 y=-120
+}
+
+// Current desk (other serials than above): eDP-1 sits under the left Dell,
+// shifted 400 px right so it also reaches under the right Dell.
+output "Dell Inc. DELL U2412M BBBB11111111" {
+    position x=5360 y=0
+}
+
+output "Dell Inc. DELL U2412M BBBB22222222" {
+    position x=7280 y=0
+}
+
+output "eDP-1" {
+    position x=5760 y=1200
+}
+
+// Fixed workspaces 1-10 pinned to monitors, like Hyprland's persistent rules.
+// Pinned by monitor make/model/serial: DP-n connector names change between
+// boots and docks. Mod+N jumps to the named workspace (and its monitor) regardless of focus.
+workspace "1" { open-on-output "Dell Inc. DELL U2412M BBBB11111111"; }
+workspace "2" { open-on-output "Dell Inc. DELL U2412M BBBB11111111"; }
+workspace "3" { open-on-output "Dell Inc. DELL U2412M BBBB11111111"; }
+workspace "4" { open-on-output "Dell Inc. DELL U2412M BBBB22222222"; }
+workspace "5" { open-on-output "Dell Inc. DELL U2412M BBBB22222222"; }
+workspace "6" { open-on-output "Dell Inc. DELL U2412M BBBB22222222"; }
+workspace "7"  { open-on-output "eDP-1"; }
+workspace "8"  { open-on-output "eDP-1"; }
+workspace "9"  { open-on-output "eDP-1"; }
+workspace "10" { open-on-output "eDP-1"; }

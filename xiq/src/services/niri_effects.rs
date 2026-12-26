@@ -215,7 +215,7 @@ mod tests {
     use super::*;
     use crate::services::niri_cfg::Doc;
 
-    const CONFIG: &str = include_str!("../../../dotfiles/niri/config.kdl");
+    const CONFIG: &str = include_str!("fixtures/niri/config.kdl");
 
     fn flat(src: &str) -> Vec<FlatNode> {
         let doc = Doc::parse(src).unwrap();

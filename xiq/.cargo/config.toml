@@ -2,7 +2,7 @@
 # The finished programs, here in the workspace (git-ignored): a place shared by
 # copies of the workspace (git worktrees) let one run what another built.
 target-dir = "target"
-# Everything else cargo writes, which is what grows large, outside the fedup
-# repo (it auto-pushes) and apart for each copy:
+# Everything else cargo writes, which is what grows large, outside the
+# repo and apart for each copy:
 # ~/.cache/xiq/build/<hash of the workspace path>. xic's check.sh sweeps them.
 build-dir = "{cargo-cache-home}/../.cache/xiq/build/{workspace-path-hash}"

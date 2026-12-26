@@ -3,6 +3,6 @@
 # this one by a pattern, and a place shared by copies of the workspace (git
 # worktrees) let one run what another built.
 target-dir = "target"
-# Everything else cargo writes, which is what grows large, outside the fedup
+# Everything else cargo writes, which is what grows large, outside the
 # repo and apart for each copy: ~/.cache/xic/build/<hash of the workspace path>.
 build-dir = "{cargo-cache-home}/../.cache/xic/build/{workspace-path-hash}"

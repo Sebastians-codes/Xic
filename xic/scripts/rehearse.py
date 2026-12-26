@@ -68,8 +68,7 @@ class Rehearsal:
             shutil.copy(f"{old}/{name}", f"{self.bin}/{name}")
             self.old[name] = version(f"{self.bin}/{name}")
         os.makedirs(f"{self.home}/.config", exist_ok=True)
-        os.symlink(REPO, f"{self.home}/.config/fedup")
-        self.scripts = f"{self.home}/.config/fedup/scripts"
+        self.scripts = f"{REPO}/scripts"
         os.makedirs(self.state, exist_ok=True)
         shutil.copytree(os.environ["XIC_SETTINGS"], f"{self.state}/xiq")
         with open(f"{self.state}/xiq/session", "w") as out:
@@ -168,7 +167,7 @@ class Rehearsal:
         )
 
     def start(self, soon=0):
-        """What ~/.zprofile runs."""
+        """What the login shell runs."""
         for name in glob.glob(f"{self.state}/xic/session-*"):
             os.remove(name)
         self.session = subprocess.Popen(
