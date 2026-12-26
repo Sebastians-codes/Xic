@@ -15,35 +15,49 @@ A Wayland desktop in two programs, written in Rust.
 > not in the settings is in `xic/src/config.rs` and `xiq/src/config.rs`: change
 > it and install again.
 
-## What you need
-
-| | |
-|---|---|
-| To build | Rust ([rustup](https://rustup.rs)), git, pkg-config, and the development files of D-Bus and libxkbcommon |
-| On Arch | `dbus libxkbcommon pkgconf` |
-| On Fedora | `dbus-devel libxkbcommon-devel pkgconf` |
-| On Ubuntu | `libdbus-1-dev libxkbcommon-dev pkg-config` |
-| To run | systemd, a Vulkan driver, PipeWire with WirePlumber |
-| For X11 programs | `xwayland-satellite` |
-| For file choosers in apps | `xdg-desktop-portal` and `xdg-desktop-portal-gtk` |
-| Used if there | `ghostty` or `foot` (terminal), `brightnessctl`, `ffmpeg` (editing clips), `niri` (started if xic fails) |
-
 ## Install and update
+
+You need Arch, or a distribution made from it (CachyOS, EndeavourOS), and git:
 
     git clone https://codeberg.org/pmp/xic.git
     cd xic
     sh install.sh
 
+That is all: the installer has pacman get whatever is missing, Rust included,
+and asks nothing but your password. On NVIDIA, have the card's
+[driver](https://wiki.archlinux.org/title/NVIDIA) installed before.
+
+Super+Return opens [hyq](https://codeberg.org/pmp/hyq), ghostty or foot. Any
+other terminal you open from the launcher. To have one of the three installed
+too (hyq is cloned beside this folder and built), name it:
+
+    sh install.sh --terminal hyq
+
 Run it as yourself. It builds both programs into `~/.local/bin`, links the
-session's files into your home, and asks for sudo for two things: the lock
-screen's PAM service, and the right to raise xic's own priority
-(`CAP_SYS_NICE`). Keep the folder: the session starts from it.
+session's files into your home, and asks for sudo for three things: the
+packages, the lock screen's PAM service, and the right to raise xic's own
+priority (`CAP_SYS_NICE`). Keep the folder: the session starts from it.
 
 To update, run `git pull` and `sh install.sh` again; it builds only what
 changed. A session that is running is not touched, so log out and in for the new
 one. If that one is no good, this puts the pair you had before back:
 
     sh scripts/xic-back.sh
+
+What it installs, if it is not there yet:
+
+| | |
+|---|---|
+| To build | `rustup` (unless there is a Rust already), `gcc`, `pkgconf`, `dbus`, `libxkbcommon` |
+| To draw | `mesa`, `vulkan-icd-loader`, `vulkan-radeon` or `vulkan-intel` for your card, `noto-fonts`, `librsvg` (icons) |
+| Sound | `pipewire`, `pipewire-audio`, `pipewire-pulse` and `pipewire-jack` (unless there is PulseAudio or JACK), `wireplumber`, `libpulse` |
+| X11 programs, Steam among them | `xwayland-satellite` |
+| Screen sharing, file choosers in apps | `xdg-desktop-portal-gtk` |
+| To build hyq, with `--terminal hyq` | `make`, `clang`, `lld` |
+| The rest | `ffmpeg` (editing clips), `fd` (finding files in the launcher), `curl` (album covers), `libnotify`, `xdg-utils`, `brightnessctl` (laptops) |
+
+To do without some of it, get the others yourself and run
+`sh install.sh --no-packages`.
 
 ## Start it
 
@@ -64,7 +78,7 @@ if you have it. Logs are in `~/.local/state/xic/`.
 
 | Keys | |
 |---|---|
-| Super+Return | terminal |
+| Super+Return | terminal: hyq, ghostty or foot, the first there is |
 | Super+Backspace | launcher; the settings are in there too |
 | Super+Q | close the window |
 | Super+H/J/K/L or arrows | move the focus |

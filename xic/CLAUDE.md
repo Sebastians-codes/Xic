@@ -676,8 +676,11 @@ scripts or the session on the real home or login; `tests/session_sh.rs` and
 `tests/going_back_sh.rs` run them with stand-ins.
 
 `install.sh` in the repo root does all of an install at once, for whoever has
-no fedup: both programs, the links to `session/` and the PAM file. A file added
-there for fedup to put in place goes into it too (`tests/install_sh.rs`).
+no fedup: the packages that are missing (Arch and what is made from it only),
+both programs, the links to `session/` and the PAM file. A file added there for
+fedup to put in place goes into it too (`tests/install_sh.rs`), and so does the
+package of a program or library that xic or xiq newly uses, with a word on what
+it is for in `README.md`.
 
 The install first keeps the pair the running session runs, as `xic.before` and
 `xiq.before`, both or neither; one never tried does not replace it. The bar is

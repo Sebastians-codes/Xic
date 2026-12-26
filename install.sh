@@ -1,23 +1,122 @@
 #!/bin/sh
 # Installs xic and xiq for the user who runs it, or brings them up to date:
-#   sh install.sh
-# It builds what is not installed yet into ~/.local/bin, links the session's
-# files (session/) into the home, and gives the lock screen its PAM service. It
-# asks for sudo for two things only: that service, and CAP_SYS_NICE for xic.
-# Run again it does what is left to do. Nothing that runs is touched: the next
-# login has the new ones, and `sh scripts/xic-back.sh` puts the old ones back.
-# What it needs is in README.md.
+#   sh install.sh                    on Arch, or what is made from it
+#   sh install.sh --terminal NAME    with a terminal too: ghostty, foot or hyq
+#   sh install.sh --no-packages      without looking at what else is installed
+# It has pacman install what is missing of what the two need, builds what is not
+# installed yet into ~/.local/bin, links the session's files (session/) into the
+# home, and gives the lock screen its PAM service. It asks nothing but sudo's
+# password, for three things only: the packages, that service, and CAP_SYS_NICE
+# for xic. Run again it does what is left to do. Nothing that runs is touched:
+# the next login has the new ones, and `sh scripts/xic-back.sh` puts the old
+# ones back.
 #   XIC_PAM_DIR=DIR    default /etc/pam.d
+#   XIC_SYS_DIR=DIR    default /sys
 set -eu
 repo=$(cd "$(dirname "$0")" && pwd -P)
 PATH=$HOME/.cargo/bin:$PATH
 pam=${XIC_PAM_DIR:-/etc/pam.d}/xiq-lock
+sys=${XIC_SYS_DIR:-/sys}
+# Beside this repo, where hyq is cloned to if it is picked.
+hyq=$(dirname "$repo")/hyq
 
+packages=yes
+terminal=
+while [ $# -gt 0 ]; do
+    case $1:${2-} in
+    --no-packages:*) packages=no ;;
+    --terminal:ghostty | --terminal:foot | --terminal:hyq)
+        terminal=$2
+        shift
+        ;;
+    *)
+        echo "usage: sh install.sh [--terminal ghostty|foot|hyq] [--no-packages]" >&2
+        exit 2
+        ;;
+    esac
+    shift
+done
 if [ "$(id -u)" = 0 ]; then
     echo "install.sh: run it as yourself, without sudo: it installs into your home" >&2
     exit 1
 fi
-if ! cargo --version >/dev/null 2>&1; then
+
+rust_works() {
+    cargo --version >/dev/null 2>&1
+}
+
+# Succeeds if a package is installed, or another that stands in for it.
+have() {
+    pacman -T "$1" >/dev/null 2>&1
+}
+
+# has_card VENDOR: whether there is a graphics card of that PCI vendor.
+has_card() {
+    cat "$sys"/class/drm/card*/device/vendor 2>/dev/null | grep -qx "$1"
+}
+
+have_hyq() {
+    [ -x "$HOME/.local/bin/hyq" ] || command -v hyq >/dev/null
+}
+
+# What xic and xiq need, as Arch's packages. README.md says what each is for: a
+# new one goes into both. Other compositors are never among them, and a terminal
+# only if one was asked for.
+wanted() {
+    # To build them.
+    echo gcc pkgconf dbus libxkbcommon
+    rust_works || command -v rustup >/dev/null || echo rustup
+    # What draws. NVIDIA's driver comes with a kernel module, which is for the
+    # user to choose: see below.
+    echo mesa vulkan-icd-loader noto-fonts librsvg
+    ! has_card 0x1002 || echo vulkan-radeon
+    ! has_card 0x8086 || echo vulkan-intel
+    # Sound, and screens shared.
+    echo pipewire pipewire-audio wireplumber libpulse
+    # Not over PulseAudio or JACK themselves: those are for the user to replace.
+    # ffmpeg needs a JACK, and pacman left to pick one takes the other.
+    have pulse-native-provider || echo pipewire-pulse
+    have jack || echo pipewire-jack
+    echo xdg-desktop-portal-gtk
+    # Programs they start.
+    echo xwayland-satellite ffmpeg fd curl libnotify xdg-utils
+    [ -z "$(ls "$sys/class/backlight" 2>/dev/null)" ] || echo brightnessctl
+    case $terminal in
+    # To build it: its Makefile and .cargo/config.toml.
+    hyq) have_hyq || echo make clang lld ;;
+    *) echo "$terminal" ;;
+    esac
+}
+
+if [ "$packages" = no ]; then
+    :
+elif ! command -v pacman >/dev/null; then
+    echo "There is no pacman here, so what is missing is not installed: README.md has the list."
+else
+    # Names what is missing, and fails if anything is.
+    # shellcheck disable=SC2046
+    missing=$(pacman -T $(wanted)) || true
+    if [ -n "$missing" ]; then
+        echo "Missing, so pacman installs:" $missing
+        # shellcheck disable=SC2086
+        if ! sudo pacman -S --needed --noconfirm $missing; then
+            echo "install.sh: the packages are not installed, so nothing else was done." >&2
+            echo "If pacman did not find some, update first: sudo pacman -Syu" >&2
+            echo "To go on without them: sh install.sh --no-packages" >&2
+            exit 1
+        fi
+    fi
+    if has_card 0x10de && ! have nvidia-utils && ! have vulkan-nouveau; then
+        echo "The NVIDIA card has no Vulkan driver yet: https://wiki.archlinux.org/title/NVIDIA"
+    fi
+fi
+
+# A fresh rustup has no toolchain.
+if ! rust_works && command -v rustup >/dev/null; then
+    echo "Rust: getting the stable toolchain"
+    rustup default stable || true
+fi
+if ! rust_works; then
     echo "install.sh: cargo does not work; install rust first (https://rustup.rs)" >&2
     exit 1
 fi
@@ -51,8 +150,21 @@ put xic-shutdown.target .config/systemd/user
 put xic-portals.conf .config/xdg-desktop-portal
 put xic.portal .local/share/xdg-desktop-portal/portals
 
-if ! cmp -s "$repo/pam/xiq-lock" "$pam"; then
+if [ "$(cat "$repo/pam/xiq-lock")" != "$(cat "$pam" 2>/dev/null)" ]; then
     echo "$pam: installing"
     sudo install -m 644 "$repo/pam/xiq-lock" "$pam"
 fi
 echo "Installed. The next login has them."
+
+if [ "$terminal" = hyq ] && ! have_hyq; then
+    echo "hyq: building"
+    if ! { [ -e "$hyq/Makefile" ] || git clone https://codeberg.org/pmp/hyq.git "$hyq"; } ||
+        ! make -C "$hyq" install; then
+        echo "install.sh: everything but hyq is installed; run this again to retry it" >&2
+        exit 1
+    fi
+fi
+# What Super+Return opens (`Spawn::Terminal` in xic/src/config.rs).
+if ! have ghostty && ! have foot && ! have_hyq; then
+    echo "Super+Return has no terminal to open yet: sh install.sh --terminal hyq (or ghostty, or foot)"
+fi

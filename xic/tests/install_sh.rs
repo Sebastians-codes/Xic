@@ -1,5 +1,6 @@
 //! `install.sh`: everything at once, in a home of its own with stand-ins for
-//! cargo and sudo, and with a folder of its own for the PAM service.
+//! cargo, rustup, pacman and sudo, and with folders of its own for the PAM
+//! service and for what the kernel says of the machine.
 
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -54,6 +55,23 @@ impl Machine {
         let cap = home.join("cap");
         let getcap = format!("[ ! -e {} ] || echo cap_sys_nice=ep", cap.display());
         program(&home.join("stubs/getcap"), &getcap);
+        // Installed is all that is not named in `missing`.
+        let pacman = format!(
+            "if [ \"$1\" = -T ]; then\nshift\nstatus=0\n\
+             for p; do ! grep -sqx \"$p\" {home}/missing || {{ echo \"$p\"; status=127; }}; done\n\
+             exit $status\nfi\n\
+             echo \"pacman $*\" >>{ran}\n[ ! -e {home}/no-packages ] || exit 1\nrm {home}/missing",
+            ran = home.join("ran").display(),
+            home = home.display(),
+        );
+        program(&home.join("stubs/pacman"), &pacman);
+        program(&home.join("stubs/rustup"), "exit 1");
+        // hyq is neither fetched nor built, wherever it would go.
+        let note = |what: &str| format!("echo \"{what}\" >>{}", home.join("ran").display());
+        let clone = note("git clone ${2##*/} ${3##*/}");
+        let git = format!("[ \"$1\" = clone ] || exec /usr/bin/git \"$@\"\n{clone}");
+        program(&home.join("stubs/git"), &git);
+        program(&home.join("stubs/make"), &note("make ${2##*/} $3"));
         // No session of whoever runs the tests is to be found.
         program(&home.join("stubs/pgrep"), "exit 1");
         Machine { root, home }
@@ -61,12 +79,28 @@ impl Machine {
 
     /// What it said, and whether it succeeded.
     fn install(&self) -> (String, bool) {
+        self.install_with(&[])
+    }
+
+    fn install_with(&self, arguments: &[&str]) -> (String, bool) {
         let path = format!("{}:/usr/bin:/bin", self.home.join("stubs").display());
         let mut command = Command::new("sh");
-        command.arg(self.root.join("install.sh")).env_clear();
+        command.arg(self.root.join("install.sh")).args(arguments);
+        command.env_clear();
         command.env("HOME", &*self.home).env("PATH", path);
         command.env("XIC_PAM_DIR", self.home.join("pam.d"));
+        command.env("XIC_SYS_DIR", self.home.join("sys"));
         said(&mut command)
+    }
+
+    fn lacks(&self, packages: &[&str]) {
+        write(&self.home.join("missing"), &packages.join("\n"));
+    }
+
+    /// Gives it a graphics card of the PCI vendor.
+    fn card(&self, number: u32, vendor: &str) {
+        let card = format!("sys/class/drm/card{number}/device/vendor");
+        write(&self.home.join(card), &format!("{vendor}\n"));
     }
 
     /// What was run since last asked, in order.
@@ -139,6 +173,144 @@ fn a_build_that_fails_ends_it_with_an_error() {
     let (text, done) = m.install();
     assert!(!done && !text.contains("Installed"), "{text}");
     assert_eq!(m.ran(), ["cargo xiq"]);
+}
+
+#[test]
+fn what_is_missing_is_installed_first_and_only_what_this_machine_needs() {
+    let m = Machine::new("packages");
+    // Neither a terminal nor another compositor is put on somebody unasked.
+    let choices = ["ghostty", "foot", "niri", "hyprland"];
+    let others = ["vulkan-radeon", "vulkan-intel", "brightnessctl"];
+    m.lacks(&[&["librsvg"][..], &choices, &others].concat());
+    let (text, done) = m.install();
+    assert!(done, "{text}");
+    let ran = m.ran();
+    assert_eq!(
+        ran[..3],
+        [
+            "sudo pacman",
+            "pacman -S --needed --noconfirm librsvg",
+            "cargo xiq"
+        ]
+    );
+    m.card(1, "0x1002");
+    write(&m.home.join("sys/class/backlight/panel/brightness"), "1");
+    m.lacks(&others);
+    assert!(m.install().1);
+    let laptop = "pacman -S --needed --noconfirm vulkan-radeon brightnessctl";
+    assert_eq!(m.ran(), ["sudo pacman", laptop]);
+}
+
+/// Replacing one is a question pacman asks, and nobody is asked anything.
+#[test]
+fn a_sound_server_that_is_there_stays() {
+    let m = Machine::new("sound");
+    m.lacks(&["pipewire-pulse", "pipewire-jack"]);
+    assert!(m.install().1);
+    assert_eq!(m.ran()[0], "cargo xiq", "PulseAudio and JACK are there");
+    let both = ["pulse-native-provider", "pipewire-pulse"];
+    m.lacks(&[&both[..], &["jack", "pipewire-jack"]].concat());
+    assert!(m.install().1);
+    let pacman = "pacman -S --needed --noconfirm pipewire-pulse pipewire-jack";
+    assert_eq!(m.ran(), ["sudo pacman", pacman]);
+}
+
+#[test]
+fn a_terminal_is_installed_if_named_and_only_hinted_at_otherwise() {
+    let m = Machine::new("terminal");
+    let none = ["ghostty", "foot", "make", "clang", "lld"];
+    assert!(!m.install().0.contains("no terminal"), "there are some");
+    m.ran();
+    m.lacks(&none);
+    let (text, done) = m.install();
+    assert!(done && text.contains("no terminal"), "{text}");
+    assert!(m.ran().is_empty());
+    for name in ["ghostty", "foot"] {
+        m.lacks(&none);
+        assert!(m.install_with(&["--terminal", name]).1);
+        let pacman = format!("pacman -S --needed --noconfirm {name}");
+        assert_eq!(m.ran(), ["sudo pacman", &pacman]);
+    }
+    for unknown in [&["--terminal", "xterm"][..], &["--terminal"]] {
+        assert!(!m.install_with(unknown).1);
+    }
+    assert!(m.ran().is_empty());
+}
+
+#[test]
+fn hyq_is_cloned_and_built_last_and_only_if_it_is_not_there() {
+    let m = Machine::new("hyq");
+    assert!(m.install().1);
+    m.ran();
+    let hyq = ["--terminal", "hyq"];
+    let none = ["ghostty", "foot", "make", "clang", "lld"];
+    let tools = "pacman -S --needed --noconfirm make clang lld";
+    m.lacks(&none);
+    assert!(m.install_with(&hyq).1);
+    let built = ["git clone hyq.git hyq", "make hyq install"];
+    assert_eq!(m.ran(), [&["sudo pacman", tools][..], &built].concat());
+    // The server does not answer: a failure, with all else in place.
+    let git = m.home.join("stubs/git");
+    let works = fs::read_to_string(&git).unwrap();
+    program(&git, "[ \"$1\" != clone ] && exec /usr/bin/git \"$@\"");
+    m.lacks(&none);
+    let (text, done) = m.install_with(&hyq);
+    assert!(!done && text.contains("Installed."), "{text}");
+    assert_eq!(m.ran(), ["sudo pacman", tools]);
+    write(&git, &works);
+    for place in [".local/bin/hyq", "stubs/hyq"] {
+        m.lacks(&none);
+        program(&m.home.join(place), "true");
+        let (text, done) = m.install_with(&hyq);
+        assert!(done && !text.contains("no terminal"), "{text}");
+        assert!(m.ran().is_empty());
+        fs::remove_file(m.home.join(place)).unwrap();
+    }
+}
+
+#[test]
+fn packages_that_fail_end_it_unless_it_is_told_to_do_without() {
+    let m = Machine::new("refused-by-pacman");
+    m.lacks(&["librsvg"]);
+    write(&m.home.join("no-packages"), "");
+    let (text, done) = m.install();
+    assert!(!done && !text.contains("Installed"), "{text}");
+    assert_eq!(
+        m.ran(),
+        ["sudo pacman", "pacman -S --needed --noconfirm librsvg"]
+    );
+    assert!(m.install_with(&["--no-packages"]).1);
+    assert_eq!(m.ran()[0], "cargo xiq");
+    assert!(!m.install_with(&["--no-package"]).1, "a slip of the pen");
+    assert!(m.ran().is_empty());
+}
+
+/// Its driver comes with a kernel module, so it is not picked for anybody.
+#[test]
+fn an_nvidia_card_without_a_driver_is_pointed_out() {
+    let m = Machine::new("nvidia");
+    m.card(0, "0x10de");
+    assert!(!m.install().0.contains("NVIDIA"), "it has one");
+    m.lacks(&["nvidia-utils", "vulkan-nouveau"]);
+    let (text, done) = m.install();
+    assert!(done && text.contains("NVIDIA card has no"), "{text}");
+}
+
+#[test]
+fn a_fresh_rustup_gets_its_toolchain() {
+    let m = Machine::new("rustup");
+    let (cargo, kept) = (m.home.join(".cargo/bin/cargo"), m.home.join("kept"));
+    fs::rename(&cargo, &kept).unwrap();
+    program(&cargo, "exit 1");
+    let rustup = format!(
+        "[ \"$*\" = \"default stable\" ] && mv {} {}",
+        kept.display(),
+        cargo.display()
+    );
+    program(&m.home.join("stubs/rustup"), &rustup);
+    let (text, done) = m.install();
+    assert!(done, "{text}");
+    assert_eq!(m.ran()[0], "cargo xiq");
 }
 
 #[test]
