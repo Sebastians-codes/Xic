@@ -1167,7 +1167,9 @@ recorded settings. Both renderers draw the same
 edge (`render/round.rs` and the fragment shader), in the one pass. A
 fullscreen window stays square and opaque, popups too, and only it has black
 behind it: elsewhere the wallpaper shows through a client's alpha and under
-what its buffer does not cover yet. Opacity is per surface,
+what its buffer does not cover yet. What shows through a window made faint is
+blurred whether the client asked or not (`render/scene/xray.rs`), where a
+renderer draws blur. Opacity is per surface,
 so a subsurface over its window is seen through twice; each surface of a
 layer surface is rounded on its own. SPEC.md's apps that are always opaque are
 (`config::always_opaque`).

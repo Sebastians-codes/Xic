@@ -74,10 +74,12 @@ impl Desktop {
         }
     }
 
-    /// What a monitor is drawn with now.
+    /// What a monitor is drawn with now: no blur where nothing draws it.
     pub(super) fn look_on(&self, monitor: &Monitor) -> Look {
         let connector = monitor.connector();
-        self.fades.look_on(self.look, connector, self.now)
+        let mut look = self.fades.look_on(self.look, connector, self.now);
+        look.blur.on &= self.blur_drawn;
+        look
     }
 
     /// The rings of these monitors have colours of their own, and no others.

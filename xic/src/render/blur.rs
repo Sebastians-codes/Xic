@@ -1,7 +1,7 @@
-//! Blur behind surfaces that ask for it: its settings, and which blurred
-//! pictures a frame has to make anew. Each surface's blur is of the area
-//! around what it asked for, made once and kept until something that lies
-//! under it, or the area itself, changes. Those seen through to the wallpaper
+//! Blur behind surfaces that ask for it and windows made faint: its settings,
+//! and which blurred pictures a frame has to make anew. Each surface's blur is
+//! of the area around what it asked for, or all of a faint window, made once
+//! and kept until something that lies under it, or the area itself, changes. Those seen through to the wallpaper
 //! share one picture of that. Pure; the pictures are the GPU renderer's.
 
 use layout::Rect;

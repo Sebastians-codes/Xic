@@ -285,9 +285,7 @@ impl Desktop {
         let from = scene.elements.len();
         let out = &mut scene.elements;
         let look = self.look_on(monitor);
-        let mut blur = look.blur;
-        blur.on &= self.blur_drawn;
-        panel(out, self.shown.cards.panel, blur);
+        panel(out, self.shown.cards.panel, look.blur);
         let chosen = self.switcher.chosen();
         for card in &self.shown.cards.shown {
             let (window, size) = (card.window, card.picture.size);

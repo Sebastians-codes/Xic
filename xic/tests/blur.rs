@@ -262,3 +262,77 @@ fn a_bar_among_the_layers_is_blurred_behind_where_it_asks() {
     });
     assert_eq!(found, [(100, 30)]);
 }
+
+/// Two windows that never ask for blur, the first without the focus and made
+/// faint by the setting.
+fn faint() -> Scenario {
+    let (mut s, b) = started();
+    s.make(|server, c| c.open_window(server, b.s));
+    set(s, "inactive-opacity", "0.9")
+}
+
+/// What was blurred, however, and the client's surface right above each, with
+/// how strongly either is drawn.
+fn beneath(s: &mut Scenario) -> Vec<(Content, f32, f32)> {
+    while s.server.desktop().animating() {
+        s.server.advance(std::time::Duration::from_millis(16));
+        s.server.frame();
+    }
+    s.server.with_pixels(|scene, _| {
+        let pairs = scene.elements.windows(2);
+        let blurred = pairs.filter(|p| {
+            let blur = matches!(p[0].content, Content::Backdrop(_) | Content::Frosted(_));
+            assert!(!blur || matches!(p[1].content, Content::Surface(_)));
+            blur
+        });
+        blurred
+            .map(|p| (p[0].content, p[0].opacity, p[1].opacity))
+            .collect()
+    })
+}
+
+#[test]
+fn a_window_made_faint_has_what_shows_through_it_blurred_unasked() {
+    // The wallpaper, or what really lies there.
+    for (xray, wallpaper) in [("on", true), ("off", false)] {
+        let mut s = set(faint(), "xray", xray);
+        let [(content, behind, window)] = beneath(&mut s)[..] else {
+            panic!("xray {xray}: only the one without the focus");
+        };
+        let cut = matches!(content, Content::Frosted(_));
+        assert_eq!((cut, behind, window), (wallpaper, 1.0, 0.9), "xray {xray}");
+        let mut s = set(s, "inactive-opacity", "1");
+        assert_eq!(beneath(&mut s), [], "xray {xray}: solid again");
+    }
+}
+
+#[test]
+fn rejects_blurring_behind_a_faint_window_with_blur_off_or_not_drawn() {
+    for xray in ["on", "off"] {
+        let mut s = set(set(faint(), "xray", xray), "blur", "off");
+        assert_eq!(beneath(&mut s), [], "xray {xray}: off");
+        let mut s = set(s, "blur", "on");
+        assert_eq!(beneath(&mut s).len(), 1);
+        s.server.renderer_blurs(false);
+        assert_eq!(beneath(&mut s), [], "xray {xray}: not drawn");
+    }
+}
+
+#[test]
+fn a_faint_window_that_asked_for_some_blur_has_one_picture_of_all_behind_it() {
+    let (s, b) = started();
+    let mut s = s.run(|c| {
+        ask(c, (b.s, b.effect), &[[0, 0, 2, 2], [2, 2, 2, 2]]);
+        c.commit(b.window.surface);
+    });
+    let asked = pieces(&mut s);
+    assert_eq!(asked.len(), 2);
+    let mut s = set(s, "active-opacity", "0.9");
+    let [[x, y, w, h]] = pieces(&mut s)[..] else {
+        panic!("one piece");
+    };
+    for [left, top, width, height] in asked {
+        assert!(x <= left && y <= top);
+        assert!(x + w >= left + width && y + h >= top + height);
+    }
+}

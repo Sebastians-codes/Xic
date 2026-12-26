@@ -19,7 +19,7 @@ pub struct Look {
     /// Of a demo window's ring, and of a client's; 0 for none.
     pub focus_ring_width: i32,
     pub client_ring_width: i32,
-    /// Behind the surfaces that ask for it.
+    /// Behind the surfaces that ask for it, and windows made faint.
     pub blur: Blur,
     /// Which surfaces are seen through to the wallpaper alone.
     pub xray: Xray,

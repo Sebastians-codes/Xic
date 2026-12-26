@@ -185,14 +185,33 @@ fn accepts_a_window_seen_through_and_draws_the_wallpaper_right_beneath_it() {
 }
 
 #[test]
-fn accepts_a_solid_window_that_is_made_faint_with_all_of_the_wallpaper() {
+fn accepts_a_solid_window_that_is_made_faint_with_the_wallpaper_blurred_beneath_it() {
     let mut case = Case::new(false);
     case.own.opacity = Some(0.6);
+    let scene = case.of_float();
+    let [piece] = frosted(&scene)[..] else {
+        panic!("{}", scene.dump());
+    };
+    // Blurred as strongly as anywhere, and rounded with the window.
+    assert_eq!((piece.rect, piece.opacity), (FLOAT, 1.0));
+    assert_eq!(piece.corner_radius, 12);
+    let at = scene.elements.iter().position(|e| *e == piece);
+    let next = scene.elements[at.expect("found") + 1];
+    assert_eq!((next.colour, next.opacity), (OWN, 0.6));
+    assert_eq!(again(&scene), [], "none of it sharp");
+}
+
+#[test]
+fn a_faint_window_has_the_sharp_wallpaper_beneath_it_with_blur_off() {
+    let mut case = Case::new(false);
+    case.own.opacity = Some(0.6);
+    case.look.blur.on = false;
     let scene = case.of_float();
     let [(at, paper)] = again(&scene)[..] else {
         panic!("{}", scene.dump());
     };
     assert_eq!((paper.opacity, scene.elements[at + 1].opacity), (1.0, 0.6));
+    assert_eq!(frosted(&scene), []);
 }
 
 #[test]
@@ -254,8 +273,12 @@ fn what_a_window_has_blurred_is_cut_from_the_wallpaper_s_picture() {
     assert_eq!(of.blur, case.look.blur);
     // It is all behind the window there is to see.
     assert_eq!(again(&scene), []);
-    // One that asked for less has the wallpaper around that.
+    // Made faint, one that asked for less has the rest blurred too.
     case.blur = Some(Rect::new(0, 0, FLOAT.size.w, 20));
+    let scene = case.of_float();
+    assert_eq!((frosted(&scene).len(), again(&scene).len()), (2, 0));
+    // One that lets through by itself alone has the wallpaper around that.
+    case.own.opacity = None;
     let scene = case.of_float();
     assert_eq!((frosted(&scene).len(), again(&scene).len()), (1, 1));
     let sharp = again(&scene)[0].0;

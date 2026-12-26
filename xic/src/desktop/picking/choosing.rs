@@ -245,9 +245,7 @@ impl Desktop {
         dim.opacity = DIM;
         out.push(dim);
         let look = self.look_on(monitor);
-        let mut blur = look.blur;
-        blur.on &= self.blur_drawn;
-        panel(out, choice.panel, blur);
+        panel(out, choice.panel, look.blur);
         let mut outline = Element::new(Content::Border(1), choice.panel, AREA.0);
         (outline.opacity, outline.corner_radius) = (OUTLINE, PANEL_RADIUS);
         out.push(outline);

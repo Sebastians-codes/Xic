@@ -555,6 +555,10 @@ window in the scratchpad, where a click on it brings the window.
 - A window that is seen through shows the wallpaper, blurred where it asks for
   blur, whatever other windows lie behind it (`xray`, on). It shows all there
   is with that off, and while the pointer carries it, to see where it lands.
+  One the opacity settings or a rule make faint never asked to be seen
+  through: with blur on, all that shows through it is blurred, the wallpaper
+  or what is there. One the pointer carries is left sharp. One that lets
+  through by itself alone has blurred only what it asks for.
   Layer surfaces keep the blur of what's really behind them unless
   `xray-panels` is on; popups always do: they lie on what they belong to. The
   blurred wallpaper is one picture for the monitor, made again only when the
