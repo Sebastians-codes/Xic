@@ -675,6 +675,10 @@ watches the same: a new input to the build goes into its list. Never try these
 scripts or the session on the real home or login; `tests/session_sh.rs` and
 `tests/going_back_sh.rs` run them with stand-ins.
 
+`install.sh` in the repo root does all of an install at once, for whoever has
+no fedup: both programs, the links to `session/` and the PAM file. A file added
+there for fedup to put in place goes into it too (`tests/install_sh.rs`).
+
 The install first keeps the pair the running session runs, as `xic.before` and
 `xiq.before`, both or neither; one never tried does not replace it. The bar is
 asked through `/proc/PID/exe`, not looked up in the session's log, where xic's
