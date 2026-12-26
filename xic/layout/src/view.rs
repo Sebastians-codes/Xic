@@ -32,7 +32,8 @@ pub(crate) struct View {
     /// Where it is now.
     pub offset: Logical,
     pub motion: Option<Spring>,
-    /// The pointer gave the focus: don't move for it.
+    /// The pointer gave the focus: don't move for it, unless to a fullscreen
+    /// column.
     pub held: bool,
     /// The focused window and its strip x, to keep it still on screen when
     /// columns left of it change.
@@ -84,14 +85,16 @@ fn column_x(screen: &Screen, ws: &Workspace, window: WindowId) -> Option<Logical
 
 impl Screen<'_> {
     /// Where the view should rest, and whether it stays held by the pointer.
-    /// Never leaves blank space while columns hide off-screen.
+    /// Never leaves blank space while columns hide off-screen. A fullscreen
+    /// column is shown whole however it got the focus: the pointer is then over
+    /// it wherever it is, so scrolling takes no window from under it.
     pub fn target_view(&self, ws: &Workspace) -> (Logical, bool) {
         let Some((x, width)) = self.spans(ws).nth(ws.focus) else {
             return (0, false);
         };
         let most = (self.strip_width(ws) - self.work.size.w).max(0);
         let fullscreen = ws.focused_column().is_some_and(|c| c.fullscreen);
-        if fullscreen && (!ws.view.held || ws.view.target == self.fullscreen_view(x)) {
+        if fullscreen {
             return (self.fullscreen_view(x), false);
         }
         if ws.view.held {
@@ -100,9 +103,6 @@ impl Screen<'_> {
             if x < view + self.work.size.w && view < x + width {
                 return (view, true);
             }
-        }
-        if fullscreen {
-            return (self.fullscreen_view(x), false);
         }
         let gaps = self.config.gaps;
         let view = match self.config.view_mode {

@@ -41,7 +41,8 @@ the M2 layout spec and the default `config.rs`.
   blank space beside them while columns hide off-screen. Checked as a layout
   invariant.
 - Focus follows the mouse, but **hovering never scrolls the strip** (niri's
-  `max-scroll-amount="0%"`).
+  `max-scroll-amount="0%"`), with one exception: a fullscreen window that gets
+  the focus, also from the mouse, always scrolls wholly into view.
 - A panel over the windows that one works beside (a layer surface on the
   overlay layer with the keyboard on demand, as xlip) has the keyboard as it
   opens, or as it becomes one, as a popup of the bar's that is pinned. From then

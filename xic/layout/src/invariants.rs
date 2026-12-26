@@ -202,7 +202,7 @@ impl Layout {
             ensure(visible && arrived, "inv_focused_column_visible", detail)?;
             let most = (screen.strip_width(ws) - screen.work.size.w).max(0);
             // When all columns fit `most` is 0: all visible, left-aligned.
-            let tight = (fullscreen && !view.held) || (0..=most).contains(&view.target);
+            let tight = fullscreen || (0..=most).contains(&view.target);
             ensure(tight, "inv_no_blank_when_fits", detail)?;
         }
         Ok(())
@@ -210,16 +210,17 @@ impl Layout {
 }
 
 /// The focused column is entirely in the resting view, or as much of it as
-/// fits. Only while the pointer holds the view may it be partly out.
+/// fits. Only while the pointer holds the view may it be partly out, and a
+/// fullscreen one never.
 fn column_shows(screen: &Screen, ws: &Workspace, fullscreen: bool) -> bool {
     let Some((x, width)) = screen.spans(ws).nth(ws.focus) else {
         return true;
     };
     let (left, right) = (ws.view.target, ws.view.target + screen.work.size.w);
-    if ws.view.held {
-        x < right && left < x + width
-    } else if fullscreen {
+    if fullscreen {
         left == screen.fullscreen_view(x)
+    } else if ws.view.held {
+        x < right && left < x + width
     } else {
         let narrow = width + 2 * screen.config.gaps > screen.work.size.w;
         narrow || (left <= x && x + width <= right)

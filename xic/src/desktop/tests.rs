@@ -298,6 +298,27 @@ fn the_pointer_never_scrolls_even_onto_a_window_partly_out_of_view() {
 }
 
 #[test]
+fn the_pointer_on_a_fullscreen_window_partly_in_view_scrolls_to_it_and_keeps_it_focused() {
+    let mut desktop = repeating(2);
+    desktop.apply(Action::ToggleFullscreen);
+    desktop.apply(Action::FocusColumn(layout::Horizontal::Left));
+    desktop.handle(Event::Frame, at(5000));
+    assert_eq!(focused(&desktop), 0);
+    let edge = |x| Event::Pointer { x, y: 300 };
+    desktop.handle(edge(990), at(5000));
+    assert_eq!(focused(&desktop), 1);
+    assert!(desktop.animating());
+    // Back over the window still sliding out: it is only passing.
+    desktop.handle(edge(10), at(5010));
+    assert_eq!(focused(&desktop), 1);
+    desktop.handle(Event::Frame, at(9000));
+    assert!(!desktop.animating());
+    let full = desktop.layout().focus().unwrap();
+    let rect = desktop.layout().placement(full).unwrap().rect;
+    assert_eq!(rect, layout::Rect::new(0, 0, 1000, 600));
+}
+
+#[test]
 fn a_pointer_over_nothing_or_resting_leaves_focus_alone() {
     let mut desktop = repeating(2);
     send(&mut desktop, Event::Pointer { x: 0, y: 0 });

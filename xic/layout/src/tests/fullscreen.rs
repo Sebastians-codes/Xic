@@ -119,3 +119,47 @@ fn new_window_size_is_what_the_next_window_gets() {
     }
     assert_eq!(Desk::unplugged(config(5)).layout.new_window_size(), None);
 }
+
+/// A half column beside a fullscreen one, the half one focused: the
+/// fullscreen one shows only in part.
+fn fullscreen_partly_in_view() -> (Desk, [WindowId; 2]) {
+    let mut desk = Desk::new();
+    let windows = desk.open_n();
+    desk.act(Action::ToggleFullscreen);
+    desk.left();
+    let sticks_out = desk.rect(windows[1]);
+    assert!(sticks_out.loc.x > 0 && sticks_out.loc.x < monitor_a().rect.right());
+    (desk, windows)
+}
+
+#[test]
+fn pointing_at_a_fullscreen_window_partly_in_view_scrolls_all_of_it_in() {
+    let (mut desk, [_, full]) = fullscreen_partly_in_view();
+    let before = desk.offset(1);
+    desk.act_moving(Action::PointerFocus(full));
+    assert_eq!(desk.focus(), Some(full));
+    assert_eq!(desk.offset(1), before, "it glides there, no jump");
+    assert!(desk.layout.animating());
+    desk.tick(Duration::from_secs(1));
+    assert_eq!(desk.rect(full), monitor_a().rect);
+}
+
+/// Centred, so that a half column sticks out on the left and the fullscreen
+/// one on the right.
+#[test]
+fn pointing_at_another_window_partly_in_view_beside_a_fullscreen_one_scrolls_nothing() {
+    let mut desk = Desk::with(Config {
+        view_mode: ViewMode::Center,
+        ..config(5)
+    });
+    let [half, _, full] = desk.open_n();
+    desk.act(Action::ToggleFullscreen);
+    desk.left();
+    let view = desk.view(1);
+    assert!(desk.rect(half).loc.x < 0 && desk.rect(half).right() > 0);
+    assert!(desk.rect(full).loc.x < monitor_a().rect.right());
+    desk.act_moving(Action::PointerFocus(half));
+    assert_eq!(desk.focus(), Some(half));
+    assert!(!desk.layout.animating());
+    assert_eq!((desk.view(1), desk.offset(1)), (view, view));
+}

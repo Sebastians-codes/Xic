@@ -101,6 +101,14 @@ fn inv_focused_column_visible_at_rest() {
         l.workspaces[0].view.target = 9000;
         l.workspaces[0].view.offset = 9000;
     });
+    // Nor does the pointer keep a fullscreen one partly out.
+    rejects("inv_focused_column_visible", |l| {
+        let ws = &mut l.workspaces[6];
+        ws.columns[0].fullscreen = true;
+        ws.view.held = true;
+        ws.view.target += 100;
+        ws.view.offset = ws.view.target;
+    });
 }
 
 #[test]

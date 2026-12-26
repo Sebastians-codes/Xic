@@ -197,7 +197,8 @@ pub enum Action {
     WheelWorkspace(Vertical),
     /// Bring a window to the user: its workspace, its monitor, and focus.
     Activate(WindowId),
-    /// The pointer moved onto a window: focus it without scrolling.
+    /// The pointer moved onto a window: focus it, and scroll only to a
+    /// fullscreen one.
     PointerFocus(WindowId),
     /// Keyboard focus goes to a monitor, as when the pointer moves onto it.
     /// Nothing for one that shows no workspace.
