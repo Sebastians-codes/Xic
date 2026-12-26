@@ -33,6 +33,15 @@ pub struct App {
     pub single: bool,
 }
 
+impl App {
+    /// It goes by that name: its desktop id or the last part of it, its
+    /// program or what it is called.
+    pub fn is_called(&self, name: &str) -> bool {
+        let id = self.id.trim_end_matches(".desktop");
+        [id, id.rsplit('.').next().unwrap_or(id), &self.exec_name, &self.name].iter().any(|n| !n.is_empty() && n.eq_ignore_ascii_case(name))
+    }
+}
+
 /// Data directories in lookup order.
 pub fn data_dirs() -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();

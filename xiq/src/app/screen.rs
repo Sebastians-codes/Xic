@@ -80,7 +80,7 @@ impl Out {
                 d.surf.prev_items.clear();
             }
         }
-        (self.carousel_geom, self.launcher_geom, self.dock.geom) = (None, None, None);
+        (self.carousel_geom, self.launcher_geom, self.dock.told) = (None, None, None);
         self.np_zone = None;
         self.hits.clear();
         self.bar.prev_items.clear();

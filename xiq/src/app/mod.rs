@@ -80,6 +80,7 @@ mod files;
 mod standing;
 mod titles;
 mod dock;
+pub use dock::more::GAMES;
 pub mod scale;
 mod settings;
 
@@ -329,6 +330,9 @@ pub struct AppState {
     dock_drag: Option<dock::DockDrag>,
     /// The dock icon whose menu is open.
     dock_menu_key: Option<String>,
+    /// What that menu has of the app's own, and one that waits for it.
+    dock_more: dock::more::More,
+    dock_asked: Option<dock::more::Asked>,
     // ---- notifications
     pub notifier: Option<crate::services::notify::Notifier>,
     notes: Vec<notifs::NCard>,
@@ -748,6 +752,7 @@ impl AppState {
     pub fn step(&mut self, dt: f32) -> bool {
         self.update_open();
         self.menu_away_check();
+        self.asked_check(Instant::now());
         self.trial_check(Instant::now());
         self.sync_looks();
         let vol = self.vol_disp.step(dt);

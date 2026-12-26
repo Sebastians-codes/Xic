@@ -26,6 +26,7 @@ pub mod notify;
 pub mod orphan;
 pub mod spectrum;
 pub mod state;
+pub mod steam;
 pub mod tray;
 pub mod wallpaper;
 pub mod xlip;

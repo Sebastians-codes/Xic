@@ -16,6 +16,8 @@ pub enum Picture<'a> {
     Pieces(&'a [Piece]),
     /// Pixels, and how many are in a row and how many rows.
     Shot(std::sync::Arc<Vec<u32>>, (u32, u32)),
+    /// Drawn as it is, from the picture's left top corner.
+    Items(Vec<Item>),
 }
 
 /// How wide each is where so many are in a row, and how high its picture.
@@ -61,6 +63,14 @@ impl Ctx<'_> {
                             let top_radius = if *py > 0.0 { *round } else { 0.0 };
                             self.items.push(Item::Card { x: x as f32 + px * sx, y: top, w: pw * sx, h: bottom - top, fillet: 0.0, top_radius, radius: *round, color });
                         }
+                    }
+                }
+                // (Not while its top is off the panel, where nothing can be.)
+                Picture::Items(items) => {
+                    let mut items = items.clone();
+                    if y >= 0 {
+                        crate::ui::scene::translate_items(&mut items, x, y as u32);
+                        self.items.extend(items);
                     }
                 }
                 // (Cut at its middle where it is scrolled off the top.)

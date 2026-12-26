@@ -26,6 +26,8 @@ pub enum Act {
     DockMode(u8),
     /// Reserve the dock's space.
     DockReserve,
+    /// How the dock looks: index into `DockLook::ALL` (128).
+    DockLook(u8),
     BarLook(u8),
     Colours,
     Wallpapers,
@@ -227,6 +229,7 @@ impl Act {
             Act::DockEdge(e) => (7, e, 0),
             Act::DockMode(m) => (8, m, 0),
             Act::DockReserve => (9, 0, 0),
+            Act::DockLook(l) => (128, l, 0),
             Act::BarLook(l) => (10, l, 0),
             Act::Colours => (11, 0, 0),
             Act::Wallpapers => (12, 0, 0),
@@ -439,6 +442,7 @@ impl Act {
             125 => Act::ScreenRate(a),
             126 => Act::ScreenKeep,
             127 => Act::ScreenBack,
+            128 => Act::DockLook(a),
             _ => return None,
         })
     }

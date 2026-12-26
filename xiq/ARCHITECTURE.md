@@ -45,6 +45,10 @@ app/          orchestration
   render.rs   surface creation, frames for every surface
   input.rs    pointer + the hover state machine
   control.rs  IPC command handling
+  dock.rs     the dock of each monitor: its icons, how it comes and goes
+  dock/       look.rs: its looks, and where everything is in each (pure);
+              more.rs: what an app itself offers in its menu (its tray menu,
+              Steam's games)
   stand.rs    where the launcher, the picker and xlip (and the soundboard, as
               xlip) stand, and their looks
   wallpaper.rs  each monitor's wallpaper, and how the next one comes
@@ -91,6 +95,8 @@ services/     talking to the system
   mod.rs        volume/backlight read, set, change events; command runner
   mpris.rs      native MPRIS over D-Bus (libdbus)
   arrival.rs    the ways a new wallpaper comes to the screen (pure)
+  tray.rs       the tray's icons and their menus (StatusNotifierItem, DBusMenu)
+  steam.rs      the games Steam has here, from its own files
   xlip/         clips: edit.rs (an edit -> ffmpeg's arguments), keep.rs (what
                 the user's rules delete), voice.rs (how loud a track is where),
                 sound.rs (waveforms, playing), pulled.rs (parts and cuts that

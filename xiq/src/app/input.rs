@@ -482,7 +482,7 @@ impl AppState {
             Target::Next if left => self.mpris.iter().for_each(|m| m.next(&player)),
             Target::PlayPause if left => self.mpris.iter().for_each(|m| m.play_pause(&player)),
             Target::LauncherRow(i) if left => self.launcher_activate(i as usize),
-            Target::LauncherRow(i) => self.open_launcher_menu(p.out, i as usize, p.x, p.y),
+            Target::LauncherRow(i) => self.ask_launcher_menu(p.out, i as usize, (p.x, p.y)),
             Target::Clock if left && p.kind == Kind::Bar => self.detach_clock(p.out),
             Target::Open(part) if left => self.popup_press(part),
             Target::CalPrev if left => self.cal_shift(-1),

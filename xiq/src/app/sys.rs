@@ -60,6 +60,7 @@ impl AppState {
                     self.dirty(); // (a classic bar shows them too)
                 }
                 crate::services::tray::Event::Menu { key, entries } => self.open_tray_menu(key, entries),
+                crate::services::tray::Event::Offers { key, entries, games } => self.on_offers(key, entries, games),
             }
         }
     }

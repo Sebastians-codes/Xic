@@ -43,6 +43,8 @@ pub struct TrayItem {
     /// ICON² premultiplied pixels, if the app sent pixels or an icon file.
     pub px: Option<Arc<Vec<u32>>>,
     pub menu: Option<String>,
+    /// The program it is of; none for one that runs others (`RUNNERS`).
+    pub program: String,
 }
 
 impl TrayItem {
@@ -77,11 +79,16 @@ pub enum Cmd {
     Menu { key: String, x: i32, y: i32 },
     MenuClick { key: String, id: i32 },
     Scroll { key: String, delta: i32 },
+    /// Ask for what an app offers in its menu elsewhere (always answered, with
+    /// `Event::Offers`): its item's menu, and if it is Steam, by that desktop
+    /// id, its games.
+    Offers { key: Option<String>, steam: Option<String> },
 }
 
 pub enum Event {
     Items(Vec<TrayItem>),
     Menu { key: String, entries: Vec<MenuEntry> },
+    Offers { key: Option<String>, entries: Vec<MenuEntry>, games: Vec<super::steam::Game> },
 }
 
 pub struct Tray {
@@ -369,7 +376,7 @@ fn do_todo(conn: &Connection, st: &Arc<Mutex<State>>) -> bool {
                     s.owners.insert(key.clone(), (reg.clone(), owner));
                     s.registered.push(reg.clone());
                 }
-                if let Some(item) = fetch(conn, &key) {
+                if let Some(item) = fetch(conn, &key, None) {
                     st.lock().unwrap().items.push(item);
                     changed = true;
                 }
@@ -386,7 +393,8 @@ fn do_todo(conn: &Connection, st: &Arc<Mutex<State>>) -> bool {
                     .map(|(k, _)| k.clone())
                     .collect();
                 for key in keys {
-                    if let Some(item) = fetch(conn, &key) {
+                    let program = st.lock().unwrap().items.iter().find(|i| i.key == key).map(|i| i.program.clone());
+                    if let Some(item) = fetch(conn, &key, program) {
                         let mut s = st.lock().unwrap();
                         if let Some(old) = s.items.iter_mut().find(|i| i.key == key) {
                             if *old != item {
@@ -443,8 +451,26 @@ fn key_parts(key: &str) -> (&str, &str) {
     key.split_once('|').unwrap_or((key, "/StatusNotifierItem"))
 }
 
-/// Read an item's properties.
-fn fetch(conn: &Connection, key: &str) -> Option<TrayItem> {
+/// Programs whose name says nothing of the app they run.
+const RUNNERS: [&str; 9] = ["electron", "python", "java", "node", "bwrap", "wine", "sh", "bash", "perl"];
+
+/// The program that has a name on the bus.
+fn program_of(conn: &Connection, name: &str) -> Option<String> {
+    let proxy = conn.with_proxy("org.freedesktop.DBus", "/org/freedesktop/DBus", TIMEOUT);
+    let (pid,): (u32,) = proxy.method_call("org.freedesktop.DBus", "GetConnectionUnixProcessID", (name,)).ok()?;
+    let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    program_named(&exe.file_name()?.to_string_lossy())
+}
+
+fn program_named(file: &str) -> Option<String> {
+    // (One updated while it runs is " (deleted)"; python3.14 is python.)
+    let file = file.trim_end_matches(" (deleted)");
+    let bare = file.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-');
+    (!RUNNERS.contains(&bare)).then(|| file.to_string())
+}
+
+/// Read an item's properties; `program`: whose it is, if that is known.
+fn fetch(conn: &Connection, key: &str, program: Option<String>) -> Option<TrayItem> {
     let (svc, path) = key_parts(key);
     let proxy = conn.with_proxy(svc, path, TIMEOUT);
     let props = proxy.get_all(ITEM_IFACE).ok()?;
@@ -459,7 +485,8 @@ fn fetch(conn: &Connection, key: &str) -> Option<TrayItem> {
     let theme_path = s("IconThemePath");
     let px = icon_file(&theme_path, &icon_name).or_else(|| props.get("IconPixmap").and_then(|v| pixmap(&*v.0)));
     let menu = props.get("Menu").and_then(|v| v.0.as_str()).filter(|m| *m != "/" && !m.is_empty()).map(String::from);
-    Some(TrayItem { key: key.to_string(), id: s("Id"), title, status: s("Status"), icon_name, px, menu })
+    let program = program.or_else(|| program_of(conn, svc)).unwrap_or_default();
+    Some(TrayItem { key: key.to_string(), id: s("Id"), title, status: s("Status"), icon_name, px, menu, program })
 }
 
 /// An icon the app shipped in its own directory (Electron / Chromium write
@@ -582,6 +609,14 @@ fn command(conn: &Connection, st: &Arc<Mutex<State>>, c: Cmd) -> Option<Event> {
             let proxy = conn.with_proxy(svc, path, TIMEOUT);
             let _: Result<(), _> = proxy.method_call(ITEM_IFACE, "Scroll", (delta, "vertical"));
         }
+        Cmd::Offers { key, steam } => {
+            let entries = key.as_ref().and_then(|key| {
+                let menu = st.lock().unwrap().items.iter().find(|i| i.key == *key).and_then(|i| i.menu.clone());
+                menu_layout(conn, key, &menu?)
+            });
+            let games = steam.map(|id| super::steam::last_played(&id, crate::app::GAMES)).unwrap_or_default();
+            return Some(Event::Offers { key, entries: entries.unwrap_or_default(), games });
+        }
         Cmd::Menu { key, x, y } => {
             let menu = st.lock().unwrap().items.iter().find(|i| i.key == key).and_then(|i| i.menu.clone());
             match menu.and_then(|m| menu_layout(conn, &key, &m)) {
@@ -694,6 +729,15 @@ mod tests {
     }
 
     #[test]
+    fn a_program_is_named_unless_it_runs_others() {
+        let named = |file: &str| program_named(file);
+        assert_eq!(named("steam"), Some("steam".into()));
+        assert_eq!(named("spotify (deleted)"), Some("spotify".into()));
+        assert_eq!(named("python-launcher"), Some("python-launcher".into()), "that is an app");
+        assert_eq!(["python3.14", "electron39", "java", "bash"].map(named), [None, None, None, None]);
+    }
+
+    #[test]
     fn pixmaps_scale_and_premultiply() {
         // 2x2 ARGB: opaque red, half-transparent white, ...
         let src = [255, 255, 0, 0, 128, 255, 255, 255, 255, 255, 0, 0, 128, 255, 255, 255];
@@ -729,7 +773,7 @@ mod tests {
 
     #[test]
     fn hides_passive_and_video_bridges() {
-        let base = TrayItem { key: "k".into(), id: "x".into(), title: "X".into(), status: "Active".into(), icon_name: String::new(), px: None, menu: None };
+        let base = TrayItem { key: "k".into(), id: "x".into(), title: "X".into(), status: "Active".into(), icon_name: String::new(), px: None, menu: None, program: String::new() };
         assert!(base.visible());
         assert!(!TrayItem { status: "Passive".into(), ..base.clone() }.visible());
         assert!(!TrayItem { title: "Discord Video Bridge".into(), ..base }.visible());

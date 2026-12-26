@@ -11,7 +11,7 @@
 //! behind [`PageMod`]. Pages may be taller than the panel: their rows scroll
 //! inside a fixed viewport while the panel's height stays the same.
 
-use super::dock::{Edge, Mode};
+use super::dock::{DockLook, Edge, Mode};
 use super::scale::STEPS;
 use super::*;
 use crate::ui::render::path::Icon;
@@ -177,6 +177,7 @@ pub struct Mon {
     pub scale: f32,
     pub bar: super::scale::BarMon,
     pub dock_on: bool,
+    pub dock_look: DockLook,
     pub dock_edge: Edge,
     pub dock_mode: Mode,
     pub dock_reserve: bool,
@@ -485,6 +486,7 @@ impl AppState {
                         scale: o.ui_scale(),
                         bar: self.bar_prefs.of(&o.name),
                         dock_on: self.dock_on(i),
+                        dock_look: self.dock_look(i),
                         dock_edge: self.dock_edge(i),
                         dock_mode: self.dock_mode(i),
                         dock_reserve: self.dock_reserve(i),

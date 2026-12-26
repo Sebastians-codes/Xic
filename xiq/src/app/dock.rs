@@ -6,24 +6,32 @@
 //! monitor would cover it). It also makes way for the rest of xiq: at the
 //! bottom it dives before the launcher rises (which waits for it), at the
 //! top before the bar unrolls; on the right, notifications attach to it.
+//!
+//! How it looks is `look`'s; `more` is what an app's right-click menu has of
+//! the app's own.
 
 use std::path::PathBuf;
 
 use super::*;
+use crate::config::Look;
 use crate::launcher::desktop::App;
 use crate::ui::anim::Tween;
 use crate::ui::scene::{Item, Style};
 
+mod look;
+pub(super) mod more;
+
+pub use look::{DockLook, Plan};
+
 pub const ICON: u32 = 44;
-const CELL: u32 = 56;
-const PAD: u32 = 12;
-const F: u32 = 12;
-/// Thickness of the dock (across its edge).
+/// Thickness of the dock as it usually looks (across its edge).
 pub const THICK: u32 = ICON + 2 * 12;
 /// How far off what made way the windows are before it comes back.
 const CLEAR: i32 = 8;
 /// After the pointer leaves, a hiding dock waits this long.
 const HOLD: Duration = Duration::from_millis(650);
+/// A hiding dock whose look was just chosen shows it this long.
+const SHOWN: Duration = Duration::from_millis(1800);
 /// Edge strip that brings a hidden dock back.
 const TRIGGER: u32 = 3;
 
@@ -85,13 +93,15 @@ impl Mode {
     }
 }
 
-/// One monitor's dock (behaviour / reserve: `None` = the shared setting).
+/// One monitor's dock (behaviour / reserve / look: `None` = the shared
+/// setting).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DockMon {
     pub on: bool,
     pub edge: Edge,
     pub mode: Option<Mode>,
     pub reserve: Option<bool>,
+    pub look: Option<DockLook>,
 }
 
 /// Saved settings (`$XDG_STATE_HOME/xiq/dock.json`).
@@ -103,7 +113,7 @@ pub struct DockSettings {
     /// Per monitor (by output name): shown, edge, behaviour, reserved.
     pub monitors: std::collections::BTreeMap<String, DockMon>,
     pub mode: Mode,
-    pub look: u8,
+    pub look: DockLook,
     /// Reserve its space on its edge (windows stay clear of it).
     pub reserve: bool,
     /// Desktop ids, in order.
@@ -116,13 +126,17 @@ fn state_file() -> Option<PathBuf> {
 
 impl DockSettings {
     pub fn load() -> Self {
-        let v: serde_json::Value =
-            state_file().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        Self::read(&state_file().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
+    }
+
+    /// (A look that is a number was kept before there were any: it was
+    /// nothing's.)
+    fn read(v: &serde_json::Value) -> Self {
         Self {
             enabled: v["enabled"].as_bool().unwrap_or(true),
             edge: Edge::ALL.into_iter().find(|e| v["edge"].as_str() == Some(e.key())).unwrap_or_default(),
             mode: Mode::ALL.into_iter().find(|m| v["mode"].as_str() == Some(m.key())).unwrap_or_default(),
-            look: v["look"].as_u64().unwrap_or(0) as u8,
+            look: DockLook::read(&v["look"]),
             reserve: v["reserve"].as_bool().unwrap_or(false),
             pinned: v["pinned"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect(),
             monitors: v["monitors"]
@@ -134,14 +148,29 @@ impl DockSettings {
                     let edge = Edge::ALL.into_iter().find(|e| m["edge"].as_str() == Some(e.key())).unwrap_or_default();
                     let mode = Mode::ALL.into_iter().find(|x| m["mode"].as_str() == Some(x.key()));
                     let reserve = m["reserve"].as_bool();
-                    (k.clone(), DockMon { on, edge, mode, reserve })
+                    let look = m["look"].is_string().then(|| DockLook::read(&m["look"]));
+                    (k.clone(), DockMon { on, edge, mode, reserve, look })
                 })
                 .collect(),
         }
     }
 
+    fn kept(&self) -> serde_json::Value {
+        serde_json::json!({
+            "enabled": self.enabled, "edge": self.edge.key(), "mode": self.mode.key(),
+            "look": self.look.name(), "pinned": self.pinned, "reserve": self.reserve,
+            "monitors": self.monitors.iter().map(|(k, m)| {
+                let mut o = serde_json::json!({"on": m.on, "edge": m.edge.key()});
+                if let Some(x) = m.mode { o["mode"] = x.key().into(); }
+                if let Some(r) = m.reserve { o["reserve"] = r.into(); }
+                if let Some(l) = m.look { o["look"] = l.name().into(); }
+                (k.clone(), o)
+            }).collect::<serde_json::Map<_, _>>(),
+        })
+    }
+
     fn mon(&self, name: &str) -> DockMon {
-        self.monitors.get(name).copied().unwrap_or(DockMon { on: self.enabled, edge: self.edge, mode: None, reserve: None })
+        self.monitors.get(name).copied().unwrap_or(DockMon { on: self.enabled, edge: self.edge, mode: None, reserve: None, look: None })
     }
 
     pub fn on(&self, name: &str) -> bool {
@@ -159,6 +188,10 @@ impl DockSettings {
 
     pub fn reserve_of(&self, name: &str) -> bool {
         self.mon(name).reserve.unwrap_or(self.reserve)
+    }
+
+    pub fn look_of(&self, name: &str) -> DockLook {
+        self.mon(name).look.unwrap_or(self.look)
     }
 
     fn edit(&mut self, name: &str, f: impl FnOnce(&mut DockMon)) {
@@ -183,23 +216,17 @@ impl DockSettings {
         self.edit(name, |m| m.reserve = Some(r));
     }
 
+    pub fn set_look(&mut self, name: &str, look: DockLook) {
+        self.edit(name, |m| m.look = Some(look));
+    }
+
     pub fn save(&self) {
         let Some(path) = state_file() else { return };
         if let Some(d) = path.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let v = serde_json::json!({
-            "enabled": self.enabled, "edge": self.edge.key(), "mode": self.mode.key(),
-            "look": self.look, "pinned": self.pinned, "reserve": self.reserve,
-            "monitors": self.monitors.iter().map(|(k, m)| {
-                let mut o = serde_json::json!({"on": m.on, "edge": m.edge.key()});
-                if let Some(x) = m.mode { o["mode"] = x.key().into(); }
-                if let Some(r) = m.reserve { o["reserve"] = r.into(); }
-                (k.clone(), o)
-            }).collect::<serde_json::Map<_, _>>(),
-        });
         let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, v.to_string()).is_ok() {
+        if std::fs::write(&tmp, self.kept().to_string()).is_ok() {
             let _ = std::fs::rename(tmp, path);
         }
     }
@@ -228,7 +255,6 @@ pub struct DockDrag {
     pub active: bool,
 }
 
-/// Where a dragged icon would land among `n`.
 /// Room (layout px) around the dock for its drop shadow, on the three sides
 /// away from its screen edge (Settings → Theme → Shadow).
 pub const DOCK_ROOM: u32 = crate::ui::render::deco::SHADOW_MARGIN;
@@ -238,36 +264,48 @@ pub fn dock_room() -> u32 {
     if N::shadows() { DOCK_ROOM } else { 0 }
 }
 
-/// Where the dock takes the pointer: what's uncovered of it (`vis`), or
-/// hidden, a thin strip at the screen edge to call it back. `w` x `h`: the
-/// dock, `len`: its body along the edge.
-fn dock_input(edge: Edge, ext: f32, vis: Rect, w: u32, h: u32, len: u32) -> [i32; 4] {
-    if ext > 0.05 {
-        return [vis.x as i32, vis.y as i32, vis.w as i32, vis.h as i32];
-    }
-    let t = TRIGGER as i32;
-    match edge {
-        Edge::Bottom => [F as i32, h as i32 - t, len as i32, t],
-        Edge::Top => [F as i32, 0, len as i32, t],
-        Edge::Left => [0, F as i32, t, len as i32],
-        Edge::Right => [w as i32 - t, F as i32, t, len as i32],
-    }
-}
-
-/// What shows of a dock `w` x `h` rolled out by `ext_px`.
-fn dock_shown(edge: Edge, ext_px: u32, w: u32, h: u32) -> Rect {
-    match edge {
-        Edge::Bottom => Rect::new(0, h - ext_px, w, ext_px),
-        Edge::Top => Rect::new(0, 0, w, ext_px),
-        Edge::Left => Rect::new(0, 0, ext_px, h),
-        Edge::Right => Rect::new(w - ext_px, 0, ext_px, h),
-    }
-}
-
-fn drop_slot(d: &DockDrag, n: usize) -> usize {
-    let centre = (F + PAD + d.k as u32 * CELL + ICON / 2) as f64 + (d.cur - d.start);
-    let s = ((centre - (F + PAD) as f64 - ICON as f64 / 2.0) / CELL as f64).round();
+/// Where a dragged icon would land among `n` that are `cell` apart.
+fn drop_slot(d: &DockDrag, n: usize, cell: u32) -> usize {
+    let s = (d.k as f64 + (d.cur - d.start) / cell as f64).round();
     (s.max(0.0) as usize).min(n.saturating_sub(1))
+}
+
+/// What the compositor was told of a dock's surface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Told {
+    plan: Plan,
+    reserve: bool,
+    /// Left free of its edge above it.
+    above: u32,
+}
+
+/// Tells the compositor where a dock's surface goes and how large it is; the
+/// bar keeps `bar` of the screen for itself.
+fn tell(layer: &wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, told: &Told, bar: u32, scale: f32) {
+    let Told { plan, reserve, above } = told;
+    layer.set_layer(Layer::Top);
+    let (edge, ends) = match plan.edge {
+        Edge::Bottom => (Anchor::Bottom, Anchor::Left | Anchor::Right),
+        Edge::Top => (Anchor::Top, Anchor::Left | Anchor::Right),
+        Edge::Left => (Anchor::Left, Anchor::Top | Anchor::Bottom),
+        Edge::Right => (Anchor::Right, Anchor::Top | Anchor::Bottom),
+    };
+    let (w, h) = plan.surface();
+    let (w, h) = (crate::app::up(w, scale), crate::app::up(h, scale));
+    if plan.stretches() {
+        // (0: as long as there is room for between the two ends.)
+        layer.set_anchor(edge | ends);
+        if plan.edge.vertical() { layer.set_size(w, 0) } else { layer.set_size(0, h) }
+    } else {
+        layer.set_anchor(edge);
+        layer.set_size(w, h);
+    }
+    // (One that reserves is put below what the bar does.)
+    let above = if *reserve { above.saturating_sub(bar) } else { *above };
+    layer.set_margin(crate::app::up(above, scale) as i32, 0, 0, 0);
+    // Reserved: windows keep clear of its edge, by as much as it is deep.
+    layer.set_exclusive_zone(if *reserve { crate::app::up(plan.deep(), scale) as i32 } else { -1 });
+    layer.set_keyboard_interactivity(KeyboardInteractivity::None);
 }
 
 /// Per-monitor dock state.
@@ -278,7 +316,7 @@ pub struct DockOut {
     hold_until: Option<Instant>,
     /// Windows were on the dock at the last look (dodge).
     covered: bool,
-    pub geom: Option<(u32, u32, Edge, bool)>,
+    pub told: Option<Told>,
 }
 
 impl DockOut {
@@ -302,11 +340,6 @@ impl Found {
         self.0.push((app_id.to_string(), found));
         found
     }
-}
-
-/// Dock body length (along its edge) for `n` icons.
-fn body_len(n: usize) -> u32 {
-    n.max(1) as u32 * CELL - (CELL - ICON) + 2 * PAD
 }
 
 impl AppState {
@@ -409,17 +442,36 @@ impl AppState {
         self.outs.get(i).map_or(self.dock.edge, |o| self.dock.edge_of(&o.name))
     }
 
+    /// How monitor `i`'s dock looks.
+    pub(super) fn dock_look(&self, i: usize) -> DockLook {
+        self.outs.get(i).map_or(self.dock.look, |o| self.dock.look_of(&o.name))
+    }
+
+    /// What a dock as long as the side it is at leaves free over it: a classic
+    /// bar that stays.
+    pub(super) fn dock_above(&self, i: usize) -> u32 {
+        let o = &self.outs[i];
+        let stays = self.bar_style(i) != STYLE_NOTCH && self.bar_prefs.of(&o.name).clock_mode == 0;
+        if stays && self.dock_look(i) == DockLook::Full && self.dock_edge(i).vertical() { o.hang_y() } else { 0 }
+    }
+
+    /// The dock on output `i`, with `n` icons.
+    pub(super) fn dock_plan(&self, i: usize, n: usize) -> Plan {
+        let o = &self.outs[i];
+        let (look, edge, (sw, sh)) = (self.dock_look(i), self.dock_edge(i), o.screen());
+        // One as long as its edge has the length that the compositor gave it,
+        // once it has: others may keep some of the edge for themselves.
+        let given = o.dock.told.filter(|t| t.plan.stretches() && t.plan.edge == edge).and(o.drop(Kind::Dock).surf.conf);
+        let whole = match given {
+            Some((w, h)) => if edge.vertical() { h } else { w },
+            None => if edge.vertical() { sh.saturating_sub(self.dock_above(i)) } else { sw },
+        };
+        Plan::new(look, edge, n, whole, dock_room())
+    }
+
     /// The dock's screen rect on output `i` (fully out), for `n` icons.
     fn dock_screen_rect(&self, i: usize, n: usize) -> Rect {
-        let o = &self.outs[i];
-        let sh = o.screen().1;
-        let len = body_len(n);
-        match self.dock_edge(i) {
-            Edge::Bottom => Rect::new((o.screen_w.saturating_sub(len)) / 2, sh.saturating_sub(THICK), len, THICK),
-            Edge::Top => Rect::new((o.screen_w.saturating_sub(len)) / 2, 0, len, THICK),
-            Edge::Left => Rect::new(0, sh.saturating_sub(len) / 2, THICK, len),
-            Edge::Right => Rect::new(o.screen_w.saturating_sub(THICK), sh.saturating_sub(len) / 2, THICK, len),
-        }
+        self.dock_plan(i, n).on_screen(self.outs[i].screen(), self.dock_above(i))
     }
 
     /// Does the dock on output `i` have to make way for xiq itself?
@@ -510,7 +562,8 @@ impl AppState {
 
     /// A right dock's flat inner face on output `i`, for notifications to
     /// climb onto: (top, bottom) in screen y — the straight stretch between
-    /// its rounded ends — and how far it stands out from the edge now.
+    /// its rounded ends — and how far it stands out from the edge now. (None
+    /// with a look that has no such face: they come over it.)
     pub(super) fn dock_face(&mut self, i: usize) -> Option<(u32, u32, u32)> {
         if self.dock_edge(i) != Edge::Right {
             return None;
@@ -523,9 +576,9 @@ impl AppState {
         if n == 0 {
             return None;
         }
+        let round = self.dock_plan(i, n).flat()?;
         let r = self.dock_screen_rect(i, n);
-        let round = 18;
-        Some((r.y + round, r.bottom().saturating_sub(round), (THICK as f32 * ext).round() as u32))
+        Some((r.y + round, r.bottom().saturating_sub(round), self.dock_plan(i, n).out(ext)))
     }
 
     /// Click on dock icon `k` of output `out`.
@@ -534,8 +587,9 @@ impl AppState {
         let Some(e) = entries.get(k).cloned() else { return };
         if !left {
             let at = self.pointer.map_or((0.0, 0.0), |p| (p.x, p.y));
-            return self.open_dock_menu_at(out, Some((e.key.clone(), e.pinned)), at.0, at.1);
+            return self.ask_dock_menu(out, e, at);
         }
+        self.dock_asked = None;
         // Left: a click (on release) or a drag to reorder.
         let along = self.dock_along(out);
         self.dock_drag = Some(DockDrag { out, k, start: along, cur: along, active: false });
@@ -571,7 +625,7 @@ impl AppState {
         if d.k >= keys.len() {
             return;
         }
-        let to = drop_slot(&d, keys.len());
+        let to = drop_slot(&d, keys.len(), self.dock_look(d.out).cell());
         let mut moved = keys.remove(d.k);
         moved.1 = !moved.0.starts_with("win:");
         keys.insert(to, moved);
@@ -646,13 +700,25 @@ impl AppState {
         for o in &mut self.outs {
             // Anchors and size go out again (a new edge); the surface stays
             // mapped — no blink.
-            o.dock.geom = None;
+            o.dock.told = None;
             let d = o.drop_mut(Kind::Dock);
             d.surf.input = None;
             d.surf.prev_items.clear();
         }
         self.dirty_dock();
         self.dirty_notes();
+    }
+
+    /// Another look for the dock on monitor `i`: it comes out anew with it, and
+    /// shows for a moment where it hides.
+    pub(super) fn set_dock_look(&mut self, i: usize, look: DockLook) {
+        let Some(name) = self.outs.get(i).map(|o| o.name.clone()).filter(|n| !n.is_empty()) else { return };
+        let another = self.dock.look_of(&name) != look;
+        self.dock_set(|s| s.set_look(&name, look));
+        if another {
+            let o = &mut self.outs[i].dock;
+            (o.ext, o.hold_until) = (None, Some(Instant::now() + SHOWN));
+        }
     }
 
     /// Launcher / IPC: show or hide the dock on the focused monitor.
@@ -710,26 +776,15 @@ impl AppState {
                 d.surf.unmap();
                 d.drawn_h = None;
             }
-            o.dock.geom = None;
+            o.dock.told = None;
             o.drop_mut(Kind::Dock).surf.change = Change::Nothing;
             return;
         }
-        let edge = self.dock_edge(i);
-        let len = body_len(entries.len());
-        let (w, h) = if edge.vertical() { (THICK, len + 2 * F) } else { (len + 2 * F, THICK) };
-        // The surface: the dock plus its shadow room on the three sides away
-        // from its edge; (sx, sy) where the dock sits in it.
-        let room = dock_room();
-        let (sx, sy, sw2, sh2) = match edge {
-            Edge::Bottom => (room, room, w + 2 * room, h + room),
-            Edge::Top => (room, 0, w + 2 * room, h + room),
-            Edge::Left => (0, room, w + room, h + 2 * room),
-            Edge::Right => (room, room, w + room, h + 2 * room),
-        };
+        let plan = self.dock_plan(i, entries.len());
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
-        let reserve = self.dock_reserve(i);
+        let told = Told { plan, reserve: self.dock_reserve(i), above: self.dock_above(i) };
         {
             let o = &mut self.outs[i];
             let d = &mut o.drops[Kind::Dock.drop_idx()];
@@ -741,38 +796,20 @@ impl AppState {
                 d.surf.surface = Some(surface);
                 d.surf.layer = Some(layer);
             }
-            if o.dock.geom != Some((sw2, sh2, edge, reserve)) {
-                if let (Some(layer), Some(surface)) = (&d.surf.layer, &d.surf.surface) {
-                    layer.set_layer(Layer::Top);
-                    layer.set_anchor(match edge {
-                        Edge::Bottom => Anchor::Bottom,
-                        Edge::Top => Anchor::Top,
-                        Edge::Left => Anchor::Left,
-                        Edge::Right => Anchor::Right,
-                    });
-                    // Reserved: windows keep clear of its edge (by its thickness).
-                    layer.set_exclusive_zone(if reserve { crate::app::upi(THICK as i32, d.surf.sc()) } else { -1 });
-                    layer.set_keyboard_interactivity(KeyboardInteractivity::None);
-                    layer.set_size(crate::app::up(sw2, d.surf.sc()), crate::app::up(sh2, d.surf.sc()));
-                    let _ = surface;
+            if o.dock.told != Some(told) {
+                if let Some(layer) = &d.surf.layer {
+                    tell(layer, &told, o.bar_zone.max(0) as u32, d.surf.sc());
                 }
-                o.dock.geom = Some((sw2, sh2, edge, reserve));
+                o.dock.told = Some(told);
                 d.surf.change = Change::Full;
             }
         }
         let ext = self.outs[i].dock.ext();
-        let ext_px = (THICK as f32 * ext).round();
         // The shared background look (Settings → Background), like the bar,
         // launcher and notifications.
-        let bg = N::bar_bg();
-        let shape = match edge {
-            Edge::Bottom => Item::Rise { x: F as f32, bottom: h as f32 + crate::ui::render::deco::PAST, w: len as f32, ext: ext_px + crate::ui::render::deco::PAST, fillet: F as f32, radius: 18.0, color: bg },
-            Edge::Top => Item::Droplet { x: F as f32, y: 0.0, w: len as f32, ext: ext_px, fillet: F as f32, radius: 18.0, color: bg },
-            Edge::Left => Item::SideDrop { edge: 0.0, top: F as f32, h: len as f32, ext: ext_px, fillet: F as f32, radius: 18.0, color: bg, left: true },
-            Edge::Right => Item::SideDrop { edge: w as f32 + crate::ui::render::deco::PAST, top: F as f32, h: len as f32, ext: ext_px + crate::ui::render::deco::PAST, fillet: F as f32, radius: 18.0, color: bg, left: false },
-        };
+        let mut items = plan.shapes(ext, N::bar_bg());
+        let shapes = items.len();
         // Icons at their final places (uncovered by the roll).
-        let mut items = vec![shape];
         let mut hits = Vec::new();
         // (Only the dock under the pointer: the target is shared by all.)
         let hover = self.drop_hover_target.filter(|_| self.pointer.is_some_and(|p| p.kind == Kind::Dock && p.out == i));
@@ -781,13 +818,12 @@ impl AppState {
             let px = crate::app::up(ICON, self.outs[i].ui_scale());
             icon_px.push(self.icons.as_mut().and_then(|ic| ic.get_px(&e.icon, px)));
         }
-        let across = (THICK - ICON) / 2;
         // Dragging an icon here: it follows the pointer, the others make
         // room where it would land.
         let drag = self.dock_drag.filter(|d| d.active && d.out == i && d.k < entries.len());
         let slot_of = |k: usize| -> u32 {
             let Some(d) = drag else { return k as u32 };
-            let to = drop_slot(&d, entries.len());
+            let to = drop_slot(&d, entries.len(), plan.cell());
             let k = k as i64;
             let (from, to) = (d.k as i64, to as i64);
             (if from < to && k > from && k <= to {
@@ -806,55 +842,29 @@ impl AppState {
         }
         for k in order {
             let e = &entries[k];
-            let along = match drag {
+            let from = match drag {
                 Some(d) if d.k == k => {
-                    let lo = (F + PAD) as f64;
-                    let hi = (F + PAD + (entries.len() as u32 - 1) * CELL) as f64;
-                    ((F + PAD + k as u32 * CELL) as f64 + d.cur - d.start).clamp(lo, hi).round() as u32
+                    let last = ((entries.len() as u32 - 1) * plan.cell()) as f64;
+                    ((k as u32 * plan.cell()) as f64 + d.cur - d.start).clamp(0.0, last).round() as u32
                 }
-                _ => F + PAD + slot_of(k) * CELL,
+                _ => slot_of(k) * plan.cell(),
             };
-            let r = if edge.vertical() { Rect::new(across, along, ICON, ICON) } else { Rect::new(along, across, ICON, ICON) };
+            let r = plan.icon(from);
             let t = Target::DockItem(k as u8);
-            if hover == Some(t) {
-                let hr = Rect::new(r.x - 5, r.y - 5, r.w + 10, r.h + 10);
-                items.push(Item::Panel { rect: hr, style: Style::default().bg(N::hover_tint()).radius(12.0), tag: None });
-            }
+            items.extend(plan.behind(r, e.focused, hover == Some(t), ext));
             match &icon_px[k] {
                 Some(px) => items.push(Item::Image { rect: r, radius: 10.0, px: px.clone() }),
                 None => {
                     items.push(Item::Panel { rect: r, style: Style::default().bg(N::sel_tint()).radius(10.0), tag: None });
                 }
             }
-            // Running: dots between the icon and the screen edge (one per
-            // window, up to three), in the accent: full on the focused app,
-            // softer on the rest.
-            let n = e.windows.len().min(3) as u32;
-            if n > 0 {
-                let c = if e.focused { N::accent() } else { crate::widgets::with_alpha(N::accent(), 0.55) };
-                for j in 0..n {
-                    let off = (j as f32 - (n - 1) as f32 / 2.0) * 7.0;
-                    let (cx, cy) = match edge {
-                        Edge::Bottom => ((r.x + ICON / 2) as f32 + off, (h - 4) as f32),
-                        Edge::Top => ((r.x + ICON / 2) as f32 + off, 4.0),
-                        Edge::Left => (4.0, (r.y + ICON / 2) as f32 + off),
-                        Edge::Right => ((w - 4) as f32, (r.y + ICON / 2) as f32 + off),
-                    };
-                    items.push(Item::Pill { x: cx - 2.0, y: cy - 2.0, w: 4.0, h: 4.0, color: c });
-                }
-            }
-            hits.push(Hit { area: Rect::new(r.x.saturating_sub(5), r.y.saturating_sub(5), r.w + 10, r.h + 10), track: r, target: t });
+            // Running: marks between the icon and the screen edge.
+            items.extend(plan.marks(r, e.windows.len(), e.focused));
+            hits.push(Hit { area: plan.takes(slot_of(k) as usize), track: r, target: t });
         }
-        // What's uncovered so far, and the input: the body, or (hidden) a
-        // thin strip at the screen edge to call it back.
-        let vis = dock_shown(edge, ext_px as u32, w, h);
-        let input = vec![dock_input(edge, ext, vis, w, h, len)];
-        // Everything into place in the surface (the shadow room around it).
-        crate::ui::scene::translate_items(&mut items, sx, sy);
-        let shift = |r: Rect| Rect::new(r.x + sx, r.y + sy, r.w, r.h);
-        let hits: Vec<Hit> = hits.into_iter().map(|h| Hit { area: shift(h.area), track: shift(h.track), target: h.target }).collect();
-        let vis = shift(vis);
-        let input: Vec<[i32; 4]> = input.into_iter().map(|[x, y, w, h]| [x + sx as i32, y + sy as i32, w, h]).collect();
+        // What's uncovered so far, and the input.
+        let vis = plan.seen(ext);
+        let input = vec![plan.input(ext)];
         let moving = self.outs[i].dock.ext.as_ref().is_some_and(|t| t.is_active());
         let blur = self.blur();
         let frosted = AppState::frost_theme();
@@ -877,32 +887,28 @@ impl AppState {
                 None => None,
             }
         };
-        let frost = d.surf.frost(frosted && ext > 0.01, &items[..1], fonts);
+        let frost = d.surf.frost(frosted && ext > 0.01, &items[..shapes], fonts);
         d.surf.set_blur(blur.as_ref(), &comp, qh, frost);
         // Outline / shadow (Settings → Theme); none along its screen edge.
+        // (Round the background alone: under the icons, some of which stand
+        // out of it.)
         let deco = N::chrome_deco();
-        let open = crate::ui::render::deco::Open {
-            top: edge == Edge::Top,
-            bottom: edge == Edge::Bottom,
-            left: edge == Edge::Left,
-            right: edge == Edge::Right,
-            top_row: 0,
-        };
+        let open = plan.open(ext);
         let mut dc = d.surf.deco.take_out();
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Dock), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
-            dc.under(&mut b.clipped(clip), &items[..1], deco, open, fonts);
+            dc.under(&mut b.clipped(clip), &items[..shapes], deco, open, fonts);
             let r = crate::ui::scene::CpuRenderer::new(fonts);
-            r.render(&items[..1], &mut b.clipped(clip));
+            r.render(&items[..shapes], &mut b.clipped(clip));
+            dc.over(&mut b.clipped(clip), deco);
             let v = Rect::intersect(clip, vis);
             if v.w > 0 && v.h > 0 {
-                r.render(&items[1..], &mut b.clipped(v));
+                r.render(&items[shapes..], &mut b.clipped(v));
             }
-            dc.over(&mut b.clipped(clip), deco);
         });
         d.surf.deco = dc;
         if committed {
-            d.drawn_h = Some(h);
+            d.drawn_h = Some(plan.surface().1);
             d.surf.prev_items = items;
         }
     }
@@ -913,12 +919,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_round_trip() {
-        let s = DockSettings { enabled: true, edge: Edge::Right, mode: Mode::Autohide, look: 3, pinned: vec!["firefox.desktop".into()], monitors: Default::default(), reserve: false };
-        let v = serde_json::json!({ "enabled": s.enabled, "edge": s.edge.key(), "mode": s.mode.key(), "look": s.look, "pinned": s.pinned });
-        let back_edge = Edge::ALL.into_iter().find(|e| v["edge"].as_str() == Some(e.key()));
-        let back_mode = Mode::ALL.into_iter().find(|m| v["mode"].as_str() == Some(m.key()));
-        assert_eq!((back_edge, back_mode), (Some(Edge::Right), Some(Mode::Autohide)));
+    fn what_is_kept_is_read_back() {
+        let mut s = DockSettings { enabled: true, edge: Edge::Right, mode: Mode::Autohide, look: DockLook::Shelf, pinned: vec!["firefox.desktop".into()], monitors: Default::default(), reserve: false };
+        s.set_look("OUT-A", DockLook::Islands);
+        s.set_edge("OUT-B", Edge::Left);
+        assert_eq!(DockSettings::read(&s.kept()), s);
+    }
+
+    /// The number that was kept before there were looks to choose from.
+    #[test]
+    fn a_look_that_is_a_number_is_the_usual_one() {
+        let s = DockSettings::read(&serde_json::json!({ "look": 3, "monitors": { "A": { "on": true, "edge": "left" } } }));
+        assert_eq!((s.look, s.look_of("A")), (DockLook::Droplet, DockLook::Droplet));
     }
 
     #[test]
@@ -926,41 +938,53 @@ mod tests {
         let mut s = DockSettings { enabled: true, edge: Edge::Bottom, ..Default::default() };
         s.set_edge("OUT-A", Edge::Right);
         s.set_on("OUT-B", false);
-        assert_eq!((s.on("OUT-A"), s.edge_of("OUT-A")), (true, Edge::Right));
-        assert_eq!((s.on("OUT-B"), s.edge_of("OUT-B")), (false, Edge::Bottom));
+        s.set_look("OUT-B", DockLook::Full);
+        assert_eq!((s.on("OUT-A"), s.edge_of("OUT-A"), s.look_of("OUT-A")), (true, Edge::Right, DockLook::Droplet));
+        assert_eq!((s.on("OUT-B"), s.edge_of("OUT-B"), s.look_of("OUT-B")), (false, Edge::Bottom, DockLook::Full));
         assert_eq!((s.on("OUT-C"), s.edge_of("OUT-C")), (true, Edge::Bottom));
     }
 
     #[test]
     fn a_dragged_icon_lands_where_it_is_dropped() {
+        const CELL: u32 = 56;
         let d = |k: usize, dx: f64| DockDrag { out: 0, k, start: 100.0, cur: 100.0 + dx, active: true };
-        assert_eq!(drop_slot(&d(0, 0.0), 4), 0);
-        assert_eq!(drop_slot(&d(0, CELL as f64), 4), 1);
-        assert_eq!(drop_slot(&d(0, CELL as f64 * 0.4), 4), 0, "under half a cell: stays");
-        assert_eq!(drop_slot(&d(3, -(CELL as f64) * 2.0), 4), 1);
-        assert_eq!(drop_slot(&d(1, 9999.0), 4), 3, "past the end: last");
-        assert_eq!(drop_slot(&d(2, -9999.0), 4), 0);
+        assert_eq!(drop_slot(&d(0, 0.0), 4, CELL), 0);
+        assert_eq!(drop_slot(&d(0, CELL as f64), 4, CELL), 1);
+        assert_eq!(drop_slot(&d(0, CELL as f64 * 0.4), 4, CELL), 0, "under half a cell: stays");
+        assert_eq!(drop_slot(&d(3, -(CELL as f64) * 2.0), 4, CELL), 1);
+        assert_eq!(drop_slot(&d(1, 9999.0), 4, CELL), 3, "past the end: last");
+        assert_eq!(drop_slot(&d(2, -9999.0), 4, CELL), 0);
     }
 
-    /// The strip that calls a hidden dock back stays its own while it rolls
-    /// out: a pointer resting on it is not left behind.
+    /// Choosing a look has the dock come out with it, also where it hides.
     #[test]
-    fn a_dock_coming_out_keeps_the_strip_that_called_it() {
-        let len = body_len(3);
-        for edge in Edge::ALL {
-            let (w, h) = if edge.vertical() { (THICK, len + 2 * F) } else { (len + 2 * F, THICK) };
-            let at = |ext: f32| dock_input(edge, ext, dock_shown(edge, (THICK as f32 * ext).round() as u32, w, h), w, h, len);
-            let [sx, sy, sw, sh] = at(0.0);
-            for k in 0..=1000 {
-                let [x, y, rw, rh] = at(k as f32 / 1000.0);
-                assert!(x <= sx && y <= sy && x + rw >= sx + sw && y + rh >= sy + sh, "{edge:?} at {k}");
-            }
+    fn a_dock_that_hides_shows_the_look_that_is_chosen() {
+        let mut app = crate::app::input::tests::two_monitors(STYLE_FULL, 0);
+        app.dock.enabled = true;
+        app.dock.mode = Mode::Autohide;
+        app.dock_apps = vec![App { id: "foot.desktop".into(), ..Default::default() }];
+        app.dock_scan = Some(Instant::now());
+        app.dock.pinned = vec!["foot.desktop".into()];
+        app.step_dock(0.0);
+        let to = |app: &AppState| app.outs[0].dock.ext.as_ref().map(|t| t.target());
+        assert_eq!(to(&app), Some(0.0), "it hides");
+        app.set_dock_look(0, DockLook::Shelf);
+        app.step_dock(0.0);
+        assert_eq!((app.dock_look(0), to(&app)), (DockLook::Shelf, Some(1.0)));
+        assert_eq!(app.dock_look(1), DockLook::Droplet, "the other monitor's is its own");
+    }
+
+    #[test]
+    fn a_dock_as_long_as_its_side_begins_under_a_bar_that_stays() {
+        for (mode, above) in [(0, true), (1, false)] {
+            let mut app = crate::app::input::tests::two_monitors(STYLE_FULL, mode);
+            (app.outs[0].geom_w, app.outs[0].geom_h, app.outs[0].bar_style) = (1920, 1080, STYLE_FULL);
+            app.dock.set_edge("A", Edge::Left);
+            app.dock.set_look("A", DockLook::Full);
+            let r = app.dock_screen_rect(0, 3);
+            assert_eq!((r.x, r.y, r.bottom()), (0, if above { app.outs[0].bar_h() } else { 0 }, 1080));
+            app.dock.set_look("A", DockLook::Floating);
+            assert_eq!(app.dock_above(0), 0, "the others are in the middle of it");
         }
-    }
-
-    #[test]
-    fn length_grows_with_icons() {
-        assert_eq!(body_len(1), ICON + 2 * PAD);
-        assert_eq!(body_len(3) - body_len(2), CELL);
     }
 }

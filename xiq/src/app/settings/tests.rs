@@ -88,7 +88,8 @@ pub(super) fn view(n: usize) -> View {
                 scale: 1.0,
                 bar: super::super::scale::BarMon { clock: k == 0, ..Default::default() },
                 dock_on: k == 0,
-                dock_edge: Edge::Bottom,
+                dock_look: <DockLook as crate::config::Look>::ALL[std::env::var("XIQ_LOOK").ok().and_then(|l| l.parse().ok()).unwrap_or(0)],
+                dock_edge: Edge::ALL[std::env::var("XIQ_EDGE").ok().and_then(|e| e.parse().ok()).unwrap_or(0)],
                 dock_mode: Mode::Dodge,
                 dock_reserve: false,
             })
@@ -132,7 +133,7 @@ pub(super) fn one_monitor() -> AppState {
 
 #[test]
 fn codes_round_trip() {
-    for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::BarDate, Act::BarWidth(1), Act::BarHeight(2), Act::BarZoom(3), Act::PartShown(4), Act::PartText(5), Act::PartMove(6), Act::PartsUsual, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::Page(2), Act::Border(3), Act::BorderWidth(6), Act::Frost(2), Act::Night, Act::NightWarmth, Act::NightHours(2, 1), Act::NightHere(1), Act::Find, Act::Found(3), Act::Close, Act::Everywhere, Act::PanelPlace(1, 2), Act::PanelOff(2), Act::PanelTry(1), Act::AppsLook(1), Act::AppsRows(2), Act::WallsLook(3), Act::Arrives(4), Act::ClipsLook(5), Act::Mirrored, Act::XicSlide(6), Act::XicColour(7, 8), Act::XicWidth(9, 1), Act::XicKey(2), Act::NightFull, Act::ScreenDrag(1), Act::ScreenPrimary, Act::ScreenScale(3), Act::ScreenWs(9), Act::ScreensReset, Act::ScreenSize(3), Act::ScreenRate(2), Act::ScreenKeep, Act::ScreenBack, Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh, Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh, Act::Input(5, 2)] {
+    for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::BarDate, Act::BarWidth(1), Act::BarHeight(2), Act::BarZoom(3), Act::PartShown(4), Act::PartText(5), Act::PartMove(6), Act::PartsUsual, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::DockLook(4), Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::Page(2), Act::Border(3), Act::BorderWidth(6), Act::Frost(2), Act::Night, Act::NightWarmth, Act::NightHours(2, 1), Act::NightHere(1), Act::Find, Act::Found(3), Act::Close, Act::Everywhere, Act::PanelPlace(1, 2), Act::PanelOff(2), Act::PanelTry(1), Act::AppsLook(1), Act::AppsRows(2), Act::WallsLook(3), Act::Arrives(4), Act::ClipsLook(5), Act::Mirrored, Act::XicSlide(6), Act::XicColour(7, 8), Act::XicWidth(9, 1), Act::XicKey(2), Act::NightFull, Act::ScreenDrag(1), Act::ScreenPrimary, Act::ScreenScale(3), Act::ScreenWs(9), Act::ScreensReset, Act::ScreenSize(3), Act::ScreenRate(2), Act::ScreenKeep, Act::ScreenBack, Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh, Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh, Act::Input(5, 2)] {
         assert_eq!(Act::from_code(a.code()), Some(a));
     }
     // Autostart stays in 50–59 and Input in 60–69.
@@ -368,9 +369,10 @@ fn the_other_monitors_are_made_like_this_one() {
     assert_eq!((b.style, b.date), (a.style, a.date));
     assert_eq!(b.look, Some(2), "that is another page's");
     app.settings_page = PAGE_DOCK;
-    for act in [Act::DockEdge(2), Act::DockMode(0), Act::Everywhere] {
+    for act in [Act::DockEdge(2), Act::DockMode(0), Act::DockLook(3), Act::Everywhere] {
         app.settings_press(act.target());
     }
+    assert_eq!((app.dock_look(0), app.dock_look(1)), (DockLook::Tabs, DockLook::Tabs));
     assert_eq!((app.dock_edge(1), app.dock_mode(1)), (app.dock_edge(0), app.dock_mode(0)));
     assert_eq!(app.dock_edge(1), Edge::ALL[2]);
 }

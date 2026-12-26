@@ -350,7 +350,7 @@ impl AppState {
         o.screen_w = if o.screen_px > 0 { (o.screen_px as f32 / s).round() as u32 } else { o.screen_w };
         o.carousel_geom = None;
         o.launcher_geom = None;
-        o.dock.geom = None;
+        o.dock.told = None;
         o.hits.clear();
         o.np_zone = None;
         if self.pointer.is_some_and(|p| p.out == i) {

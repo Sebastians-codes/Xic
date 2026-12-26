@@ -448,27 +448,25 @@ fn cover(buf: &mut Buf, rz: &Rasterizer, w: usize, (ox, oy): (i64, u32), src: u3
     });
 }
 
-/// Fill a horizontal stadium (fully rounded pill) at float coordinates, so
+/// Fill a stadium (fully rounded pill), lying or upright, at float coordinates, so
 /// it can move and stretch by sub-pixel amounts without stepping.
 pub fn fill_pill(buf: &mut Buf, x: f32, y: f32, w: f32, h: f32, color: [u8; 4]) {
     if w <= 0.0 || h <= 0.0 {
         return;
     }
-    let r = (h / 2.0).min(w / 2.0);
-    let (l, rgt, cy) = (x + r, x + w - r, y + h / 2.0);
+    // Lying, from (0, 0); one that stands is that with its sides swapped.
+    let (long, thick) = (w.max(h), w.min(h));
+    let r = thick / 2.0;
     let steps = 10;
-    let mut o: Vec<P> = vec![(l, y), (rgt, y)];
-    // right cap: top -> bottom around (rgt, cy)
-    for i in 1..=steps {
-        let t = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / steps as f32;
-        o.push((rgt + r * t.cos(), cy + r * t.sin()));
-    }
-    o.push((l, y + h));
-    // left cap: bottom -> top around (l, cy)
-    for i in 1..=steps {
-        let t = std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / steps as f32;
-        o.push((l + r * t.cos(), cy + r * t.sin()));
-    }
+    let cap = |cx: f32, from: f32| {
+        (0..=steps).map(move |i| {
+            let t = from + std::f32::consts::PI * i as f32 / steps as f32;
+            (cx + r * t.cos(), r + r * t.sin())
+        })
+    };
+    // The right one from its top to its foot, the left one back up.
+    let half = std::f32::consts::FRAC_PI_2;
+    let o: Vec<P> = cap(long - r, -half).chain(cap(r, half)).map(|(a, b)| if h > w { (x + b, y + a) } else { (x + a, y + b) }).collect();
     fill_outline(buf, &o, color);
 }
 
@@ -867,6 +865,20 @@ mod tests {
         let mut b = whole.clipped(clip);
         fill_card(&mut b, 4.3, 6.6, 90.0, 80.0, 0.0, 14.0, 14.0, [40, 80, 120, 115]);
         fill_arc(&mut b, 50.2, 45.7, 30.0, 2.5, 0.4, 4.8, [255, 200, 90, 230]);
+    }
+
+    /// An upright pill is a lying one on its side, and full between its ends.
+    #[test]
+    fn a_pill_is_the_same_standing_and_lying() {
+        use crate::ui::render::fb::Framebuf;
+        let (mut lying, mut standing) = (Framebuf::new(40, 40), Framebuf::new(40, 40));
+        fill_pill(&mut lying.view(), 4.5, 10.25, 30.0, 5.0, [255; 4]);
+        fill_pill(&mut standing.view(), 10.25, 4.5, 5.0, 30.0, [255; 4]);
+        for (x, y) in (0..40).flat_map(|y| (0..40).map(move |x| (x, y))) {
+            let far = (lying.pixel(x, y) >> 24).abs_diff(standing.pixel(y, x) >> 24);
+            assert!(far <= 24, "{x} {y}: {far}");
+        }
+        assert!((9..30).all(|y| standing.pixel(12, y) >> 24 == 255), "a bar all along");
     }
 
     /// One with square corners is filled straight away: as if by its outline.

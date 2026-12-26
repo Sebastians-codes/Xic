@@ -6,6 +6,7 @@
 use super::fold::from;
 use super::widget::{Preset, Widget};
 use super::*;
+use crate::config::Look;
 use crate::ui::scene::{Align, HAlign, Item, Style};
 
 const MENU_W: u32 = 196;
@@ -66,8 +67,9 @@ pub enum Choice {
     Close,
     /// A tray menu entry (index into its entries).
     Tray(u16),
-    /// Dock: pin / unpin the app, its edge, its behaviour, hide it.
+    /// Dock: pin / unpin the app, its look, its edge, its behaviour, hide it.
     DockPin,
+    DockLook(u8),
     DockEdge(u8),
     DockMode(u8),
     DockHide,
@@ -77,6 +79,8 @@ pub enum Choice {
     NewWindow,
     /// One of the app's own actions ("New Window", "New Private Window").
     AppAction(u8),
+    /// One of its games (Steam's).
+    Game(u8),
     WinFullscreen,
     WinFloat,
     /// Move it to the kth other monitor (`DockMenu::others`).
@@ -96,7 +100,12 @@ pub struct DockMenu {
     pub launchable: bool,
     /// Its own actions' names.
     pub actions: Vec<String>,
+    /// What it offers in the tray, and its games.
+    pub more: super::dock::more::More,
+    /// How high the screen is: the menu is no higher.
+    pub tall: u32,
     pub pin: Option<bool>,
+    pub look: super::dock::DockLook,
     pub edge: super::dock::Edge,
     pub mode: super::dock::Mode,
     /// (window id, title), newest first.
@@ -114,8 +123,19 @@ pub enum Content<'a> {
     /// The bar's own settings (right-click the bar).
     Bar,
     /// The dock: the icon right-clicked (`Some(pinned)` if it can be
-    /// pinned) and the dock's settings.
-    Dock(&'a DockMenu, &'a super::dock::DockSettings),
+    /// pinned), or its settings.
+    Dock(&'a DockMenu),
+}
+
+impl Content<'_> {
+    /// The rows of an app's own that it has.
+    fn entries(&self) -> &[crate::services::tray::MenuEntry] {
+        match self {
+            Content::Tray(entries) => entries,
+            Content::Dock(dm) => &dm.more.entries,
+            _ => &[],
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -134,55 +154,18 @@ fn rows(c: &Content) -> Vec<Row> {
             v.extend((0..super::widget::LOOKS.len() as u8).map(|l| Row::Item(Choice::Look(l))));
             v.extend([Row::Sep, Row::Item(Choice::Accent), Row::Item(Choice::Wallpapers), Row::Item(Choice::AddWorkspaces), Row::Item(Choice::AddBackdrop), Row::Sep, Row::Item(Choice::Settings)]);
         }
-        Content::Dock(dm, _) if dm.icon => {
-            // Open (not running), and what the app itself offers — no
-            // generic "new window": single-instance apps can't.
-            let open = dm.launchable && dm.wins.is_empty();
-            if open {
-                v.push(Row::Item(Choice::NewWindow));
-            }
-            v.extend((0..dm.actions.len().min(6) as u8).map(|k| Row::Item(Choice::AppAction(k))));
-            if open || !dm.actions.is_empty() {
-                v.push(Row::Sep);
-            }
-            if !dm.wins.is_empty() {
-                v.push(head(if dm.wins.len() == 1 { "window" } else { "windows" }));
-                v.extend((0..dm.wins.len().min(8) as u8).map(|k| Row::Item(Choice::DockWin(k))));
-                v.extend([Row::Sep, Row::Item(Choice::WinFullscreen)]);
-                v.extend(dm.floats.then_some(Row::Item(Choice::WinFloat)));
-                v.extend((0..dm.others.len().min(4) as u8).map(|k| Row::Item(Choice::WinMove(k))));
-                v.push(Row::Sep);
-            }
-            if dm.pin.is_some() {
-                v.push(Row::Item(Choice::DockPin));
-            }
-            v.push(Row::Item(Choice::Settings));
-            if !dm.wins.is_empty() {
-                v.extend([Row::Sep, Row::Item(Choice::WinClose)]);
-                if dm.wins.len() > 1 {
-                    v.push(Row::Item(Choice::WinCloseAll));
-                }
-            }
-        }
-        Content::Dock(_, _) => {
-            v.push(head("edge"));
+        Content::Dock(dm) if dm.icon => v = icon_rows(dm),
+        Content::Dock(_) => {
+            v.push(head("look"));
+            v.extend((0..super::dock::DockLook::ALL.len() as u8).map(|l| Row::Item(Choice::DockLook(l))));
+            v.extend([Row::Sep, head("edge")]);
             v.extend((0..4u8).map(|e| Row::Item(Choice::DockEdge(e))));
             v.extend([Row::Sep, head("behaviour")]);
             v.extend((0..3u8).map(|m| Row::Item(Choice::DockMode(m))));
             // (Its background follows Settings → Theme's.)
             v.extend([Row::Sep, Row::Item(Choice::Settings), Row::Item(Choice::DockHide)]);
         }
-        Content::Tray(entries) => {
-            for (i, e) in entries.iter().enumerate() {
-                v.push(if e.separator {
-                    Row::Sep
-                } else if e.submenu {
-                    Row::Head(e.label.clone())
-                } else {
-                    Row::Item(Choice::Tray(i as u16))
-                });
-            }
-        }
+        Content::Tray(entries) => v.extend(entry_rows(entries)),
         Content::Widget(widget, _) => {
             if let Kind::W(w) = widget {
                 let styles = crate::widgets::styles(*w);
@@ -213,6 +196,81 @@ fn rows(c: &Content) -> Vec<Row> {
     v
 }
 
+/// The rows of an app's own menu.
+fn entry_rows(entries: &[crate::services::tray::MenuEntry]) -> impl Iterator<Item = Row> + '_ {
+    entries.iter().enumerate().map(|(i, e)| {
+        if e.separator {
+            Row::Sep
+        } else if e.submenu {
+            Row::Head(e.label.clone())
+        } else {
+            Row::Item(Choice::Tray(i as u16))
+        }
+    })
+}
+
+/// A dock icon's rows. Where the screen is too low for all of them, the last of
+/// the app's own are left out: its shortcuts first, then what it has in the
+/// tray.
+fn icon_rows(dm: &DockMenu) -> Vec<Row> {
+    // (Its tray menu often has the same.)
+    let actions: Vec<u8> = (0..dm.actions.len().min(ACTIONS) as u8).filter(|k| !dm.more.has(&dm.actions[*k as usize])).collect();
+    let (mut shown, mut offered) = (actions.len(), dm.more.entries.len());
+    loop {
+        let rows = icon_rows_with(dm, &actions[..shown], offered);
+        if rows.iter().map(row_h).sum::<u32>() + 2 * PAD <= dm.tall || (shown, offered) == (0, 0) {
+            return rows;
+        }
+        if shown > 0 { shown -= 1 } else { offered -= 1 }
+    }
+}
+
+/// Shortcuts of an app's desktop file shown at most.
+const ACTIONS: usize = 6;
+
+fn icon_rows_with(dm: &DockMenu, actions: &[u8], offered: usize) -> Vec<Row> {
+    let head = |s: &str| Row::Head(s.to_string());
+    let mut v = Vec::new();
+    // Open (not running), and what the app itself offers — no generic "new
+    // window": single-instance apps can't.
+    if dm.launchable && dm.wins.is_empty() {
+        v.extend([Row::Item(Choice::NewWindow), Row::Sep]);
+    }
+    if !dm.more.games.is_empty() {
+        v.push(head("played last"));
+        v.extend((0..dm.more.games.len() as u8).map(|k| Row::Item(Choice::Game(k))));
+        v.push(Row::Sep);
+    }
+    v.extend(entry_rows(&dm.more.entries[..offered]));
+    v.push(Row::Sep);
+    v.extend(actions.iter().map(|k| Row::Item(Choice::AppAction(*k))));
+    v.push(Row::Sep);
+    if !dm.wins.is_empty() {
+        v.push(head(if dm.wins.len() == 1 { "window" } else { "windows" }));
+        v.extend((0..dm.wins.len().min(8) as u8).map(|k| Row::Item(Choice::DockWin(k))));
+        v.extend([Row::Sep, Row::Item(Choice::WinFullscreen)]);
+        v.extend(dm.floats.then_some(Row::Item(Choice::WinFloat)));
+        v.extend((0..dm.others.len().min(4) as u8).map(|k| Row::Item(Choice::WinMove(k))));
+        v.push(Row::Sep);
+    }
+    if dm.pin.is_some() {
+        v.push(Row::Item(Choice::DockPin));
+    }
+    v.push(Row::Item(Choice::Settings));
+    if !dm.wins.is_empty() {
+        v.extend([Row::Sep, Row::Item(Choice::WinClose)]);
+        if dm.wins.len() > 1 {
+            v.push(Row::Item(Choice::WinCloseAll));
+        }
+    }
+    // (A line only between two parts that are there.)
+    v.dedup_by(|a, b| *a == Row::Sep && *b == Row::Sep);
+    if v.first() == Some(&Row::Sep) {
+        v.remove(0);
+    }
+    v
+}
+
 fn row_h(r: &Row) -> u32 {
     match r {
         Row::Head(_) => HEAD_H,
@@ -230,14 +288,18 @@ fn label(c: &Content, choice: Choice) -> (String, bool) {
     if let (Content::Bar, Choice::Look(l)) = (c, choice) {
         return (super::widget::LOOKS[l as usize].to_string(), N::bar_look() == l);
     }
-    if let Content::Dock(dm, s) = c {
+    if let Choice::Tray(i) = choice {
+        let e = &c.entries()[i as usize];
+        return (format!("{}{}", "   ".repeat(e.depth as usize), e.label), e.check == Some(true));
+    }
+    if let Content::Dock(dm) = c {
         let (pin, edge) = (&dm.pin, &dm.edge);
-        use super::dock::{Edge, Mode};
+        use super::dock::{DockLook, Edge, Mode};
         return match choice {
             Choice::DockPin => ((if *pin == Some(true) { "Unpin from dock" } else { "Pin to dock" }).into(), false),
+            Choice::DockLook(l) => (DockLook::ALL[l as usize].name().into(), dm.look == DockLook::ALL[l as usize]),
             Choice::DockEdge(e) => (Edge::ALL[e as usize].label().into(), *edge == Edge::ALL[e as usize]),
             Choice::DockMode(m) => (Mode::ALL[m as usize].label().into(), dm.mode == Mode::ALL[m as usize]),
-            Choice::Look(l) => (super::widget::LOOKS[l as usize].into(), s.look == l),
             Choice::DockHide => ("Hide the dock here".into(), false),
             Choice::DockWin(k) => {
                 let t = dm.wins.get(k as usize).map_or("", |w| w.1.as_str());
@@ -245,6 +307,7 @@ fn label(c: &Content, choice: Choice) -> (String, bool) {
             }
             Choice::NewWindow => ("Open".into(), false),
             Choice::AppAction(k) => (dm.actions.get(k as usize).cloned().unwrap_or_default(), false),
+            Choice::Game(k) => (dm.more.games.get(k as usize).map_or(String::new(), |g| g.name.clone()), false),
             Choice::WinFullscreen => ("Fullscreen".into(), false),
             Choice::WinFloat => ("Float / tile".into(), false),
             Choice::WinMove(k) => (format!("Move to {}", dm.others.get(k as usize).map_or("", |s| s.as_str())), false),
@@ -255,14 +318,6 @@ fn label(c: &Content, choice: Choice) -> (String, bool) {
         };
     }
     let (s, on): (&str, bool) = match (choice, w) {
-        (Choice::Tray(i), _) => {
-            let e = match c {
-                Content::Tray(es) => &es[i as usize],
-                _ => unreachable!(),
-            };
-            let indent = "   ".repeat(e.depth as usize);
-            return (format!("{indent}{}", e.label), e.check == Some(true));
-        }
         (Choice::Lock, Some(w)) => ("Lock position", w.locked),
         (Choice::OnTop, Some(w)) => ("On top of windows", w.top),
         (Choice::Behind, Some(w)) => ("On the desktop", !w.top),
@@ -361,8 +416,8 @@ pub fn layout(c: &Content, hover: Option<Target>, fonts: &FontSet) -> (Vec<Item>
                 let t = Target::MenuRow(idx);
                 idx += 1;
                 let area = Rect::new(x, y, iw, h);
-                let enabled = match (c, ch) {
-                    (Content::Tray(es), Choice::Tray(i)) => es[i as usize].enabled,
+                let enabled = match ch {
+                    Choice::Tray(i) => c.entries()[i as usize].enabled,
                     _ => true,
                 };
                 if hover == Some(t) && enabled {
@@ -448,10 +503,12 @@ impl AppState {
         }
     }
 
-    /// When the loop must wake to close an abandoned menu.
+    /// When the loop must wake to close an abandoned menu, or to open one that
+    /// has waited for its app.
     pub fn next_menu_deadline(&self) -> Option<Duration> {
         let wait = if self.menu.is_some_and(|m| m.picker) { PICKER_AWAY } else { MENU_AWAY };
-        self.menu_away.map(|t| (t + wait).saturating_duration_since(Instant::now()))
+        let away = self.menu_away.map(|t| (t + wait).saturating_duration_since(Instant::now()));
+        [away, self.next_asked()].into_iter().flatten().min()
     }
 
     /// Right-click on the bar of output `out` at bar-surface point (px, py).
@@ -480,29 +537,27 @@ impl AppState {
         self.show_menu(Menu { widget: Kind::Sys, tray: true, picker: false, out, x, y, out_of: from(sy as i32, y, mh) });
     }
 
-    /// Right-click on dock icon `k` (output `out`, surface point px, py).
+    /// The menu of a dock icon (`key`, and whether it is pinned) or, without
+    /// one, of the dock itself, opened at a point of its surface.
     pub(super) fn open_dock_menu_at(&mut self, out: usize, key: Option<(String, bool)>, px: f64, py: f64) {
-        let Some(o) = self.outs.get(out) else { return };
-        let Some((dw, dh, edge, _)) = o.dock.geom else { return };
+        if self.outs.get(out).is_none_or(|o| o.dock.told.is_none()) {
+            return;
+        }
         self.dock_menu_key = key.as_ref().map(|(k, _)| k.clone());
         let dm = self.dock_menu(out);
-        let o = &self.outs[out];
-        let (mw, mh) = size(&Content::Dock(&dm, &self.dock), self.fonts.as_ref().unwrap());
-        let sh = o.screen().1 as i32;
-        let sw = o.screen_w as i32;
+        let icons = self.dock_entries().len();
+        let (sw, sh) = self.outs[out].screen();
+        let (mw, mh) = size(&Content::Dock(&dm), self.fonts.as_ref().unwrap());
         use super::dock::Edge;
         // Dock surface origin on screen.
-        let (ox, oy) = match edge {
-            Edge::Bottom => ((sw - dw as i32) / 2, sh - dh as i32),
-            Edge::Top => ((sw - dw as i32) / 2, 0),
-            Edge::Left => (0, (sh - dh as i32) / 2),
-            Edge::Right => (sw - dw as i32, (sh - dh as i32) / 2),
-        };
+        let plan = self.dock_plan(out, icons);
+        let ((ox, oy), (dw, dh)) = (plan.origin((sw, sh), self.dock_above(out)), plan.surface());
+        let (sw, sh) = (sw as i32, sh as i32);
         let (mut x, mut y) = (ox + px as i32 - NUDGE, oy + py as i32 - NUDGE);
         // Open away from the dock's edge — from the dock itself, not its
         // surface's shadow room.
         let room = super::dock::dock_room() as i32;
-        match edge {
+        match plan.edge {
             Edge::Bottom => y = oy + room - mh as i32 - 6,
             Edge::Top => y = oy + dh as i32 - room + 6,
             Edge::Left => x = ox + dw as i32 - room + 6,
@@ -522,7 +577,7 @@ impl AppState {
         let pinned = self.dock.pinned.contains(&id);
         self.dock_menu_key = Some(id.clone());
         let dm = self.dock_menu(out);
-        let (mw, mh) = size(&Content::Dock(&dm, &self.dock), self.fonts.as_ref().unwrap());
+        let (mw, mh) = size(&Content::Dock(&dm), self.fonts.as_ref().unwrap());
         let o = &self.outs[out];
         let sh = o.screen().1 as i32;
         let sw = o.screen_w as i32;
@@ -548,7 +603,10 @@ impl AppState {
             icon: key.is_some(),
             launchable,
             actions,
+            more: self.dock_more.clone(),
+            tall: self.outs.get(out).map_or(u32::MAX, |o| o.screen().1).max(400),
             pin: key.as_ref().filter(|k| !k.starts_with("win:")).map(|k| self.dock.pinned.contains(k)),
+            look: self.dock_look(out),
             edge: self.dock_edge(out),
             mode: self.dock_mode(out),
             wins: entry.map(|e| e.windows.iter().map(|id| (id.clone(), title(id))).collect()).unwrap_or_default(),
@@ -559,10 +617,10 @@ impl AppState {
     pub(super) fn menu_choose(&mut self, i: u8) {
         let Some(m) = self.menu else { return };
         if m.widget == Kind::Dock {
-            use super::dock::{Edge, Mode};
+            use super::dock::{DockLook, Edge, Mode};
             use crate::services::compositor::WinAction;
             let dm = self.dock_menu(m.out);
-            let c = choices(&Content::Dock(&dm, &self.dock)).get(i as usize).copied();
+            let c = choices(&Content::Dock(&dm)).get(i as usize).copied();
             let newest = dm.wins.first().map(|w| w.0.clone());
             // Then go to it (focus follows it to another monitor), unless
             // it's closing.
@@ -582,6 +640,7 @@ impl AppState {
                         self.dock_pin_toggle(&k);
                     }
                 }
+                Some(Choice::DockLook(l)) => self.set_dock_look(m.out, DockLook::ALL[l as usize]),
                 Some(Choice::DockEdge(e)) => self.dock_set(|s| s.set_edge(&name, Edge::ALL[e as usize])),
                 Some(Choice::DockMode(md)) => self.dock_set(|s| s.set_mode(&name, Mode::ALL[md as usize])),
                 Some(Choice::DockHide) => self.set_dock_on(m.out, false),
@@ -600,6 +659,17 @@ impl AppState {
                         if let Some((_, argv)) = app.actions.get(k as usize).cloned() {
                             self.spawn_app(&app, argv);
                         }
+                    }
+                }
+                Some(Choice::Tray(e)) => {
+                    if let (Some(e), Some(t)) = (dm.more.entries.get(e as usize), self.tray.as_ref()) {
+                        t.send(crate::services::tray::Cmd::MenuClick { key: dm.more.tray.clone(), id: e.id });
+                    }
+                }
+                Some(Choice::Game(k)) => {
+                    if let (Some(game), Some(app)) = (dm.more.games.get(k as usize), self.dock_menu_key.clone().and_then(|k| self.dock_app(&k))) {
+                        let argv = app.argv.iter().cloned().chain([game.url()]).collect();
+                        self.spawn_app(&app, argv);
                     }
                 }
                 Some(Choice::WinFullscreen) => act(self, newest.as_ref(), WinAction::Fullscreen),
@@ -752,7 +822,7 @@ impl AppState {
             }
             Choice::Close => self.reattach(wk, out),
             Choice::Tray(_) | Choice::Wallpapers | Choice::AddBackdrop | Choice::AddWorkspaces | Choice::Settings => {}
-            Choice::DockPin | Choice::DockEdge(_) | Choice::DockMode(_) | Choice::DockHide => {}
+            Choice::DockPin | Choice::DockLook(_) | Choice::Game(_) | Choice::DockEdge(_) | Choice::DockMode(_) | Choice::DockHide => {}
             Choice::DockWin(_) | Choice::NewWindow | Choice::AppAction(_) | Choice::WinFullscreen | Choice::WinFloat | Choice::WinMove(_) | Choice::WinClose | Choice::WinCloseAll => {}
         }
         self.close_menu();
@@ -763,7 +833,6 @@ impl AppState {
         let widget = menu.filter(|m| !m.tray).and_then(|m| self.widgets.get(m.widget, &self.outs[m.out].name).cloned());
         let tray = menu.filter(|m| m.tray).and_then(|_| self.tray_menu.clone());
         let shown = menu.filter(|m| m.widget == Kind::Bar || m.widget == Kind::Dock || widget.is_some() || tray.is_some());
-        let dock = self.dock.clone();
         let dock_menu = self.dock_menu(i);
         let Some(m) = shown else {
             if self.menu_going(i, qh) {
@@ -782,7 +851,7 @@ impl AppState {
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         let content = match (&widget, &tray) {
             _ if m.widget == Kind::Bar => Content::Bar,
-            _ if m.widget == Kind::Dock => Content::Dock(&dock_menu, &dock),
+            _ if m.widget == Kind::Dock => Content::Dock(&dock_menu),
             (Some(w), _) => Content::Widget(m.widget, w),
             (_, Some((_, entries))) => Content::Tray(entries),
             _ => return,
@@ -872,25 +941,26 @@ mod tests {
 
     #[test]
     fn a_window_is_offered_floating_only_where_windows_float() {
-        let mut app = AppState { runner: None, ..Default::default() };
-        let offered = |app: &AppState, floats| {
+        let offered = |floats| {
             let dm = DockMenu {
                 floats,
                 icon: true,
                 launchable: false,
                 actions: Vec::new(),
+                more: Default::default(),
+                tall: 1080,
                 pin: None,
+                look: Default::default(),
                 edge: super::super::dock::Edge::Bottom,
                 mode: super::super::dock::Mode::ALL[0],
                 wins: vec![("1".into(), "one".into())],
                 others: Vec::new(),
             };
-            choices(&Content::Dock(&dm, &app.dock))
+            choices(&Content::Dock(&dm))
         };
-        assert!(offered(&app, true).contains(&Choice::WinFloat));
-        let without = offered(&app, false);
+        assert!(offered(true).contains(&Choice::WinFloat));
+        let without = offered(false);
         assert!(without.contains(&Choice::WinFullscreen) && !without.contains(&Choice::WinFloat));
-        app.backend = None;
     }
 
     #[test]
