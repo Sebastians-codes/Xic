@@ -51,6 +51,10 @@ pub const RULES: &[Rule] = &[
     // File pickers, which may come with no parent to float over.
     app("xdg-desktop-portal-gtk", PICKER),
     app("org.freedesktop.impl.portal.desktop.*", PICKER),
+    // `wl-copy` and `wl-paste` are not offered the clipboard without a window,
+    // so they open one, a clear pixel, until it has the focus. What is marked
+    // in a terminal is often copied so: the others are not to move for it.
+    app("io.github.bugaevc.wl-clipboard", PICKER),
     app("org.gnome.Calculator", FLOAT),
     app("org.kde.kcalc", FLOAT),
     // Games by their name alone: few say what they show. Proton's games are

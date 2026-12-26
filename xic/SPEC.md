@@ -99,7 +99,8 @@ the M2 layout spec and the default `config.rs`.
   matched, numbered from 1 as in `config/rules.rs`, and says which are
   games.
 - Shipped: picture-in-picture floats in the bottom right corner without focus;
-  file pickers and calculators float.
+  file pickers and calculators float. So does the window `wl-copy` opens for a
+  moment to have the focus: no other moves as something is copied.
 
 ## Games
 
