@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The driver of scripts/windows.sh; run through e2e.sh in its place."""
 
+import json
 import os
 import struct
 import subprocess
@@ -11,10 +12,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import e2e  # noqa: E402
 import xlip  # noqa: E402
 
-ALT, TAB = 56, 15
+ALT, TAB, F = 56, 15, 33
 FIRST, SECOND = e2e.COLOURS["foot"], (0x20, 0x70, 0x40)
+# xic's window on KWin's screen: left, top, right, bottom.
+SCREEN = (320, 154, 1600, 954)
 # The titlebar's height, and how far from its end the middle of each button is.
 BAR, CLOSE, MAXIMIZE, MINIMIZE = 32, 22, 54, 86
+
+
+def prepare(home):
+    """A dock that is always there, with nothing pinned to it."""
+    path = f"{home}/.local/state/xiq/dock.json"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as out:
+        json.dump({"enabled": True, "mode": "always", "reserve": True, "pinned": []}, out)
 
 
 def found(shot, colour):
@@ -110,6 +121,22 @@ class User(xlip.Xlip):
         self.expect("it is not as wide as it was", abs(now[2] - now[0] - (right - left)) <= 2)
         self.session.done("a button maximized one, a double click gave it back its size")
 
+    def fullscreen(self):
+        """Mod+Shift+F leaves nothing of the monitor to the bar, and brings it
+        back."""
+        was = self.there(SECOND)
+        for on in (True, False):
+            self.keys.key(e2e.SHIFT, 1)
+            self.keys.bind(F)
+            self.keys.key(e2e.SHIFT, 0)
+            time.sleep(0.6)
+            now = self.there(SECOND)
+            if on:
+                self.shot("fullscreen")
+                self.expect(f"it is at {now}, not over all of it", now == SCREEN)
+        self.expect(f"it went from {was} to {now}", now == was)
+        self.session.done("a fullscreen window has no bar, and has it again after")
+
     def minimized(self):
         self.keys.click(*self.bar(SECOND, MINIMIZE))
         time.sleep(0.5)
@@ -124,6 +151,22 @@ class User(xlip.Xlip):
         self.there(SECOND)
         self.session.done("a button minimized one, Alt+Tab brought it back")
 
+    def docked(self):
+        """One that is minimized has its own place at the dock's right end, which
+        brings it back."""
+        self.point(SCREEN[0] + 40, SCREEN[1] + 300)
+        time.sleep(0.6)
+        self.shot("dock")
+        self.keys.click(*self.bar(SECOND, MINIMIZE))
+        time.sleep(0.8)
+        self.expect("it is still there", self.rest(SECOND) is None)
+        self.shot("dock-minimized")
+        # The dock is in the middle, now with two in it.
+        self.keys.click((SCREEN[0] + SCREEN[2]) // 2 + 28, SCREEN[3] - 34)
+        time.sleep(0.6)
+        self.there(SECOND)
+        self.session.done("a minimized window came back from its place in the dock")
+
     def dragged(self):
         """To the left side, which gives it that half, and to the top."""
         left, top, right, bottom = self.there(SECOND)
@@ -135,6 +178,14 @@ class User(xlip.Xlip):
         self.shot("at-the-side")
         self.expect(f"it is at {now}, not at the left", now[0] < edge + 40 and now[0] < self.there(FIRST)[0])
         self.session.done("a window dragged to a side took that half")
+        self.drag(self.bar(SECOND), ((SCREEN[0] + SCREEN[2]) // 2 - 200, SCREEN[1]))
+        time.sleep(0.6)
+        now = self.there(SECOND)
+        self.shot("at-the-top")
+        self.expect(f"it is at {now}, not maximized", now[2] - now[0] > (SCREEN[2] - SCREEN[0]) * 9 // 10)
+        self.keys.click(*self.bar(SECOND, MAXIMIZE))
+        self.rest(SECOND)
+        self.session.done("one dragged to the top was maximized")
 
     def floating(self):
         """New windows float, and are carried about by their bars."""
@@ -159,5 +210,5 @@ class User(xlip.Xlip):
 
 
 if __name__ == "__main__":
-    parts = ["titlebars", "maximized", "minimized", "dragged", "floating", "closed"]
-    xlip.drive("windows", User, parts, lambda home: None)
+    parts = ["titlebars", "maximized", "fullscreen", "minimized", "dragged", "floating", "docked", "closed"]
+    xlip.drive("windows", User, parts, prepare)
