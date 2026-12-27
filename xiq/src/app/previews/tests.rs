@@ -31,6 +31,9 @@ impl Backend for Fake {
     }
     fn focus_workspace(&self, _: i64) {}
     fn focus_window(&self, id: &str) {
+        self.1.lock().unwrap().push(format!("focus {id}"));
+    }
+    fn go_to_window(&self, id: &str) {
         self.1.lock().unwrap().push(format!("go to {id}"));
     }
     fn window_action(&self, id: &str, a: WinAction) {
@@ -239,6 +242,18 @@ fn a_click_goes_to_the_window_and_the_button_closes_it() {
     assert_eq!(d.open(), None);
     d.app.preview_press(Target::Preview(9));
     assert_eq!(*d.asked.lock().unwrap(), ["Close 7", "go to 3"]);
+}
+
+/// The pointer goes along to what is clicked, and stays where the wheel turns.
+#[test]
+fn a_click_on_an_icon_goes_to_its_window_and_the_wheel_only_gives_the_focus() {
+    let mut d = Desk::opened(FOOT);
+    let foot = d.app.dock_entries().iter().position(|e| e.key == "foot.desktop").unwrap();
+    d.app.dock_scroll(foot, 1);
+    d.app.dock_press(0, foot, true);
+    d.app.dock_release();
+    let asked = d.asked.lock().unwrap();
+    assert!(matches!(&asked[..], [a, b] if a.starts_with("focus ") && b.starts_with("go to ")), "{asked:?}");
 }
 
 #[test]

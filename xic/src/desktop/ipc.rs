@@ -165,6 +165,11 @@ impl Desktop {
                     self.apply(Action::Activate(window));
                 }
             }
+            ShellWish::GoToWindow(number) => {
+                if let Some(window) = self.numbered(number) {
+                    self.go_to(window);
+                }
+            }
             ShellWish::CloseWindow(number) => {
                 if let Some(window) = self.numbered(number) {
                     self.close_window(window);

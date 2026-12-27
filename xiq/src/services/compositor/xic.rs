@@ -50,8 +50,10 @@ pub const GLOBAL: &str = "xic_shell_v1";
 /// 6 on where Alt+Tab's titles go, from 8 on where floating windows lie, from
 /// 14 on what sizes and rates each output offers, and from 15 on which windows
 /// are minimized or have titlebars; it then draws windows small where it is told
-/// to.
-const VERSION: u32 = 15;
+/// to. From 16 on it takes the pointer along to a window.
+const VERSION: u32 = 16;
+/// It can be asked to go to a window with the pointer.
+const GO_TO_SINCE: u32 = 16;
 /// xic can be asked to record.
 const RECORD_SINCE: u32 = 10;
 const CARDS_SINCE: u32 = 6;
@@ -346,6 +348,13 @@ impl Backend for Xic {
     fn focus_window(&self, id: &str) {
         if let Ok(number) = id.parse() {
             self.shell.focus_window(number);
+        }
+    }
+
+    fn go_to_window(&self, id: &str) {
+        match id.parse() {
+            Ok(number) if self.shell.version() >= GO_TO_SINCE => self.shell.go_to_window(number),
+            _ => self.focus_window(id),
         }
     }
 

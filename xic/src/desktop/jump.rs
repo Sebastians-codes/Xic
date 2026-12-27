@@ -1,12 +1,14 @@
 //! The pointer goes where a key sent the focus: to the middle of what will be
 //! on screen of the window that got it or was moved with it, or of a monitor it went to that has no
-//! window. Not after the mouse, nor after what opened or closed by itself.
+//! window. So it does to a window that was clicked where it is only pictured or
+//! named: in the overview, Alt+Tab, the pinned preview or the shell. Else not
+//! after the mouse, nor after what opened or closed by itself.
 //!
 //! The jump is no motion of the mouse: it gives no focus, scrolls nothing and
 //! shows no hidden pointer. The clients under it hear of it as of any other
 //! change of place.
 
-use layout::{Point, Rect, WindowId, WorkspaceId};
+use layout::{Action, Point, Rect, WindowId, WorkspaceId};
 
 use super::Desktop;
 use crate::config;
@@ -56,6 +58,22 @@ impl Desktop {
             if !nowhere {
                 self.jump();
             }
+        }
+    }
+
+    /// Goes to a window that the user picked where it is only pictured or
+    /// named, and takes the pointer there.
+    pub(super) fn go_to(&mut self, window: WindowId) {
+        self.apply(Action::Activate(window));
+        self.bring_pointer();
+    }
+
+    /// Takes the pointer to the window with the focus, had it that before or
+    /// not: the pointer is elsewhere, at what was clicked.
+    pub(super) fn bring_pointer(&mut self) {
+        if config::CURSOR_FOLLOWS_FOCUS && self.layout.focus().is_some() {
+            (self.sought, self.keyed) = (true, true);
+            self.jump();
         }
     }
 
@@ -109,12 +127,13 @@ impl Desktop {
         self.hovered = over.or(window);
     }
 
-    /// Whether a key moved the focus, or set out to, since last asked.
+    /// Whether a key or a pick moved the focus, or set out to, since last
+    /// asked.
     pub fn take_sought(&mut self) -> bool {
         std::mem::take(&mut self.sought)
     }
 
-    /// Whether a key moved the focus since last asked.
+    /// Whether a key or a pick moved the focus since last asked.
     pub fn take_key_focus(&mut self) -> bool {
         std::mem::take(&mut self.keyed)
     }

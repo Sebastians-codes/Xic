@@ -220,6 +220,13 @@ fn a_click_on_a_card_goes_to_its_window() {
     let (x, y) = (card.picture.loc.x + 5, card.picture.loc.y + 5);
     click(&mut desktop, x, y, ms(1300));
     assert_eq!(desktop.layout().focus(), Some(card.window));
+    let there = desktop.layout().resting(card.window).unwrap();
+    let to = desktop.pointer().unwrap();
+    assert_eq!(
+        to.x,
+        there.loc.x + there.size.w / 2,
+        "the pointer goes along"
+    );
     assert_eq!(panel(&mut desktop), None);
     let button = |o: &Order| matches!(o, Order::Button { .. });
     assert!(!orders(&mut desktop).iter().any(button));

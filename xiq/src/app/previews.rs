@@ -245,7 +245,7 @@ impl AppState {
         if close {
             return b.window_action(id, WinAction::Close);
         }
-        b.focus_window(id);
+        b.go_to_window(id);
         self.close_previews();
     }
 

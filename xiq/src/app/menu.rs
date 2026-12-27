@@ -629,7 +629,7 @@ impl AppState {
                     let close = a == WinAction::Close;
                     b.window_action(id, a);
                     if !close {
-                        b.focus_window(id);
+                        b.go_to_window(id);
                     }
                 }
             };
@@ -646,7 +646,7 @@ impl AppState {
                 Some(Choice::DockHide) => self.set_dock_on(m.out, false),
                 Some(Choice::DockWin(k)) => {
                     if let (Some(w), Some(b)) = (dm.wins.get(k as usize), self.backend.as_ref()) {
-                        b.focus_window(&w.0);
+                        b.go_to_window(&w.0);
                     }
                 }
                 Some(Choice::NewWindow) => {

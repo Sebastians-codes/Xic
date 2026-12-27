@@ -600,7 +600,12 @@ settings; a test holds it against what the keys do.
   choice is made) or moves the focused window (not one with nowhere to go),
   the pointer goes to the middle
   of what will be on screen of that window, or of another monitor that has
-  none. Not after the mouse, nor when a window opens or closes by itself. The
+  none. So it does when a window is clicked where it is only pictured or named:
+  in the overview, Alt+Tab, the pinned preview, and in xiq the dock (an icon, a
+  window's picture over it, its menu) and the launcher; also if it has the focus
+  already. Else not after the mouse, the wheel over a dock's icon and a click
+  beside the windows of the overview among it, nor when a window opens or closes
+  by itself. The
   jump gives no focus, scrolls nothing and shows no hidden pointer; no
   relative motion is sent. A lock in the window left is let go first, one in
   the window reached holds as ever, also where this same key had taken the

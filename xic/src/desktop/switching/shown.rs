@@ -287,6 +287,7 @@ impl Desktop {
             let hit = self.shown.cards.at(at.x - origin.x, at.y - origin.y);
             if hit.is_some_and(|window| self.switcher.pick(window)) {
                 self.end_switch(true);
+                self.bring_pointer();
             }
         }
         true

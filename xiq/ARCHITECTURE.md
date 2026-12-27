@@ -238,6 +238,10 @@ and with their space reserved, and the launcher is in the middle
 (`BarMon::default`, `DockSettings::usual`, `Panels::default`). A file from before
 the bar's or the dock's could be chosen is read as what there was then.
 
+A window that is clicked in the dock, its pictures, its menu or the launcher is
+gone to with `Backend::go_to_window`: xic takes the pointer there. The wheel over
+a dock's icon only gives the focus (`focus_window`), so that it can be turned on.
+
 ## Settings
 
 One panel (`app/settings.rs`), whose pages are the rows of one table: `PAGES`,

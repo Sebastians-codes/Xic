@@ -120,10 +120,14 @@ impl Desktop {
         let Some(at) = self.pointer.filter(|&at| self.zoomed_at(at)) else {
             return;
         };
-        if let Some(window) = self.overview_window(at) {
+        let picked = self.overview_window(at);
+        if let Some(window) = picked {
             self.apply(Action::Activate(window));
         }
         self.apply(Action::Overview(false));
+        if picked.is_some() {
+            self.bring_pointer();
+        }
     }
 
     /// The wheel over the overview scrolls it; whether it did.

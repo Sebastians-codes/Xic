@@ -280,6 +280,11 @@ pub trait Backend {
     fn focus_workspace(&self, id: i64);
     /// Ask the compositor to focus a window (by [`Window::id`]).
     fn focus_window(&self, id: &str);
+    /// The same for one the user picked: the pointer is to go there too, where
+    /// the compositor can be asked for that.
+    fn go_to_window(&self, id: &str) {
+        self.focus_window(id);
+    }
     /// Do something to a window (dock menu).
     fn window_action(&self, id: &str, a: WinAction);
     /// Whether windows can float, and so be told to.

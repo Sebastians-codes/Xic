@@ -108,6 +108,29 @@ fn leaving_mid_drag_puts_the_window_back() {
 }
 
 #[test]
+fn a_click_on_a_window_brings_the_pointer_to_it_and_one_beside_them_does_not() {
+    // The last has the focus already.
+    for k in [0, 2] {
+        let (mut desktop, w) = open();
+        let at = middle(drawn(&desktop, w[k]));
+        pointer(&mut desktop, at.x, at.y);
+        button(&mut desktop, LEFT, true);
+        button(&mut desktop, LEFT, false);
+        assert!(!desktop.layout().overview_open());
+        let to = desktop.pointer();
+        settle(&mut desktop);
+        assert_eq!(desktop.layout().focus(), Some(w[k]));
+        assert_eq!(to, Some(middle(rect(&desktop, w[k]))));
+    }
+    let (mut desktop, _) = open();
+    pointer(&mut desktop, 2, 2);
+    button(&mut desktop, LEFT, true);
+    button(&mut desktop, LEFT, false);
+    assert!(!desktop.layout().overview_open());
+    assert_eq!(desktop.pointer(), Some(Point { x: 2, y: 2 }));
+}
+
+#[test]
 fn a_float_carried_to_another_workspace_stays_one() {
     let (mut desktop, w) = open();
     let ws = desktop.layout().current_workspace();
