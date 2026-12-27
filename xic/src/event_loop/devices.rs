@@ -14,6 +14,7 @@ use crate::devices::input::{Input, What};
 use crate::input::codes::Raw;
 use crate::input::devices::Inputs;
 use crate::input::evdev::Evdev;
+use crate::input::keyboard::Modifiers;
 use crate::log::Level;
 use crate::session::Device;
 
@@ -109,6 +110,16 @@ impl Devices {
 
     pub fn next_group(&mut self, out: &mut Vec<Event>) {
         self.inputs.next_group(out);
+    }
+
+    /// The layout in use, by its place in the keymap.
+    pub fn group(&self) -> u32 {
+        self.inputs.group()
+    }
+
+    /// Another keymap is in use, in its layout `group`.
+    pub fn use_keys(&mut self, keys: Modifiers, group: u32, out: &mut Vec<Event>) {
+        self.inputs.use_keys(keys, group, out);
     }
 
     /// Reads the devices with something to `say`, asked by their place among

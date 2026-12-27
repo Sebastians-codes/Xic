@@ -41,7 +41,7 @@ pub const RECORD: &[&str] = &["/proc/self/exe", "record"];
 /// same program, told `keep` and how many seconds, or `record`, and whether
 /// with the microphone.
 pub const SOUND: &[&str] = &["/proc/self/exe", "sound"];
-/// Tells the user of a clip. Critical, or it would be held back until the game
+/// Tells the user of a clip, or of a setting that did not work. Critical, or it would be held back until the game
 /// is over; it goes by itself.
 pub const CLIP_TELLER: &[&str] = &["notify-send", "-a", "xic", "-u", "critical", "-t", "3000"];
 /// Whether clips are kept until `xic set clips` or the settings page says.

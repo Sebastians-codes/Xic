@@ -104,12 +104,17 @@ impl Desktop {
 
     /// Does what the shell asked to have set; `Err` says why it means
     /// nothing. A locked session is left as it is, but for the sizes and rates
-    /// of its displays: one that shows nothing in what was just chosen has to
-    /// go back also behind the lock, and what was chosen for good is set as
-    /// the session starts, which is locked, and not as it is unlocked.
+    /// of its displays and the keyboard: a display that shows nothing in what
+    /// was just chosen has to go back also behind the lock, and what was chosen
+    /// for good is set as the session starts, which is locked, and not as it is
+    /// unlocked: the password is typed on that keyboard.
     pub fn shell_set(&mut self, name: &str, value: &str) -> Result<(), String> {
         let change = self.read_setting(name, value)?;
-        if !self.locked || matches!(change, Change::Modes(_)) {
+        let always = matches!(
+            change,
+            Change::Modes(_) | Change::KeyboardLayouts(_) | Change::CapsLock(_)
+        );
+        if !self.locked || always {
             self.change(change);
         }
         Ok(())

@@ -10,6 +10,7 @@ pub mod evdev;
 pub mod held;
 pub mod keyboard;
 pub mod keymap;
+pub mod layouts;
 pub mod pointer;
 pub mod shortcut;
 pub mod stream;

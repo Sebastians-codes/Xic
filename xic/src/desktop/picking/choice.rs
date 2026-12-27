@@ -259,7 +259,7 @@ impl<W: Copy + PartialEq> Choice<W> {
         let last = self.tiles.len().saturating_sub(1);
         let marked = self.marked;
         match code {
-            key::ESC | key::CAPSLOCK => Answer::Leave,
+            key::ESC => Answer::Leave,
             key::ENTER => self
                 .marked()
                 .map_or(Answer::Stay, |t| Answer::Take(t.thing)),

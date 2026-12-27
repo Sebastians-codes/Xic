@@ -16,11 +16,24 @@ pub fn sealed(contents: &[u8]) -> io::Result<OwnedFd> {
     let fd = create(contents.len() as u64, libc::MFD_ALLOW_SEALING)?;
     std::fs::File::from(fd.try_clone()?).write_all_at(contents, 0)?;
     let seals = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_WRITE | libc::F_SEAL_SEAL;
-    // SAFETY: fcntl takes only the descriptor and the seals.
-    if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_ADD_SEALS, seals) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
+    seal(&fd, seals)?;
     Ok(fd)
+}
+
+/// A `memfd` of `bytes` zeros that stays that long: whoever writes on past
+/// its end is refused.
+pub fn bounded(bytes: u64) -> io::Result<OwnedFd> {
+    let fd = create(bytes, libc::MFD_ALLOW_SEALING)?;
+    seal(&fd, libc::F_SEAL_SHRINK | libc::F_SEAL_GROW)?;
+    Ok(fd)
+}
+
+fn seal(fd: &OwnedFd, seals: libc::c_int) -> io::Result<()> {
+    // SAFETY: fcntl takes only the descriptor and the seals.
+    match unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_ADD_SEALS, seals) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
 }
 
 fn create(bytes: u64, flags: libc::c_uint) -> io::Result<OwnedFd> {

@@ -197,8 +197,8 @@ impl EventLoop {
         self.say("No clip saved", why);
     }
 
-    /// Tells the user something of what is recorded.
-    pub(super) fn say(&mut self, title: &str, why: &str) {
+    /// Tells the user something, in a notification.
+    pub(in crate::event_loop) fn say(&mut self, title: &str, why: &str) {
         let mut argv = config::CLIP_TELLER.to_vec();
         argv.extend([title, why]);
         let listener = &self.listener;
@@ -208,7 +208,7 @@ impl EventLoop {
             }
         });
         match started {
-            Ok(Some(shell)) => self.leave("the shell that tells of clips", shell),
+            Ok(Some(shell)) => self.leave("the shell that tells the user", shell),
             Ok(None) => {}
             Err(error) => crate::log!(Level::Warn, "{}: {error}", argv[0]),
         }

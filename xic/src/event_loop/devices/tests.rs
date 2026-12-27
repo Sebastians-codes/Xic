@@ -230,3 +230,31 @@ fn a_device_that_lost_events_is_asked_what_it_holds_after_its_next_report() {
     };
     assert_eq!(out, [up]);
 }
+
+#[test]
+fn a_key_held_as_the_keymap_changes_is_told_of_and_let_go_as_it_was_pressed() {
+    use crate::input::keyboard::{Action, CONTROL, MOD4};
+    let (mut devices, mut theirs) = given();
+    let mut out = Vec::new();
+    theirs.write_all(&press(125, 1)).unwrap();
+    devices.read(&mut out, |_| true);
+    out.clear();
+    // Now Caps Lock is Control, and the key that is down nothing.
+    let mut keys = Modifiers::new(3);
+    keys.add(58, vec![vec![Action::Set(CONTROL)]]);
+    devices.use_keys(keys, 2, &mut out);
+    let state = |depressed| Event::ModifierState {
+        depressed,
+        latched: 0,
+        locked: 0,
+        group: 2,
+    };
+    assert_eq!(out, [Event::Modifiers(MOD4), state(MOD4)]);
+    assert_eq!(devices.group(), 2);
+    out.clear();
+    theirs.write_all(&press(58, 1)).unwrap();
+    theirs.write_all(&press(125, 0)).unwrap();
+    devices.read(&mut out, |_| true);
+    assert!(out.contains(&state(MOD4 | CONTROL)), "{out:?}");
+    assert_eq!(out.last(), Some(&state(CONTROL)));
+}
