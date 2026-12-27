@@ -43,6 +43,7 @@ impl Desktop {
             game: &self.game.set,
             clips: self.clips.set,
             shell_keys: self.shell_keys.all(),
+            keymap: self.keymap(),
         }
     }
 

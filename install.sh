@@ -63,7 +63,8 @@ have_hyq() {
 # new one goes into both. Other compositors are never among them, and a terminal
 # only if one was asked for.
 wanted() {
-    # To build them.
+    # To build them. libxkbcommon has xkbcli too, which makes the keymaps of
+    # the keyboard layouts chosen, and brings xkeyboard-config.
     echo gcc pkgconf dbus libxkbcommon
     rust_works || command -v rustup >/dev/null || echo rustup
     # What draws. NVIDIA's driver comes with a kernel module, which is for the

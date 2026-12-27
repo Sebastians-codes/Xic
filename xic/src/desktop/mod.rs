@@ -154,6 +154,7 @@ pub struct Desktop {
     game: Game,
     clips: clips::Clips,
     shell_keys: shell_keys::ShellKeys,
+    keymap: settings::keyboard::Keymap,
     /// Clients were told to draw while something moves: the next picture
     /// waits for them until then.
     frame_hold: Option<Duration>,
@@ -231,6 +232,7 @@ impl Desktop {
             game: Game::default(),
             clips: Default::default(),
             shell_keys: Default::default(),
+            keymap: Default::default(),
             frame_hold: None,
             drawn_at: None,
         };

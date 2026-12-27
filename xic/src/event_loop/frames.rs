@@ -227,6 +227,7 @@ impl EventLoop {
         self.latency.slow("present", 0, start);
         let start = self.latency.start();
         self.follow_modes();
+        self.follow_keymap();
         self.follow_power();
         // Ahead of the pictures, which take the displays' colours along.
         self.follow_night();

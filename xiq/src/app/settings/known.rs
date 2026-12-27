@@ -42,7 +42,7 @@ type Group = (u8, &'static str, &'static [Known]);
 const PX: Unit = Unit::Of("px");
 const MS: Unit = Unit::Of("ms");
 
-const GROUPS: [Group; 13] = [
+const GROUPS: [Group; 14] = [
     (PAGE_WINDOWS, "New windows", &[Known { choices: &["Tiled", "Floating"], ..row("new-windows", "A new window is", "those that are open stay as they are", "floating tiling mode float tile default") }]),
     (PAGE_WINDOWS, "Titlebars", &[
         row("titlebars", "A titlebar on every window", "drag it to move the window, with buttons to minimize, maximize and close", "title bar decoration header minimize maximize close button drag"),
@@ -110,6 +110,9 @@ const GROUPS: [Group; 13] = [
         row("sound-key", "Key that saves the sound", "", "audio shortcut replay"),
         row("sound-microphone", "Your voice with that sound", "", "audio microphone"),
     ]),
+    (PAGE_KEYBOARD, "Keys", &[
+        Known { choices: &["Escape", "Caps Lock", "Ctrl", "Super", "Backspace", "Nothing"], ..row("caps-lock", "Caps Lock is", "", "caps-lock capslock escape control remap swap") },
+    ]),
     (PAGE_XIC, "Drawing", &[
         row("overlay", "Let the screen's hardware help", "it mixes a video or a game in by itself, which saves power", "overlay plane"),
         row("direct-scanout", "Straight to the screen", "a full-screen window skips the drawing of the rest", "direct scanout"),
@@ -118,10 +121,10 @@ const GROUPS: [Group; 13] = [
     ]),
 ];
 
-/// Those that other pages see to: the night light, the screens, and
-/// Settings → Theme with the one border, whose colours turn as xiq's do; the
+/// Those that other pages see to: the night light, the screens, the languages of
+/// the keyboard, and Settings → Theme with the one border, whose colours turn as xiq's do; the
 /// soundboard has its keys itself.
-const ELSEWHERE: [&str; 11] = ["shell-keys", "night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "modes", "primary", "workspaces"];
+const ELSEWHERE: [&str; 12] = ["shell-keys", "night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "modes", "primary", "workspaces", "keyboard-layouts"];
 
 fn elsewhere(name: &str) -> bool {
     ELSEWHERE.contains(&name) || theme::owns(name)

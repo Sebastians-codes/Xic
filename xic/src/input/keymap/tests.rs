@@ -1,143 +1,122 @@
-//! The keymap clients get agrees with the modifier keys xic acts on.
+//! What is read of a compiled keymap: of the one xic embeds, and of that one
+//! changed as `xkbcli` gives others.
 
 use super::*;
-use crate::input::keyboard::{Action, CONTROL, MOD1, MOD2, MOD4, MOD5, MODIFIERS, SHIFT};
+use crate::input::keyboard::{Action, CONTROL, LOCK, MOD1, MOD2, MOD3, MOD4, MOD5, SHIFT};
 
-/// xkb's keycodes are evdev's plus 8.
-const XKB: u32 = 8;
-/// From here up the keymap names keys no keyboard sends (`<LVL5>`, `<ALT>`).
-const VIRTUAL: u32 = 195;
+const CAPSLOCK: u32 = 58;
+const RIGHTALT: u32 = 100;
+/// `<CAPS>` in the embedded one.
+const CAPS: &str = "key <CAPS>               {\n\t\ttype= \"ONE_LEVEL\",\n\t\tsymbols[1]= [          Escape ]\n\t};";
 
-/// A section's text, from its header to the next section.
-fn section(name: &str) -> &'static str {
-    let start = KEYMAP.find(&format!("{name} \"")).expect(name);
-    let rest = &KEYMAP[start..];
-    let end = rest[1..].find("\nxkb_").map_or(rest.len(), |e| e + 1);
-    &rest[..end]
+/// The embedded keymap with this in the place of `<CAPS>`' entry.
+fn with_caps(entry: &str) -> String {
+    assert_eq!(KEYMAP.matches(CAPS).count(), 1);
+    KEYMAP.replace(CAPS, entry)
 }
 
-/// The keycode each key name stands for, aliases resolved.
-fn keycode(name: &str) -> Option<u32> {
-    let keycodes = section("xkb_keycodes");
-    let line = |prefix: &str| {
-        keycodes
-            .lines()
-            .map(str::trim)
-            .find(|l| l.starts_with(prefix))
-            .map(str::to_owned)
-    };
-    if let Some(alias) = line(&format!("alias {name} ")) {
-        let target = alias.split('=').nth(1)?.trim().trim_end_matches(';');
-        return keycode(target);
-    }
-    let found = line(&format!("{name} "))?;
-    found
-        .split('=')
-        .nth(1)?
-        .trim()
-        .trim_end_matches(';')
-        .parse()
-        .ok()
+/// What the key does in the first two groups.
+fn does(keys: &Modifiers, code: u32) -> [Action; 2] {
+    [keys.does(code, 0, 0), keys.does(code, 1, 0)]
 }
 
-/// The keys a `modifier_map` line puts under this real modifier.
-fn modifier_map(modifier: &str) -> Vec<String> {
-    let symbols = section("xkb_symbols");
-    let prefix = format!("modifier_map {modifier} {{");
-    let found = symbols
-        .lines()
-        .map(str::trim)
-        .find(|l| l.starts_with(&prefix));
-    let list = found.map_or("", |l| l[prefix.len()..].trim_end_matches("};").trim());
-    list.split(',')
-        .map(|k| k.trim().to_owned())
-        .filter(|k| !k.is_empty())
-        .collect()
-}
-
-/// The text of a key's entry in the symbols section.
-fn symbols_of(name: &str) -> &'static str {
-    let symbols = section("xkb_symbols");
-    let start = symbols.find(&format!("key {name} ")).expect(name);
-    let rest = &symbols[start..];
-    &rest[..rest.find("};").expect("an end")]
-}
-
-fn mask_name(mask: u32) -> &'static str {
-    match mask {
-        SHIFT => "Shift",
-        CONTROL => "Control",
-        MOD1 => "Mod1",
-        MOD2 => "Mod2",
-        MOD4 => "Mod4",
-        MOD5 => "Mod5",
-        _ => "none",
+#[test]
+fn the_embedded_keymap_has_the_modifiers_of_a_keyboard_and_no_others() {
+    let set = |mask| [Action::Set(mask); 2];
+    let known = [
+        (29, set(CONTROL)),
+        (42, set(SHIFT)),
+        (54, set(SHIFT)),
+        (56, set(MOD1)),
+        (69, [Action::Lock(MOD2); 2]),
+        (84, set(MOD5)),
+        (97, set(CONTROL)),
+        // Alt in us, level three in se.
+        (RIGHTALT, [Action::Set(MOD1), Action::Set(MOD5)]),
+        (125, set(MOD4)),
+        (126, set(MOD4)),
+        // Caps Lock is Escape, and so not among them. The next is one no
+        // keyboard has, `<LVL5>`.
+        (195, set(MOD3)),
+    ];
+    let keys = embedded();
+    assert_eq!(keys.groups(), 2);
+    for code in 0..196 {
+        let known = known.iter().find(|k| k.0 == code);
+        let expected = known.map_or([Action::None; 2], |k| k.1);
+        assert_eq!(does(&keys, code), expected, "{code}");
     }
 }
 
 #[test]
-fn it_is_a_whole_keymap_of_two_layouts() {
-    for name in [
-        "xkb_keycodes",
-        "xkb_types",
-        "xkb_compatibility",
-        "xkb_symbols",
+fn accepts_each_way_a_key_is_written() {
+    for (entry, meant) in [
+        // The only one of its key type, as with one layout.
+        ("key <CAPS> {\t[ Caps_Lock ] };", [Action::Lock(LOCK); 2]),
+        (
+            "key <CAPS> {\n\t\tsymbols[1]= [ Control_L ]\n\t};",
+            [Action::Set(CONTROL); 2],
+        ),
+        // An older libxkbcommon's.
+        (
+            "key <CAPS> {\n\t\tsymbols[Group1]= [ a, A ],\n\t\tsymbols[Group2]= [ Super_L, b ]\n\t};",
+            [Action::None, Action::Set(MOD4)],
+        ),
+        // With types and actions, and several symbols to a level.
+        (
+            "key <CAPS> {\n\t\ttype[1]= \"X\",\n\t\tsymbols[1]= [ { ISO_Level3_Latch, a }, b ],\n\t\tactions[1]= [ NoAction() ],\n\t\tsymbols[2]= [ NoSymbol, Shift_L ]\n\t};",
+            [Action::Latch(MOD5), Action::None],
+        ),
     ] {
-        assert!(!section(name).is_empty(), "{name}");
-    }
-    assert!(section("xkb_symbols").contains("pc_us_se_2"));
-    assert_eq!(file_size() as usize, KEYMAP.len() + 1);
-    assert_eq!(file_bytes().last(), Some(0));
-}
-
-#[test]
-fn every_modifier_key_xic_knows_is_under_that_modifier_in_the_keymap() {
-    for (code, action) in MODIFIERS {
-        let mask = match action {
-            Action::Set([first, _]) | Action::Lock(first) if first != 0 => first,
-            _ => continue,
-        };
-        let names = modifier_map(mask_name(mask));
-        let codes: Vec<_> = names.iter().filter_map(|n| keycode(n)).collect();
-        assert!(codes.contains(&(code + XKB)), "{code} not in {names:?}");
+        let keys = modifiers(&with_caps(entry), 2).expect(entry);
+        assert_eq!(does(&keys, CAPSLOCK), meant, "{entry}");
     }
 }
 
 #[test]
-fn every_real_key_the_keymap_makes_a_modifier_is_known_to_xic() {
-    for modifier in [
-        "Shift", "Lock", "Control", "Mod1", "Mod2", "Mod3", "Mod4", "Mod5",
+fn each_level_of_a_key_does_its_own() {
+    // As Latvian's apostrophe and Japanese's Eisu key.
+    let two = "key <CAPS> {\n\t\tsymbols[1]= [ ISO_Level3_Latch, quotedbl ],\n\t\tsymbols[2]= [ Eisu_toggle, Caps_Lock ]\n\t};";
+    let keys = modifiers(&with_caps(two), 2).unwrap();
+    assert_eq!(does(&keys, CAPSLOCK), [Action::Latch(MOD5), Action::None]);
+    let shifted = [0, 1].map(|group| keys.does(CAPSLOCK, group, SHIFT));
+    assert_eq!(shifted, [Action::None, Action::Lock(LOCK)]);
+    // Level three, which the key does not have, changes nothing.
+    assert_eq!(keys.does(CAPSLOCK, 0, MOD5), Action::Latch(MOD5));
+}
+
+#[test]
+fn a_key_with_fewer_layouts_goes_round_to_its_own() {
+    let keys = modifiers(KEYMAP, 4).unwrap();
+    let alt = [0, 1, 2, 3].map(|group| keys.does(RIGHTALT, group, 0));
+    assert_eq!(alt, [MOD1, MOD5, MOD1, MOD5].map(Action::Set));
+}
+
+#[test]
+fn rejects_what_is_no_keymap() {
+    let cut = &KEYMAP[..KEYMAP.find("xkb_symbols").unwrap()];
+    let codeless = KEYMAP.replace("xkb_keycodes", "xkb_kaycodes");
+    for text in [
+        "",
+        "xkb_keymap {\n};",
+        "error: no such layout",
+        cut,
+        &codeless,
     ] {
-        for name in modifier_map(modifier) {
-            let code = keycode(&name).unwrap_or_else(|| panic!("{name}"));
-            if code - XKB >= VIRTUAL {
-                continue;
-            }
-            let known = MODIFIERS.iter().any(|m| m.0 + XKB == code);
-            assert!(known, "{name} ({}) under {modifier}", code - XKB);
-        }
+        assert_eq!(modifiers(text, 2), None, "{} bytes", text.len());
+    }
+    assert_eq!(modifiers(KEYMAP, 0), None);
+    assert_eq!(modifiers(KEYMAP, 5), None);
+}
+
+#[test]
+fn rejects_one_that_would_leave_no_way_to_use_a_bind() {
+    for lost in ["Super_", "Control_", "Shift_"] {
+        assert_eq!(modifiers(&KEYMAP.replace(lost, "X_"), 2), None, "{lost}");
     }
 }
 
 #[test]
-fn right_alt_is_alt_in_us_and_level_three_in_se() {
-    let ralt = symbols_of("<RALT>");
-    assert!(ralt.contains("symbols[1]= [           Alt_R ]"), "{ralt}");
-    assert!(ralt.contains("symbols[2]= [ ISO_Level3_Shift ]"), "{ralt}");
-    let level3 = keycode("<LVL3>").unwrap();
-    assert!(
-        modifier_map("Mod5")
-            .iter()
-            .any(|n| keycode(n) == Some(level3))
-    );
-}
-
-#[test]
-fn caps_lock_is_escape_and_locks_nothing() {
-    assert!(symbols_of("<CAPS>").contains("Escape"));
-    assert!(
-        modifier_map("Lock").is_empty(),
-        "{:?}",
-        modifier_map("Lock")
-    );
+fn a_file_for_clients_is_the_text_and_a_nul() {
+    assert_eq!(file("xkb"), *b"xkb\0");
 }

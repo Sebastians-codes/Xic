@@ -359,9 +359,20 @@ fn leaving_fullscreen_with_the_mouse_long_at_rest_shows_it() {
 }
 
 #[test]
-fn caps_lock_being_escape_here_hides_it_as_typing_does() {
-    let mut server = drawing();
-    point(&mut server, BARE);
-    press(&mut server, key::CAPSLOCK);
-    assert!(!shown(&mut server));
+fn caps_lock_hides_it_as_typing_does_only_while_it_is_escape_or_backspace() {
+    for (caps, types) in [
+        (None, true),
+        (Some("backspace"), true),
+        (Some("ctrl"), false),
+        (Some("none"), false),
+    ] {
+        let mut server = drawing();
+        if let Some(caps) = caps {
+            let (key, value) = ("caps-lock".into(), caps.into());
+            server.input(Input::Set { key, value });
+        }
+        point(&mut server, BARE);
+        press(&mut server, key::CAPSLOCK);
+        assert_eq!(shown(&mut server), !types, "{caps:?}");
+    }
 }

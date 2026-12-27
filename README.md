@@ -9,8 +9,9 @@ A Wayland desktop in two programs, written in Rust.
 - **xiq** is the shell: bar, launcher, notifications, lock screen, wallpapers
   and settings. It runs on niri and Hyprland too.
 
-> **Early days for anyone but its author.** The keyboard is US and Swedish
-> only, workspaces 6 to 10 are meant for the author's second monitor (yours
+> **Early days for anyone but its author.** The keyboard starts as US and
+> Swedish with Caps Lock as Escape (Settings, Keyboard has the others),
+> workspaces 6 to 10 are meant for the author's second monitor (yours
 > take them in), and there is no entry for a login screen yet. Most of what is
 > not in the settings is in `xic/src/config.rs` and `xiq/src/config.rs`: change
 > it and install again.
@@ -49,6 +50,7 @@ What it installs, if it is not there yet:
 | | |
 |---|---|
 | To build | `rustup` (unless there is a Rust already), `gcc`, `pkgconf`, `dbus`, `libxkbcommon` |
+| Keyboard layouts | `libxkbcommon` again: its `xkbcli` makes the keymap of those you choose, from `xkeyboard-config`, which comes with it |
 | To draw | `mesa`, `vulkan-icd-loader`, `vulkan-radeon` or `vulkan-intel` for your card, `noto-fonts`, `librsvg` (icons) |
 | Sound | `pipewire`, `pipewire-audio`, `pipewire-pulse` and `pipewire-jack` (unless there is PulseAudio or JACK), `wireplumber`, `libpulse` |
 | X11 programs, Steam among them | `xwayland-satellite` |

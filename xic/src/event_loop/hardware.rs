@@ -17,6 +17,7 @@ use crate::backend::{Event, shm};
 use crate::devices::input::Input as Found;
 use crate::devices::uevent::{Action, Uevent};
 use crate::input::bindings;
+use crate::input::keyboard::Modifiers;
 use crate::input::keymap;
 use crate::log::Level;
 use crate::session::Device;
@@ -221,8 +222,7 @@ impl EventLoop {
     /// Reads the session's keyboards, mice and touchpads from now on, those
     /// under `sys` and those plugged in later, and gives clients the keymap.
     pub fn start_input(&mut self, sys: &Path) -> io::Result<()> {
-        let keymap: Vec<u8> = keymap::file_bytes().collect();
-        self.input(Input::Keymap(shm::sealed(&keymap)?, keymap::file_size()));
+        self.give_keymap(keymap::KEYMAP)?;
         let Some(hardware) = &mut self.hardware else {
             return Err(io::Error::other("no session to take input devices from"));
         };
@@ -233,6 +233,39 @@ impl EventLoop {
             hardware.want(&input);
         }
         self.pass_input(Ready::All);
+        Ok(())
+    }
+
+    /// Clients have this keymap from now on.
+    fn give_keymap(&mut self, text: &str) -> io::Result<()> {
+        let file = keymap::file(text);
+        let size = u32::try_from(file.len()).map_err(io::Error::other)?;
+        self.input(Input::Keymap(shm::sealed(&file)?, size));
+        Ok(())
+    }
+
+    /// Whether the keyboards are read here, and not a host's.
+    pub(super) fn reads_devices(&self) -> bool {
+        let hardware = self.hardware.as_ref();
+        hardware.is_some_and(|h| h.devices.is_some())
+    }
+
+    /// The keyboards have the keymap `text` from now on, with these modifier
+    /// keys, and are in the layout `moved` makes of the one they are in.
+    pub(super) fn change_keymap(
+        &mut self,
+        text: &str,
+        keys: Modifiers,
+        moved: impl Fn(u32) -> u32,
+    ) -> io::Result<()> {
+        self.give_keymap(text)?;
+        if let Some(hardware) = &mut self.hardware
+            && let Some(devices) = &mut hardware.devices
+        {
+            let group = moved(devices.group());
+            devices.use_keys(keys, group, &mut hardware.events);
+        }
+        self.pass_input(Ready::None);
         Ok(())
     }
 

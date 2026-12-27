@@ -125,7 +125,7 @@ struct Xic {
 }
 
 /// One that has these settings, `placed` if it keeps where the screens are.
-pub(super) fn xic(settings: Vec<Setting>, sent: Rc<RefCell<Vec<String>>>, modes: Vec<ScreenMode>, placed: bool) -> Box<dyn Backend> {
+pub(in crate::app::settings) fn xic(settings: Vec<Setting>, sent: Rc<RefCell<Vec<String>>>, modes: Vec<ScreenMode>, placed: bool) -> Box<dyn Backend> {
     let kept = if placed { vec!["screens".into()] } else { Vec::new() };
     Box::new(Xic { settings, kept, sent, modes, ..Default::default() })
 }
@@ -192,7 +192,7 @@ pub(super) fn desk_with(sent: Rc<RefCell<Vec<String>>>, modes: Vec<ScreenMode>) 
     app
 }
 
-pub(super) fn value(app: &AppState, name: &str) -> String {
+pub(in crate::app::settings) fn value(app: &AppState, name: &str) -> String {
     app.backend.as_ref().unwrap().settings().iter().find(|s| s.name == name).unwrap().value.clone()
 }
 

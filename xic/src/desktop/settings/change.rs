@@ -4,6 +4,7 @@ use layout::Tune;
 
 use crate::desktop::fades::Ring;
 use crate::desktop::monitors::screens::{Homes, Put};
+use crate::input::layouts::{Caps, Layouts};
 use crate::input::shortcut::Shortcut;
 use crate::modes::Wish;
 use crate::{game as game_mode, night as light};
@@ -79,6 +80,8 @@ pub enum Change {
     /// Windows have titlebars, on a ground of this colour.
     Titlebars(bool),
     TitlebarColour(u32),
+    KeyboardLayouts(Layouts),
+    CapsLock(Caps),
     /// Windows are opened again after a restart.
     Reopen(bool),
 }

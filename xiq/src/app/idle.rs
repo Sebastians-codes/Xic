@@ -157,6 +157,11 @@ wayland_client::delegate_noop!(AppState: ignore ExtIdleNotifierV1);
 /// compositor.
 const NESTED: &str = "XIC_NESTED";
 
+/// It does.
+pub(super) fn nested() -> bool {
+    std::env::var_os(NESTED).is_some()
+}
+
 const DEST: &str = "org.freedesktop.login1";
 const PATH: &str = "/org/freedesktop/login1";
 const MGR: &str = "org.freedesktop.login1.Manager";

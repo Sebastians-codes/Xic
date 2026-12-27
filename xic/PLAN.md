@@ -399,8 +399,11 @@ xic/                     cargo workspace
                          system answered (server/answers.rs: descriptor
                          lengths, whether a buffer was ready), which a replay
                          gives back in place of its stand-ins' own
-    input/               bindings.rs (evdev codes + xkb modifier bits) keymap.rs
-                         pointer.rs touchpad.rs evdev.rs
+    input/               bindings.rs (evdev codes + xkb modifier bits),
+                         layouts.rs (the layouts and Caps Lock chosen),
+                         keymap.rs (the embedded keymap, and a compiled one's
+                         modifier keys read), keyboard.rs, pointer.rs,
+                         touchpad.rs evdev.rs
     night/               (pure) the night light: its hours, colours, settings
     session/             (pure) logind's calls and signals, and which of the
                          devices taken may be used (held.rs) and which calls
@@ -944,7 +947,9 @@ unplugged, and turned into the backend events the nested backend gives
 (`input/devices.rs`, `event_loop/devices.rs`). The keymap is
 `keymaps/us-se.xkb`, compiled ahead by `scripts/keymap.sh`; xic works out
 modifiers, Num Lock and the layout group itself (`input/keyboard.rs`), checked
-against libxkbcommon's answers. Mod is Super. Mod+Space is the next layout,
+against libxkbcommon's answers. Layouts or a Caps Lock other than those are
+compiled by the system's `xkbcli` (`event_loop/keymap.rs`,
+`backend/xkbcli.rs`). Mod is Super. Mod+Space is the next layout,
 Ctrl+Alt+F1..F12 switch terminals through logind, Ctrl+Alt+Backspace ends xic.
 Mice are raw and touchpads accelerated, by `config::Profile` per class
 (`input/pointer.rs`); touchpads tap to click
@@ -1296,4 +1301,5 @@ Use `cursor-shape` on the host for the pointer in nested mode.
   picked by hostname at startup), and xiq's xic page changes the live settings
   and keeps those changes itself.
 - ~~Keymap~~: answered by SPEC.md: one precompiled keymap with two groups
-  (us, se) and caps:escape; layout switching is a group change.
+  (us, se) and caps:escape, others compiled by `xkbcli` when they are chosen;
+  layout switching is a group change.

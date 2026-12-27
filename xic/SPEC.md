@@ -484,9 +484,18 @@ window in the scratchpad, where a click on it brings the window.
   A quick tap draws nothing. A click on a card goes there; a click beside
   one does nothing, and no client hears either. A window whose card shows
   draws on as if it were on the monitor, and is told of nothing.
-- Keyboard layouts `us,se`, option `caps:escape`, `Mod+Space` switches.
-  One precompiled keymap with **two groups** covers this; switching is a
-  group change, with no runtime xkb compiler. (Answers the keymap question.)
+- Keyboard layouts `us,se`, Caps Lock is Escape, `Mod+Space` switches, which
+  is a group change. The user chooses others (xiq's Keyboard page, or `xic set
+  keyboard-layouts us(dvorak),de`): one to four, each once, the first the one a
+  session starts with. What Caps Lock is they choose too (`xic set caps-lock`):
+  `escape`, `caps` (what the layout has there), `ctrl`, `super`, `backspace` or
+  `none`. The usual choice is a keymap compiled ahead; any other the system's
+  `xkbcli` compiles when it is set, while everything goes on. If that fails or
+  takes over 5 s, the keyboard stays as it was and a notification says so. The
+  layout in use stays in use if it is still among them, else the first is; what
+  is held stays held, and a lock whose key is gone goes off. Both hold behind
+  the lock too, where the password is typed. Nested, clients have the host's
+  keymap, and neither changes anything.
 - Mice are raw: flat, a device count is a logical pixel (`config::Profile`,
   per class), and every report of the device reaches the client. The
   touchpad is accelerated, tap to click.
@@ -508,7 +517,7 @@ window in the scratchpad, where a click on it brings the window.
   show what is seen. It stays while a button is held, something is dragged or a
   screenshot is picked. Over a fullscreen window and with the pointer locked or
   confined nothing is hidden: games keep their own cursor.
-  Caps Lock, Escape here, counts as typing. As a program lets the pointer go
+  Caps Lock counts as typing while it is Escape or Backspace. As a program lets the pointer go
   again, unlocking it or leaving fullscreen, it shows at once and for 3 s.
   A key that moves the focus brings no pointer into sight: where none was
   before it, because of typing or rest, a game's or video player's own, or a
