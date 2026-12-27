@@ -15,6 +15,7 @@ const WS_FOCUSED: u32 = 2;
 const FOCUSED: u32 = 1;
 const FULLSCREEN: u32 = 2;
 const FLOATING: u32 = 4;
+const MINIMIZED: u32 = 8;
 
 impl Desktop {
     /// Whether the layout may have changed since this was last asked.
@@ -65,6 +66,15 @@ impl Desktop {
                     ..WindowInfo::default()
                 });
             }
+        }
+        for (window, WorkspaceId(at)) in layout.minimized() {
+            into.windows.push(WindowInfo {
+                number: self.number_of(window),
+                client: self.clients.of(window),
+                workspace: at as u32 + 1,
+                state: MINIMIZED,
+                ..WindowInfo::default()
+            });
         }
         into.windows.sort_unstable_by_key(|w| w.number);
         into.focused_output.clear();
@@ -171,3 +181,6 @@ impl Desktop {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

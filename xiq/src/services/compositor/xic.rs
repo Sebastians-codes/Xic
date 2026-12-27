@@ -47,9 +47,10 @@ pub mod protocol {
 pub const GLOBAL: &str = "xic_shell_v1";
 /// The newest version we speak, and the one that can be asked to lock. From
 /// 3 on xic tells its settings, from 5 on also what each is by default, from
-/// 6 on where Alt+Tab's titles go, from 8 on where floating windows lie, and
-/// from 14 on what sizes and rates each output offers.
-const VERSION: u32 = 14;
+/// 6 on where Alt+Tab's titles go, from 8 on where floating windows lie, from
+/// 14 on what sizes and rates each output offers, and from 15 on which windows
+/// are minimized.
+const VERSION: u32 = 15;
 /// xic can be asked to record.
 const RECORD_SINCE: u32 = 10;
 const CARDS_SINCE: u32 = 6;

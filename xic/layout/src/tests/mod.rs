@@ -11,6 +11,7 @@ mod focus;
 mod fullscreen;
 mod gesture;
 mod invariants;
+mod minimize;
 mod monitors;
 mod motion;
 mod movement;

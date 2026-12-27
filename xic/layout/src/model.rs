@@ -1,6 +1,6 @@
 //! The whole layout state and the questions the shell asks it.
 
-use crate::actions::{Carried, Dragged, Fill};
+use crate::actions::{Carried, Dragged, Fill, Minimized};
 use std::time::Duration;
 
 use crate::config::Config;
@@ -45,6 +45,7 @@ pub struct Layout {
     pub(crate) monitors: Vec<Monitor>,
     /// The windows the scratchpad hides, the next to be shown first.
     pub(crate) scratch: Vec<WindowId>,
+    pub(crate) minimized: Vec<Minimized>,
     /// Index of the monitor with keyboard focus.
     pub(crate) focused: usize,
     /// The focused workspace; still meaningful with no monitor connected.
@@ -94,6 +95,7 @@ impl Layout {
             workspaces,
             monitors: Vec::new(),
             scratch: Vec::new(),
+            minimized: Vec::new(),
             focused: 0,
             current: WorkspaceId(0),
             remembered: Vec::new(),

@@ -70,11 +70,12 @@ impl Layout {
                 seen.push(window);
             }
         }
-        for &window in &self.scratch {
+        let minimized = self.minimized.iter().map(|m| m.window);
+        for window in self.scratch.iter().copied().chain(minimized) {
             ensure(
                 self.contains(window) && !seen.contains(&window),
                 NAME,
-                || format!("{window:?} of the scratchpad is gone or placed"),
+                || format!("{window:?}, which is hidden, is gone or placed"),
             )?;
             seen.push(window);
         }

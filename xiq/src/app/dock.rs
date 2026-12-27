@@ -21,9 +21,11 @@ use crate::ui::scene::{Item, Style};
 mod look;
 pub(super) mod more;
 
-pub use look::{DockLook, Plan};
+pub use look::{DockLook, Icons, Plan};
 
 pub const ICON: u32 = 44;
+/// The icon of a minimized window, on its tile.
+const SMALL: u32 = 30;
 /// Thickness of the dock as it usually looks (across its edge).
 pub const THICK: u32 = ICON + 2 * 12;
 /// How far off what made way the windows are before it comes back.
@@ -232,17 +234,38 @@ impl DockSettings {
     }
 }
 
-/// One dock icon: a pinned app and/or the windows of a running one.
+/// One dock icon: a pinned app and/or the windows of a running one, or a
+/// window that is minimized.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
-    /// Desktop id when known, else `win:<app id>`.
+    /// Desktop id when known, else `win:<app id>`; `min:<window>` of one that
+    /// is minimized.
     pub key: String,
     pub app: Option<usize>,
     pub icon: String,
     pub pinned: bool,
-    /// Its windows, most recent first.
+    /// Its windows, most recent first, and those minimized after the others.
     pub windows: Vec<String>,
     pub focused: bool,
+    /// It is one window, minimized.
+    pub minimized: bool,
+}
+
+/// How many icons these are of.
+fn count(entries: &[Entry]) -> Icons {
+    let pinned = entries.iter().filter(|e| e.pinned).count();
+    Icons { pinned, open: entries.len() - pinned }
+}
+
+/// The oldest window of an icon, by the number that says so.
+fn oldest(e: &Entry) -> Option<u64> {
+    e.windows.iter().filter_map(|w| w.parse().ok()).min()
+}
+
+/// Whether the icon of this key is of an app that is known, which can be
+/// pinned and started.
+pub(super) fn of_app(key: &str) -> bool {
+    !key.starts_with("win:") && !key.starts_with("min:")
 }
 
 /// An icon held down: where (along the dock) it was pressed and is now.
@@ -262,12 +285,6 @@ pub const DOCK_ROOM: u32 = crate::ui::render::deco::SHADOW_MARGIN;
 /// The room in force now.
 pub fn dock_room() -> u32 {
     if N::shadows() { DOCK_ROOM } else { 0 }
-}
-
-/// Where a dragged icon would land among `n` that are `cell` apart.
-fn drop_slot(d: &DockDrag, n: usize, cell: u32) -> usize {
-    let s = (d.k as f64 + (d.cur - d.start) / cell as f64).round();
-    (s.max(0.0) as usize).min(n.saturating_sub(1))
 }
 
 /// What the compositor was told of a dock's surface.
@@ -358,12 +375,19 @@ impl AppState {
         &self.dock_apps
     }
 
+    /// How many icons there are.
+    pub(super) fn dock_count(&mut self) -> Icons {
+        count(&self.dock_entries())
+    }
+
     /// The desktop apps (scanned on demand), for icon lookups elsewhere.
     pub(super) fn dock_apps_now(&mut self) -> Vec<App> {
         self.dock_apps().to_vec()
     }
 
-    /// The icons: pinned apps in order, then running ones not pinned.
+    /// The icons: pinned apps in order, then the others that run, then each
+    /// window that is minimized. An app that is not pinned and has only such
+    /// windows has no other icon.
     pub(super) fn dock_entries(&mut self) -> Vec<Entry> {
         // (Asked for on every pass of the loop: nothing is copied for it.)
         self.dock_apps();
@@ -373,27 +397,40 @@ impl AppState {
             .iter()
             .filter_map(|id| {
                 let i = apps.iter().position(|a| a.id == *id)?;
-                Some(Entry { key: id.clone(), app: Some(i), icon: apps[i].icon.clone(), pinned: true, windows: Vec::new(), focused: false })
+                Some(Entry { key: id.clone(), app: Some(i), icon: apps[i].icon.clone(), pinned: true, windows: Vec::new(), focused: false, minimized: false })
             })
             .collect();
-        for w in windows {
+        let pins = out.len();
+        let mut minimized = Vec::new();
+        // (Those minimized come last, also among the windows of their app.)
+        for w in windows.iter().filter(|w| !w.minimized).chain(windows.iter().filter(|w| w.minimized)) {
             let app = found.app(apps, &w.app_id);
             let key = app.map_or_else(|| format!("win:{}", w.app_id), |i| apps[i].id.clone());
-            match out.iter_mut().find(|e| e.key == key) {
-                Some(e) => {
-                    e.windows.push(w.id.clone());
-                    e.focused |= w.focused;
-                }
-                None => out.push(Entry {
-                    key,
-                    app,
-                    icon: app.map_or_else(|| w.app_id.clone(), |i| apps[i].icon.clone()),
-                    pinned: false,
-                    windows: vec![w.id.clone()],
-                    focused: w.focused,
-                }),
+            let its = out.iter_mut().find(|e| e.key == key);
+            let had = its.is_some();
+            if let Some(e) = its {
+                e.windows.push(w.id.clone());
+                e.focused |= w.focused;
             }
+            if had && !w.minimized {
+                continue;
+            }
+            let one = Entry {
+                key: if w.minimized { format!("min:{}", w.id) } else { key },
+                app,
+                icon: app.map_or_else(|| w.app_id.clone(), |i| apps[i].icon.clone()),
+                pinned: false,
+                windows: vec![w.id.clone()],
+                focused: w.focused,
+                minimized: w.minimized,
+            };
+            if w.minimized { minimized.push(one) } else { out.push(one) }
         }
+        // (In the order they came to be: they stay where they are, whichever
+        // was used last.)
+        out[pins..].sort_by_key(oldest);
+        minimized.sort_by_key(oldest);
+        out.extend(minimized);
         out
     }
 
@@ -456,7 +493,7 @@ impl AppState {
     }
 
     /// The dock on output `i`, with `n` icons.
-    pub(super) fn dock_plan(&self, i: usize, n: usize) -> Plan {
+    pub(super) fn dock_plan(&self, i: usize, n: impl Into<Icons>) -> Plan {
         let o = &self.outs[i];
         let (look, edge, (sw, sh)) = (self.dock_look(i), self.dock_edge(i), o.screen());
         // One as long as its edge has the length that the compositor gave it,
@@ -470,7 +507,7 @@ impl AppState {
     }
 
     /// The dock's screen rect on output `i` (fully out), for `n` icons.
-    fn dock_screen_rect(&self, i: usize, n: usize) -> Rect {
+    fn dock_screen_rect(&self, i: usize, n: impl Into<Icons>) -> Rect {
         self.dock_plan(i, n).on_screen(self.outs[i].screen(), self.dock_above(i))
     }
 
@@ -496,7 +533,7 @@ impl AppState {
 
     /// Per frame: where each monitor's dock should be, and get it there.
     pub(super) fn step_dock(&mut self, dt: f32) -> bool {
-        let entries = self.dock_entries().len();
+        let entries = self.dock_count();
         let now = Instant::now();
         let mut moved = false;
         for i in 0..self.outs.len() {
@@ -526,7 +563,7 @@ impl AppState {
             // windows count towards keeping clear of it.
             let covered = mode == Mode::Dodge && self.dock_covered(i, rect, self.outs[i].dock.covered);
             self.outs[i].dock.covered = covered;
-            let show = entries > 0
+            let show = entries.all() > 0
                 && self.dock_on(i)
                 && !blocked
                 && match mode {
@@ -572,8 +609,8 @@ impl AppState {
         if ext < 0.01 {
             return None;
         }
-        let n = self.dock_entries().len();
-        if n == 0 {
+        let n = self.dock_count();
+        if n.all() == 0 {
             return None;
         }
         let round = self.dock_plan(i, n).flat()?;
@@ -605,7 +642,9 @@ impl AppState {
     pub(super) fn dock_drag_motion(&mut self) {
         let Some(mut d) = self.dock_drag else { return };
         d.cur = self.dock_along(d.out);
-        if !d.active && (d.cur - d.start).abs() > 6.0 {
+        // (One that is minimized has its place.)
+        let stays = |me: &mut Self| me.dock_entries().get(d.k).is_none_or(|e| e.minimized);
+        if !d.active && (d.cur - d.start).abs() > 6.0 && !stays(self) {
             d.active = true;
         }
         self.dock_drag = Some(d);
@@ -614,22 +653,28 @@ impl AppState {
         }
     }
 
-    /// Let go: a drag drops the icon in its new place (and pins it — the
-    /// order you chose is kept); a click acts.
+    /// Where the dragged icon is, in px after where the first one begins.
+    fn dock_dragged(&self, d: &DockDrag, entries: &[Entry]) -> f64 {
+        self.dock_plan(d.out, count(entries)).start(d.k as u32) as f64 + d.cur - d.start
+    }
+
+    /// Let go: a drag drops the icon in its new place among the pinned (and
+    /// pins it, if it was not); a click acts.
     pub(super) fn dock_release(&mut self) {
         let Some(d) = self.dock_drag.take() else { return };
         if !d.active {
             return self.dock_activate(d.k);
         }
-        let mut keys: Vec<(String, bool)> = self.dock_entries().into_iter().map(|e| (e.key, e.pinned)).collect();
-        if d.k >= keys.len() {
-            return;
+        let entries = self.dock_entries();
+        let along = self.dock_dragged(&d, &entries);
+        let Some(moved) = entries.get(d.k).filter(|e| of_app(&e.key)) else { return self.dirty_dock() };
+        if let Some(to) = count(&entries).slot(self.dock_look(d.out), d.k, along) {
+            self.dock.pinned.retain(|k| *k != moved.key);
+            // (Of those shown: one pinned that is no longer installed is not.)
+            let next = entries.iter().filter(|e| e.pinned && e.key != moved.key).nth(to);
+            let at = next.and_then(|e| self.dock.pinned.iter().position(|k| *k == e.key));
+            self.dock.pinned.insert(at.unwrap_or(self.dock.pinned.len()), moved.key.clone());
         }
-        let to = drop_slot(&d, keys.len(), self.dock_look(d.out).cell());
-        let mut moved = keys.remove(d.k);
-        moved.1 = !moved.0.starts_with("win:");
-        keys.insert(to, moved);
-        self.dock.pinned = keys.into_iter().filter(|(k, p)| *p && !k.starts_with("win:")).map(|(k, _)| k).collect();
         self.dock.save();
         self.outs[d.out].drop_mut(Kind::Dock).surf.change = Change::Full;
         self.dirty_dock();
@@ -654,7 +699,7 @@ impl AppState {
 
     /// The desktop app behind dock key `key` (a desktop id).
     pub(super) fn dock_app(&mut self, key: &str) -> Option<App> {
-        if key.starts_with("win:") {
+        if !of_app(key) {
             return None;
         }
         self.dock_apps().iter().find(|a| a.id == key).cloned()
@@ -757,7 +802,7 @@ impl AppState {
     pub(super) fn dock_pin_toggle(&mut self, key: &str) {
         if let Some(i) = self.dock.pinned.iter().position(|p| p == key) {
             self.dock.pinned.remove(i);
-        } else if !key.starts_with("win:") {
+        } else if of_app(key) {
             self.dock.pinned.push(key.to_string());
         }
         self.dock.save();
@@ -780,7 +825,8 @@ impl AppState {
             o.drop_mut(Kind::Dock).surf.change = Change::Nothing;
             return;
         }
-        let plan = self.dock_plan(i, entries.len());
+        let icons = count(&entries);
+        let plan = self.dock_plan(i, icons);
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
@@ -815,51 +861,53 @@ impl AppState {
         let hover = self.drop_hover_target.filter(|_| self.pointer.is_some_and(|p| p.kind == Kind::Dock && p.out == i));
         let mut icon_px = Vec::new();
         for e in &entries {
-            let px = crate::app::up(ICON, self.outs[i].ui_scale());
+            let size = if e.minimized { SMALL } else { ICON };
+            let px = crate::app::up(size, self.outs[i].ui_scale());
             icon_px.push(self.icons.as_mut().and_then(|ic| ic.get_px(&e.icon, px)));
         }
         // Dragging an icon here: it follows the pointer, the others make
         // room where it would land.
         let drag = self.dock_drag.filter(|d| d.active && d.out == i && d.k < entries.len());
-        let slot_of = |k: usize| -> u32 {
-            let Some(d) = drag else { return k as u32 };
-            let to = drop_slot(&d, entries.len(), plan.cell());
-            let k = k as i64;
-            let (from, to) = (d.k as i64, to as i64);
-            (if from < to && k > from && k <= to {
-                k - 1
-            } else if to < from && k >= to && k < from {
-                k + 1
-            } else {
-                k
-            }) as u32
-        };
+        let dragged = drag.map(|d| (d.k, self.dock_dragged(&d, &entries)));
+        let mut places: Vec<usize> = (0..entries.len()).collect();
+        if let Some((k, along)) = dragged {
+            let to = icons.slot(plan.look, k, along).unwrap_or(k);
+            let moved = places.remove(k);
+            places.insert(to, moved);
+        }
+        let slot_of = |k: usize| places.iter().position(|&p| p == k).unwrap_or(k) as u32;
+        items.extend(plan.line());
         let mut order: Vec<usize> = (0..entries.len()).collect();
-        if let Some(d) = drag {
+        if let Some((k, _)) = dragged {
             // The dragged one last: drawn on top.
-            order.retain(|&k| k != d.k);
-            order.push(d.k);
+            order.retain(|&o| o != k);
+            order.push(k);
         }
         for k in order {
             let e = &entries[k];
-            let from = match drag {
-                Some(d) if d.k == k => {
-                    let last = ((entries.len() as u32 - 1) * plan.cell()) as f64;
-                    ((k as u32 * plan.cell()) as f64 + d.cur - d.start).clamp(0.0, last).round() as u32
-                }
-                _ => slot_of(k) * plan.cell(),
+            let from = match dragged {
+                Some((held, along)) if held == k => along.clamp(0.0, plan.start(entries.len() as u32 - 1) as f64).round() as u32,
+                _ => plan.start(slot_of(k)),
             };
             let r = plan.icon(from);
             let t = Target::DockItem(k as u8);
             items.extend(plan.behind(r, e.focused, hover == Some(t), ext));
+            // A minimized window is a small tile with its app's icon on it.
+            let at = if e.minimized { Plan::small(r) } else { r };
+            if e.minimized {
+                items.push(Plan::tile(r));
+            }
             match &icon_px[k] {
-                Some(px) => items.push(Item::Image { rect: r, radius: 10.0, px: px.clone() }),
+                Some(px) => items.push(Item::Image { rect: at, radius: 10.0, px: px.clone() }),
+                None if e.minimized => {}
                 None => {
                     items.push(Item::Panel { rect: r, style: Style::default().bg(N::sel_tint()).radius(10.0), tag: None });
                 }
             }
             // Running: marks between the icon and the screen edge.
-            items.extend(plan.marks(r, e.windows.len(), e.focused));
+            if !e.minimized {
+                items.extend(plan.marks(r, e.windows.len(), e.focused));
+            }
             hits.push(Hit { area: plan.takes(slot_of(k) as usize), track: r, target: t });
         }
         // What's uncovered so far, and the input.
@@ -915,6 +963,10 @@ impl AppState {
 }
 
 #[cfg(test)]
+#[path = "dock/minimized_tests.rs"]
+mod minimized_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -942,18 +994,6 @@ mod tests {
         assert_eq!((s.on("OUT-A"), s.edge_of("OUT-A"), s.look_of("OUT-A")), (true, Edge::Right, DockLook::Droplet));
         assert_eq!((s.on("OUT-B"), s.edge_of("OUT-B"), s.look_of("OUT-B")), (false, Edge::Bottom, DockLook::Full));
         assert_eq!((s.on("OUT-C"), s.edge_of("OUT-C")), (true, Edge::Bottom));
-    }
-
-    #[test]
-    fn a_dragged_icon_lands_where_it_is_dropped() {
-        const CELL: u32 = 56;
-        let d = |k: usize, dx: f64| DockDrag { out: 0, k, start: 100.0, cur: 100.0 + dx, active: true };
-        assert_eq!(drop_slot(&d(0, 0.0), 4, CELL), 0);
-        assert_eq!(drop_slot(&d(0, CELL as f64), 4, CELL), 1);
-        assert_eq!(drop_slot(&d(0, CELL as f64 * 0.4), 4, CELL), 0, "under half a cell: stays");
-        assert_eq!(drop_slot(&d(3, -(CELL as f64) * 2.0), 4, CELL), 1);
-        assert_eq!(drop_slot(&d(1, 9999.0), 4, CELL), 3, "past the end: last");
-        assert_eq!(drop_slot(&d(2, -9999.0), 4, CELL), 0);
     }
 
     /// Choosing a look has the dock come out with it, also where it hides.

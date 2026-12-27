@@ -258,6 +258,17 @@ the M2 layout spec and the default `config.rs`.
   With all of them in sight elsewhere, it brings one here.
 - Mod+V on one puts it on the strip, and it is the scratchpad's no more.
 
+## Minimized windows
+
+- A minimized window is on no workspace, unseen and suspended like one of the
+  scratchpad, and what it left goes to its neighbours. A fullscreen one is not
+  minimized.
+- It has a card in Alt+Tab, and xiq's dock has an icon for each at its right
+  end, after the apps that are open and not pinned. Turning to it there, or its asking to be activated, brings it back
+  to its workspace and its place there: a tile beside the neighbours it had
+  and as wide, a float where it lay.
+- After a restart it is open again in that place.
+
 ## Dragging with the mouse
 
 - **Mod+right drag on a tile resizes it:** its column's width by the side

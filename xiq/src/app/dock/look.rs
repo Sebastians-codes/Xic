@@ -4,7 +4,7 @@
 //! end, and *deep* into the screen from that edge, so that no look has to know
 //! which edge it is at.
 
-use super::{Edge, ICON, TRIGGER};
+use super::{Edge, ICON, SMALL, TRIGGER};
 use crate::config::{self as N, Look};
 use crate::ui::render::deco::{Open, PAST};
 use crate::ui::render::fb::Rect;
@@ -85,12 +85,50 @@ impl DockLook {
     }
 }
 
+/// How many icons a dock has: of pinned apps, and after them of what else is
+/// open, which is a part of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Icons {
+    pub pinned: usize,
+    pub open: usize,
+}
+
+impl Icons {
+    pub fn all(self) -> usize {
+        self.pinned + self.open
+    }
+
+    /// Which of the pinned an icon would be that is let go of `along` px after
+    /// where the first one begins, `k` being its place now; `None` if it stays
+    /// what is only open.
+    pub fn slot(self, look: DockLook, k: usize, along: f64) -> Option<usize> {
+        let slot = (along / look.cell() as f64).round().max(0.0) as usize;
+        if k < self.pinned {
+            return Some(slot.min(self.pinned - 1));
+        }
+        // Half way between the two parts, or before all there is.
+        let line = match self.pinned as f64 * look.cell() as f64 {
+            0.0 => -(ICON as f64) / 2.0,
+            next => next + (PART as f64 - (look.cell() - ICON) as f64) / 2.0 - ICON as f64 / 2.0,
+        };
+        (along < line).then_some(slot.min(self.pinned))
+    }
+}
+
+impl From<usize> for Icons {
+    fn from(pinned: usize) -> Self {
+        Icons { pinned, open: 0 }
+    }
+}
+
 /// A dock of so many icons and its surface.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plan {
     pub look: DockLook,
     pub edge: Edge,
     icons: u32,
+    /// The icon that begins a part of its own, a little off the one before.
+    parted: Option<u32>,
     /// The dock along its edge, flares and all.
     long: u32,
     /// Its surface has this much more around it for the shadow.
@@ -99,8 +137,10 @@ pub struct Plan {
 
 impl Plan {
     /// `whole`: how long the edge is, for a dock that takes all of it.
-    pub fn new(look: DockLook, edge: Edge, icons: usize, whole: u32, room: u32) -> Self {
-        let mut plan = Plan { look, edge, icons: icons.max(1) as u32, long: whole, room };
+    pub fn new(look: DockLook, edge: Edge, icons: impl Into<Icons>, whole: u32, room: u32) -> Self {
+        let icons = icons.into();
+        let parted = (icons.pinned > 0 && icons.open > 0).then_some(icons.pinned as u32);
+        let mut plan = Plan { look, edge, icons: icons.all().max(1) as u32, parted, long: whole, room };
         if !plan.stretches() {
             plan.long = plan.row() + 2 * (look.measures().pad + look.measures().flare);
         }
@@ -114,7 +154,37 @@ impl Plan {
 
     /// From the first icon's start to the last one's end.
     fn row(&self) -> u32 {
-        (self.icons - 1) * self.cell() + ICON
+        self.start(self.icons - 1) + ICON
+    }
+
+    /// How far icon `k` begins after the first one does.
+    pub fn start(&self, k: u32) -> u32 {
+        k * self.cell() + if self.parted.is_some_and(|p| k >= p) { PART } else { 0 }
+    }
+
+    /// The line between its two parts, if it has two and is in one piece.
+    pub fn line(&self) -> Option<Item> {
+        let style = Style::default().bg(crate::widgets::with_alpha(N::fg(), 0.22)).radius(1.0);
+        Some(Item::Panel { rect: self.divider()?, style, tag: None })
+    }
+
+    /// Where a minimized window's own icon goes, on the `tile` at its place.
+    pub fn small(tile: Rect) -> Rect {
+        let off = (ICON - SMALL) / 2;
+        Rect::new(tile.x + off, tile.y + off, SMALL, SMALL)
+    }
+
+    /// What is under it.
+    pub fn tile(rect: Rect) -> Item {
+        Item::Panel { rect, style: Style::default().bg(N::sel_tint()).radius(10.0), tag: None }
+    }
+
+    fn divider(&self) -> Option<Rect> {
+        let k = self.parted.filter(|_| !self.look.in_pieces())?;
+        let m = self.look.measures();
+        // Half way between the icons beside it.
+        let along = self.first() + (self.start(k - 1) + ICON + self.start(k)) / 2;
+        Some(self.at(along.saturating_sub(1), m.lift + (ICON - LINE) / 2, 2, LINE))
     }
 
     pub fn cell(&self) -> u32 {
@@ -171,7 +241,7 @@ impl Plan {
     pub fn takes(&self, k: usize) -> Rect {
         let m = self.look.measures();
         let more = if self.look.in_pieces() { m.pad } else { BESIDE };
-        self.at((self.first() + k as u32 * m.cell).saturating_sub(more), 0, ICON + 2 * more, m.lift + ICON + BESIDE)
+        self.at((self.first() + self.start(k as u32)).saturating_sub(more), 0, ICON + 2 * more, m.lift + ICON + BESIDE)
     }
 
     /// How much of it is out, in whole px, when it is `ext` of the way (0 to 1).
@@ -197,7 +267,7 @@ impl Plan {
     pub fn shapes(&self, ext: f32, color: N::Rgba) -> Vec<Item> {
         let m = self.look.measures();
         let (from, long) = self.body();
-        let tile = |k: u32| self.first() + k * m.cell - m.pad;
+        let tile = |k: u32| self.first() + self.start(k) - m.pad;
         match self.look {
             DockLook::Droplet => vec![self.grown(from, long, self.out(ext) as f32, color)],
             DockLook::Shelf => vec![self.grown(from, long, (m.thick as f32 * ext).round(), color)],
@@ -343,6 +413,10 @@ impl Plan {
 
 /// How far around an icon it is lit and takes the pointer.
 const BESIDE: u32 = 5;
+/// How much further apart its two parts are than its icons, and how long the
+/// line between them.
+const PART: u32 = 14;
+const LINE: u32 = 28;
 
 #[cfg(test)]
 #[path = "look_tests.rs"]

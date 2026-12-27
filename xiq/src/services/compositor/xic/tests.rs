@@ -189,6 +189,17 @@ fn two_windows() -> Fake {
 }
 
 #[test]
+fn a_minimized_window_is_on_no_workspace() {
+    const MINIMIZED: u32 = 8;
+    let mut fake = two_windows();
+    let of = |fake: &Fake, id: &str| fake.app.model.comp.windows.iter().find(|w| w.id == id).map(|w| (w.ws_id, w.minimized));
+    fake.tell(&[window(1, 1, MINIMIZED, "foot", "one"), done()]);
+    assert_eq!((of(&fake, "1"), of(&fake, "2")), (Some((None, true)), Some((Some(1), false))));
+    fake.tell(&[window(1, 1, 1, "foot", "one"), window(2, 1, 0, "brave", "two"), done()]);
+    assert_eq!(of(&fake, "1"), Some((Some(1), false)));
+}
+
+#[test]
 fn the_bar_shows_xics_workspaces_and_windows() {
     let fake = two_windows();
     assert_eq!(fake.app.backend.as_ref().map(|b| b.name()), Some("xic"));

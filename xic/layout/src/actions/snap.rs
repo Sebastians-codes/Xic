@@ -25,7 +25,7 @@ pub enum Fill {
 /// A float the pointer moves about.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Dragged {
-    window: WindowId,
+    pub(super) window: WindowId,
     /// Where the pointer is.
     at: Point,
     /// Where it lay before: its own place, for when it is put against an edge.

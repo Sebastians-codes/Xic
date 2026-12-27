@@ -156,7 +156,10 @@ impl Desktop {
         };
         let size = monitor.size();
         let layout = &self.layout;
-        let sized = |&w: &WindowId| layout.placement(w).map(|p| (w, p.rect.size));
+        let sized = |&w: &WindowId| {
+            let placed = layout.placement(w).map(|p| p.rect.size);
+            Some((w, placed.or_else(|| layout.minimized_size(w))?))
+        };
         self.shown.sizes.clear();
         let row = self.switcher.row().iter().filter_map(sized);
         self.shown.sizes.extend(row);

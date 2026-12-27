@@ -64,6 +64,9 @@ impl Layout {
         if !self.scratch.is_empty() {
             writeln!(out, "scratchpad {:?}", self.scratch)?;
         }
+        for (window, WorkspaceId(ws)) in self.minimized() {
+            writeln!(out, "minimized {window:?} of {}", self.workspaces[ws].name)?;
+        }
         Ok(())
     }
 

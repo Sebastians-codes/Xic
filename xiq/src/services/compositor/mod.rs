@@ -55,6 +55,8 @@ pub struct Window {
     /// Position and size in its workspace's view (output-relative,
     /// logical), when the compositor says (niri: floating windows).
     pub rect: Option<[i32; 4]>,
+    /// Out of sight until it is focused; it is on no workspace meanwhile.
+    pub minimized: bool,
 }
 
 /// Everything the bar and launcher need from the compositor.

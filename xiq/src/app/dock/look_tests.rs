@@ -6,7 +6,7 @@ use crate::ui::scene::CpuRenderer;
 const SCREEN: (u32, u32) = (1920, 1080);
 const GREY: N::Rgba = [40, 40, 40, 255];
 
-fn plan(look: DockLook, edge: Edge, icons: usize, room: u32) -> Plan {
+fn plan(look: DockLook, edge: Edge, icons: impl Into<Icons>, room: u32) -> Plan {
     Plan::new(look, edge, icons, if edge.vertical() { SCREEN.1 } else { SCREEN.0 }, room)
 }
 
@@ -41,6 +41,52 @@ fn from_edge(p: &Plan, r: Rect) -> [u32; 4] {
 
 fn inside(r: Rect, of: Rect) -> bool {
     r.x >= of.x && r.y >= of.y && r.right() <= of.right() && r.bottom() <= of.bottom()
+}
+
+#[test]
+fn a_dragged_icon_lands_where_it_is_dropped() {
+    let icons = Icons { pinned: 4, open: 2 };
+    for &look in DockLook::ALL {
+        let p = plan(look, Edge::Bottom, icons, 0);
+        let cell = p.cell() as f64;
+        let to = |k: u32, by: f64| icons.slot(look, k as usize, p.start(k) as f64 + by);
+        assert_eq!([to(0, 0.0), to(0, cell), to(0, cell * 0.4)], [Some(0), Some(1), Some(0)], "{look:?}: under half a cell it stays");
+        assert_eq!([to(3, -2.0 * cell), to(1, 9999.0), to(2, -9999.0)], [Some(1), Some(3), Some(0)], "{look:?}: a pinned one stays pinned");
+        assert_eq!([to(4, 0.0), to(4, -10.0), to(5, -cell), to(4, 9999.0)], [None; 4], "{look:?}: on its side it is not pinned");
+        assert_eq!([to(4, -cell), to(5, -2.0 * cell), to(5, -9999.0)], [Some(3), Some(3), Some(0)], "{look:?}");
+        // With its middle just before the line between the parts, and on it.
+        let line = (p.start(3) + ICON + p.start(4)) as f64 / 2.0 - ICON as f64 / 2.0;
+        assert_eq!([-1.0, 0.0].map(|by| icons.slot(look, 4, line + by)), [Some(4), None], "{look:?}");
+        let none = Icons { pinned: 0, open: 2 };
+        assert_eq!([none.slot(look, 0, 0.0), none.slot(look, 1, cell), none.slot(look, 1, -40.0)], [None, None, Some(0)], "{look:?}");
+    }
+}
+
+/// What is only open is a little off the pinned apps, with a line between them
+/// where the dock is in one piece.
+#[test]
+fn what_is_only_open_is_a_part_of_its_own() {
+    for (look, edge) in all() {
+        let p = plan(look, edge, Icons { pinned: 2, open: 2 }, 28);
+        let starts: Vec<u32> = (0..4).map(|k| p.start(k)).collect();
+        assert_eq!(starts, [0, p.cell(), 2 * p.cell() + PART, 3 * p.cell() + PART], "{look:?} {edge:?}");
+        let along = |r: Rect| { let r = from_edge(&p, r); (r[0], r[0] + r[2]) };
+        for k in 0..4 {
+            let (icon, takes) = (along(p.icon(p.start(k))), along(p.takes(k as usize)));
+            assert!(takes.0 <= icon.0 && takes.1 >= icon.1, "{look:?} {edge:?}");
+        }
+        let whole = Rect::new(0, 0, p.surface().0, p.surface().1);
+        assert!(inside(p.icon(p.start(3)), whole), "{look:?} {edge:?}");
+        assert_eq!(p.divider().is_none(), matches!(look, DockLook::Islands | DockLook::Tabs));
+        if let Some(line) = p.divider() {
+            let line = along(line);
+            assert!(along(p.icon(p.start(1))).1 < line.0 && line.1 < along(p.icon(p.start(2))).0, "{look:?} {edge:?}");
+        }
+        for icons in [Icons { pinned: 4, open: 0 }, Icons { pinned: 0, open: 4 }] {
+            let one = plan(look, edge, icons, 28);
+            assert!(one.divider().is_none() && one == plan(look, edge, 4, 28), "{look:?} {edge:?}");
+        }
+    }
 }
 
 /// The usual look is the one there was before there were others.
@@ -200,7 +246,7 @@ fn dock_preview() {
     let mut bg = N::bar_bg();
     bg[3] = number("XIQ_ALPHA", bg[3] as f32) as u8;
     let long = 640;
-    let docks: Vec<Plan> = DockLook::ALL.iter().map(|l| Plan::new(*l, edge, 6, long, 28)).collect();
+    let docks: Vec<Plan> = DockLook::ALL.iter().map(|l| Plan::new(*l, edge, Icons { pinned: 3, open: 3 }, long, 28)).collect();
     let up = |v: u32| crate::app::up(v, sc);
     // Each at its edge of a screen of its own.
     let cell = if edge.vertical() { (120, long) } else { (long, 120) };
@@ -213,13 +259,17 @@ fn dock_preview() {
         let (pw, ph) = (up(sw), up(sh));
         let mut fb = Framebuf::new(pw, ph);
         let shapes = p.shapes(ext, bg);
-        let mut items = Vec::new();
+        let mut items: Vec<Item> = p.line().into_iter().collect();
         for i in 0..6u32 {
-            let r = p.icon(i * p.cell());
-            let (windows, focused) = ([1, 2, 0, 3, 1, 0][i as usize], i == 1);
+            let r = p.icon(p.start(i));
+            let (windows, focused) = ([1, 2, 0, 3, 0, 0][i as usize], i == 1);
             items.extend(p.behind(r, focused, i == 4, ext));
             let [a, b, c] = tints[i as usize];
-            items.push(Item::Panel { rect: r, style: Style::default().bg([a, b, c, 255]).radius(10.0), tag: None });
+            let at = if i < 4 { r } else { Plan::small(r) };
+            if i >= 4 {
+                items.push(Plan::tile(r));
+            }
+            items.push(Item::Panel { rect: at, style: Style::default().bg([a, b, c, 255]).radius(10.0), tag: None });
             items.extend(p.marks(r, windows, focused));
         }
         let mut cache = Cache::default();

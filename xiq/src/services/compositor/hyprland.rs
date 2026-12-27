@@ -239,6 +239,7 @@ fn windows(clients: &Value) -> Vec<super::Window> {
                     // (Global coordinates; the output's offset isn't known
                     // here, so floating windows count as covering.)
                     rect: None,
+                    minimized: false,
                 },
             ))
         })

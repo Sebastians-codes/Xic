@@ -54,6 +54,7 @@ impl Layout {
         if self.scratch.contains(&window) {
             return self.unstash(window);
         }
+        self.bring_back(window);
         let Some(ws) = self.workspace_of(window) else {
             return;
         };

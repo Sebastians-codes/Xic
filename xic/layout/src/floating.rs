@@ -165,7 +165,7 @@ pub(crate) struct Home {
     left: Option<WindowId>,
     right: Option<WindowId>,
     pub(crate) width: Width,
-    pinned: bool,
+    pub(crate) pinned: bool,
 }
 
 impl Workspace {

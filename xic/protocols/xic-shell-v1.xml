@@ -4,7 +4,7 @@
     xic's own protocol, between xic and its shell (xiq). Not a standard.
   </copyright>
 
-  <interface name="xic_shell_v1" version="14">
+  <interface name="xic_shell_v1" version="15">
     <description summary="what xic's shell sees of it, and asks of it">
       Offered only to programs xic starts itself. Binding it is answered with
       the whole state: every workspace, every window, the focused output, then
@@ -33,6 +33,7 @@
       <entry name="focused" value="1"/>
       <entry name="fullscreen" value="2"/>
       <entry name="floating" value="4" summary="since version 4"/>
+      <entry name="minimized" value="8" summary="since version 15: out of sight; its workspace is where it comes back to"/>
     </enum>
 
     <enum name="action">
@@ -67,7 +68,7 @@
     </request>
 
     <request name="focus_window">
-      <description summary="bring a window to the user"/>
+      <description summary="bring a window to the user, back if it is minimized"/>
       <arg name="window" type="uint"/>
     </request>
 

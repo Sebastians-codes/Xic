@@ -545,7 +545,7 @@ impl AppState {
         }
         self.dock_menu_key = key.as_ref().map(|(k, _)| k.clone());
         let dm = self.dock_menu(out);
-        let icons = self.dock_entries().len();
+        let icons = self.dock_count();
         let (sw, sh) = self.outs[out].screen();
         let (mw, mh) = size(&Content::Dock(&dm), self.fonts.as_ref().unwrap());
         use super::dock::Edge;
@@ -605,7 +605,7 @@ impl AppState {
             actions,
             more: self.dock_more.clone(),
             tall: self.outs.get(out).map_or(u32::MAX, |o| o.screen().1).max(400),
-            pin: key.as_ref().filter(|k| !k.starts_with("win:")).map(|k| self.dock.pinned.contains(k)),
+            pin: key.as_ref().filter(|k| super::dock::of_app(k)).map(|k| self.dock.pinned.contains(k)),
             look: self.dock_look(out),
             edge: self.dock_edge(out),
             mode: self.dock_mode(out),

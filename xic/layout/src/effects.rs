@@ -83,7 +83,7 @@ impl Layout {
         for index in 0..self.workspaces.len() {
             self.report_workspace(WorkspaceId(index), out);
         }
-        self.report_scratchpad(out);
+        self.report_hidden(out);
         for index in 0..self.monitors.len() {
             if self.moving_on(index) {
                 let key = self.monitors[index].key;

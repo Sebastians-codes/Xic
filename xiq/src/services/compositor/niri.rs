@@ -266,6 +266,7 @@ impl Model {
                     focused: w.focused,
                     floating: w.floating,
                     rect: w.rect,
+                    minimized: false,
                 })
                 .collect(),
             focused_output,

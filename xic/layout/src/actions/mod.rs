@@ -6,6 +6,7 @@ mod centre;
 mod drag;
 mod floating;
 mod focus;
+mod minimize;
 mod movement;
 mod open;
 mod reopen;
@@ -16,6 +17,7 @@ mod windows;
 mod workspaces;
 
 pub(crate) use carry::Carried;
+pub(crate) use minimize::Minimized;
 pub(crate) use snap::Dragged;
 
 use std::time::Duration;
@@ -160,6 +162,8 @@ pub enum Action {
         min: Size,
         max: Size,
     },
+    /// The window goes out of sight until it is activated.
+    Minimize(WindowId),
     /// The focused window leaves for the scratchpad.
     SendToScratchpad,
     /// Brings a window of the scratchpad as a centred float, or sends it off
@@ -340,6 +344,7 @@ impl Layout {
             Action::DragFloating { window, rect, at } => self.drag_float(window, rect, at),
             Action::DropFloating { window, rect, at } => self.drop_dragged(window, rect, at),
             Action::Raise(window) => self.raise(window),
+            Action::Minimize(window) => self.minimize(window),
             Action::SendToScratchpad => self.send_to_scratchpad(),
             Action::ToggleScratchpad => self.toggle_scratchpad(),
             Action::Carry { window, rect, at } => self.carry(window, rect, at),

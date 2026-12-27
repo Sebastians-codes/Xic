@@ -20,6 +20,7 @@ struct Open {
     focused: bool,
     fullscreen: bool,
     floating: bool,
+    minimized: bool,
     /// Where it lies on its monitor, once told; only of one that floats.
     place: Option<[i32; 4]>,
     app_id: String,
@@ -74,9 +75,10 @@ impl Model {
                 let focused = has(state, WindowState::Focused);
                 let fullscreen = has(state, WindowState::Fullscreen);
                 let floating = has(state, WindowState::Floating);
+                let minimized = has(state, WindowState::Minimized);
                 let was = self.windows.get(&window).filter(|_| floating);
                 let place = was.and_then(|w| w.place);
-                let open = Open { workspace, focused, fullscreen, floating, place, app_id, title };
+                let open = Open { workspace, focused, fullscreen, floating, minimized, place, app_id, title };
                 self.windows.insert(window, open);
             }
             Event::Place { window, x, y, width, height } => {
@@ -198,10 +200,11 @@ impl Model {
                 title: w.title.clone(),
                 app_id: w.app_id.clone(),
                 workspace: self.workspaces.get(&w.workspace).map_or_else(String::new, |s| s.name.clone()),
-                ws_id: Some(w.workspace.into()),
+                ws_id: (!w.minimized).then_some(w.workspace.into()),
                 focused: w.focused,
                 floating: w.floating,
                 rect: w.place,
+                minimized: w.minimized,
             })
         };
         // Most recently focused first; those never focused after, oldest first.
