@@ -77,6 +77,8 @@ pub enum Target {
     SysNightSlider,
     /// Sys panel: power profile pill (index into `syspanel::PROFILES`).
     SysProfile(u8),
+    /// The machine's popup: lock, log out and so on (index into `config::POWER`).
+    SysPower(u8),
     /// A row of a widget's right-click menu.
     MenuRow(u8),
     /// The accent picker: wheel, brightness slider, a preset swatch.

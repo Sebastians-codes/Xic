@@ -726,10 +726,7 @@ impl Launcher {
             Action::Power(p) => {
                 let a = &C::POWER[p];
                 self.history.record(&power_id(a.name), &q, history::now());
-                match a.session.filter(|_| self.compositor == "xic") {
-                    Some(act) => Effect::Session(act),
-                    None => Effect::Shell(if self.compositor == "hyprland" { a.hyprland } else { a.niri }.to_string()),
-                }
+                self.power(p)
             }
             Action::Xiq(x) => {
                 let a = &C::ACTIONS[x];
@@ -748,6 +745,15 @@ impl Launcher {
         };
         self.close();
         Some(eff)
+    }
+
+    /// How power action `p` is done here.
+    pub fn power(&self, p: usize) -> Effect {
+        let a = &C::POWER[p];
+        match a.session.filter(|_| self.compositor == "xic") {
+            Some(act) => Effect::Session(act),
+            None => Effect::Shell(if self.compositor == "hyprland" { a.hyprland } else { a.niri }.to_string()),
+        }
     }
 
     /// Run the compositor's launch prep first? (niri: `config::NIRI_LAUNCH_PREP`

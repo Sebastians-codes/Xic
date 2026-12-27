@@ -1,7 +1,7 @@
 //! The pointer and the preview: a click goes to its window, a drag takes it
 //! to another corner, and no client gets the buttons.
 
-use layout::{Action, Point, Rect};
+use layout::{Point, Rect};
 
 use super::{Corner, Desktop, Pinned, inside};
 
@@ -116,7 +116,7 @@ impl Desktop {
             return;
         };
         if !press.moved {
-            return self.apply(Action::Activate(window));
+            return self.go_to(window);
         }
         if let Some((_, rect)) = dropped {
             self.drop_pin(press.at, rect);

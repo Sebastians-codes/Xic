@@ -720,7 +720,7 @@ impl AppState {
         }
         if !e.windows.is_empty() {
             if let Some(b) = self.backend.as_ref() {
-                b.focus_window(self.dock_next(&e));
+                b.go_to_window(self.dock_next(&e));
             }
             return;
         }
@@ -765,7 +765,8 @@ impl AppState {
         }
     }
 
-    /// Scroll over icon `k`: cycle its windows.
+    /// Scroll over icon `k`: cycle its windows. (The pointer stays, for the next
+    /// turn of the wheel.)
     pub(super) fn dock_scroll(&mut self, k: usize, steps: i32) {
         let entries = self.dock_entries();
         let Some(e) = entries.get(k) else { return };

@@ -128,7 +128,7 @@ impl AppState {
     }
 
     /// Carry out what the launcher decided.
-    fn perform(&mut self, e: Effect) {
+    pub(super) fn perform(&mut self, e: Effect) {
         let prep = self.launcher.wants_prep(&e).then_some(N::NIRI_LAUNCH_PREP);
         match e {
             Effect::Spawn(argv) => match prep {
@@ -206,7 +206,7 @@ impl AppState {
         }
         if self.pending_focus.as_ref().is_some_and(|(_, t)| Instant::now() >= *t) {
             if let (Some((id, _)), Some(b)) = (self.pending_focus.take(), self.backend.as_ref()) {
-                b.focus_window(&id);
+                b.go_to_window(&id);
             }
         }
         if let Some(o) = self.l_out.and_then(|i| self.outs.get(i)) {

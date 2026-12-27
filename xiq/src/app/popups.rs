@@ -160,6 +160,7 @@ impl AppState {
         self.unpin_popup();
         self.popups.shut = true;
         (self.sys_hold_until, self.sys_src_was) = (None, false);
+        self.power_sure = None;
         self.password_left(true);
         self.stop_search();
         self.update_open();

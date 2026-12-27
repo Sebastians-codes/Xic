@@ -22,6 +22,8 @@ pub struct WindowRef {
 pub enum ShellWish {
     FocusWorkspace(u32),
     FocusWindow(u32),
+    /// The same, and the pointer goes along.
+    GoToWindow(u32),
     CloseWindow(u32),
     ToggleFullscreen(u32),
     Act(u32),

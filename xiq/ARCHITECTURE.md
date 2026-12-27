@@ -144,6 +144,12 @@ where the next hangs. `app/popups.rs` says which one is open: hovering an icon
 opens it, a click keeps it (then it has the keyboard as a window does, and
 Escape closes it), and so does what is typed or asked in it.
 
+The machine's popup ends with icons to lock, log out, restart and shut down
+(`config::POWER_ICONS`), done as the launcher does them. All but the lock take a
+second click on the same icon (`PowerAction::ends`); the pointer going elsewhere
+takes the first one back. No live check may click them: in a session nested in
+another, a restart is one of the whole computer.
+
 The popups (`bar/syspanel.rs`, `app/sys.rs`, `services/sys.rs`) cost
 nothing while closed. Open, one reads stats straight from the kernel every
 2 s (`/proc/stat`, `/proc/meminfo`, `statvfs`, sysfs battery,
@@ -237,6 +243,10 @@ Where nothing was chosen the bar and the dock are the curved ones, always there
 and with their space reserved, and the launcher is in the middle
 (`BarMon::default`, `DockSettings::usual`, `Panels::default`). A file from before
 the bar's or the dock's could be chosen is read as what there was then.
+
+A window that is clicked in the dock, its pictures, its menu or the launcher is
+gone to with `Backend::go_to_window`: xic takes the pointer there. The wheel over
+a dock's icon only gives the focus (`focus_window`), so that it can be turned on.
 
 ## Settings
 

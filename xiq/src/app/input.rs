@@ -335,6 +335,7 @@ impl AppState {
     pub(super) fn set_drop_hover_target(&mut self, t: Option<Target>) {
         if self.drop_hover_target != t {
             self.drop_hover_target = t;
+            self.power_sure = None;
             self.dirty_drop(Kind::Np);
             self.dirty_drop(Kind::Cal);
             self.dirty_drop(Kind::Sys);

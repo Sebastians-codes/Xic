@@ -51,6 +51,7 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<
         }
         Request::FocusWorkspace { workspace } => ShellWish::FocusWorkspace(workspace),
         Request::FocusWindow { window } => ShellWish::FocusWindow(window),
+        Request::GoToWindow { window } => ShellWish::GoToWindow(window),
         Request::CloseWindow { window } => ShellWish::CloseWindow(window),
         Request::ToggleWindowFullscreen { window } => ShellWish::ToggleFullscreen(window),
         Request::Act { action } => {

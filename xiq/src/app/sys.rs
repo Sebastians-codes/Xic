@@ -108,7 +108,7 @@ impl AppState {
         let (asking, adding) = (self.password.as_ref().map(Password::shown), self.adding.as_ref().map(Adding::shown));
         let (popup, vol, muted) = (self.popups.shown(), self.vol_disp.value(), self.model.muted);
         let (battery, battery_apart) = (self.battery_more, self.battery_apart());
-        let v = View { popup, vol, muted, stats: &self.sys_stats, battery, battery_apart, snap: &self.sys_snap, night, hover: None, tray: &tray, page: self.net_page, asking, adding };
+        let v = View { popup, vol, muted, stats: &self.sys_stats, battery, battery_apart, snap: &self.sys_snap, night, hover: None, tray: &tray, page: self.net_page, asking, adding, sure: None };
         syspanel::panel_h(syspanel::layout(400, &v, fonts).content_h)
     }
 
@@ -374,6 +374,7 @@ impl AppState {
                     self.sys_act(SysAction::Profile(id.to_string()));
                 }
             }
+            Target::SysPower(i) => self.power_press(i),
             Target::SysNight => self.toggle_night(),
             Target::SysNightSlider => {
                 self.drag = Some(Drag { target: t, track, press_x: x, dragged: true, left: true });
@@ -381,6 +382,17 @@ impl AppState {
             }
             _ => {}
         }
+    }
+
+    /// A click on a power icon. What ends the session takes two: it is a small
+    /// thing beside others, and what is not saved would be gone.
+    fn power_press(&mut self, i: u8) {
+        let Some(action) = N::POWER.get(i as usize) else { return };
+        if action.ends && self.power_sure.replace(i) != Some(i) {
+            return self.dirty_drop(Kind::Sys);
+        }
+        self.close_popup();
+        self.perform(self.launcher.power(i as usize));
     }
 
     pub(super) fn toggle_night(&mut self) {
@@ -441,7 +453,7 @@ impl AppState {
         let keys = if i == self.active_out { self.popup_keys() } else { Keys::None };
         let has_keys = self.keys_on == Some(sid(i, Kind::Sys));
         let (battery, battery_apart) = (self.battery_more, self.battery_apart());
-        let AppState { fonts, outs, shm, comp, drop_hover_target, trim_due, sys_stats, sys_snap, night, net_page, password, adding, sys_gives_keys, popups, vol_disp, model, .. } = self;
+        let AppState { fonts, outs, shm, comp, drop_hover_target, trim_due, sys_stats, sys_snap, night, net_page, password, adding, power_sure, sys_gives_keys, popups, vol_disp, model, .. } = self;
         let (Some(fonts), Some(shm), Some(comp), Some(night)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref(), night.as_ref())
         else {
             return;
@@ -472,7 +484,7 @@ impl AppState {
         let hover = drop_hover_target.filter(|_| ext >= 0.99);
         let (asking, adding) = (password.as_ref().map(Password::shown), adding.as_ref().map(Adding::shown));
         let (popup, vol, muted) = (popups.shown(), vol_disp.value(), model.muted);
-        let view = View { popup, vol, muted, stats: sys_stats, battery, battery_apart, snap: sys_snap, night, hover, tray: &tray, page: *net_page, asking, adding };
+        let view = View { popup, vol, muted, stats: sys_stats, battery, battery_apart, snap: sys_snap, night, hover, tray: &tray, page: *net_page, asking, adding, sure: *power_sure };
         let lay = syspanel::layout(g.body_w, &view, fonts);
         let mut items = syspanel::items(&g, &lay, ext_h);
         // (The background is drawn — and frosted — by the bar.)

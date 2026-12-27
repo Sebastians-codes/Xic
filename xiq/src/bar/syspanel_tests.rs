@@ -23,7 +23,7 @@ fn a_popup_hangs_under_its_icon_within_its_room() {
 
 /// A popup of these, at rest.
 fn view<'a>(popup: Popup, stats: &'a Stats, snap: &'a Snapshot, night: &'a NightLight) -> View<'a> {
-    View { popup, vol: 0.4, muted: false, stats, battery: None, battery_apart: true, snap, night, hover: None, tray: &[], page: 0, asking: None, adding: None }
+    View { popup, vol: 0.4, muted: false, stats, battery: None, battery_apart: true, snap, night, hover: None, tray: &[], page: 0, asking: None, adding: None, sure: None }
 }
 
 /// A machine with one of everything.
@@ -58,7 +58,40 @@ fn each_popup_has_what_it_is_for_and_nothing_of_the_others() {
     assert_eq!(targets(Popup::Sound), [SysMute, SysVolume, SysSink(0), SysSink(1), SysSource(0), SysSection(W::Audio)]);
     let profiles = [SysProfile(0), SysProfile(1), SysProfile(2)];
     assert_eq!(targets(Popup::Battery), [profiles.as_slice(), &[SysSection(W::Power)]].concat());
-    assert_eq!(targets(Popup::System), [SysNight, SysNightSlider, SysSection(W::Stats), SysSection(W::Night)]);
+    let power = N::POWER_ICONS.map(SysPower);
+    assert_eq!(targets(Popup::System), [&[SysNight, SysNightSlider], power.as_slice(), &[SysSection(W::Stats), SysSection(W::Night)]].concat());
+}
+
+/// The machine's popup, with so many tray icons.
+fn laid_power(tray: usize, hover: Option<Target>, sure: Option<u8>) -> Layout {
+    let (stats, snap, night) = full();
+    let tray: Vec<_> = (0..tray).map(|i| TrayIcon { px: None, title: format!("App {i}") }).collect();
+    layout(380, &View { tray: &tray, hover, sure, ..view(Popup::System, &stats, &snap, &night) }, &fonts())
+}
+
+#[test]
+fn the_power_icons_say_what_they_do_and_whether_they_ask() {
+    let names = N::POWER_ICONS.map(|i| N::POWER[i as usize].name);
+    assert_eq!(names, ["Lock", "Logout", "Reboot", "Shutdown"]);
+    assert_eq!(N::POWER_ICONS.map(|i| N::POWER[i as usize].ends), [false, true, true, true]);
+    let over = Some(Target::SysPower(4));
+    assert!(!texts(&laid_power(2, None, None)).contains(&"Shutdown"));
+    assert!(texts(&laid_power(2, over, None)).contains(&"Shutdown"));
+    for tray in [0, TRAY_BESIDE, TRAY_BESIDE + 1] {
+        let asks = laid_power(tray, over, Some(4));
+        assert!(texts(&asks).contains(&"Shutdown? click again"), "whole beside {tray}: {:?}", texts(&asks));
+    }
+}
+
+#[test]
+fn many_tray_icons_have_a_row_of_their_own() {
+    let row = |l: &Layout, t| l.hits.iter().find(|h| h.target == t).unwrap().area;
+    for tray in [1, TRAY_BESIDE, TRAY_BESIDE + 1, 9] {
+        let laid = laid_power(tray, None, None);
+        let (power, icon) = (row(&laid, Target::SysPower(4)), row(&laid, Target::Tray(0)));
+        assert_eq!(power.y == icon.y, tray <= TRAY_BESIDE, "{tray}");
+        assert!(power.y < icon.y || power.x + power.w <= icon.x, "{tray}");
+    }
 }
 
 #[test]
@@ -284,8 +317,12 @@ fn popups_preview() {
     let mut fb = crate::ui::render::fb::Framebuf::new(Popup::ALL.len() as u32 * w, 420);
     fb.view().fill(0xFF_30_30_30);
     for (i, popup) in Popup::ALL.into_iter().enumerate() {
-        let hover = (popup == Popup::Sound).then_some(Target::SysMute);
-        let lay = layout(BODY_W as u32, &View { hover, tray: &tray, battery: Some(cell), ..view(popup, &stats, &snap, &night) }, &f);
+        let hover = match popup {
+            Popup::Sound => Some(Target::SysMute),
+            Popup::System => Some(Target::SysPower(4)),
+            _ => None,
+        };
+        let lay = layout(BODY_W as u32, &View { hover, sure: Some(4), tray: &tray, battery: Some(cell), ..view(popup, &stats, &snap, &night) }, &f);
         let h = panel_h(lay.content_h);
         let mut all = items(&Geom { margin_left: 0, w, h, body_w: BODY_W as u32 }, &lay, h);
         crate::ui::scene::translate_items(&mut all, i as u32 * w, 0);

@@ -14,7 +14,7 @@ const BESIDE: (i32, i32) = (150, 50);
 /// Two windows, the first one green all over, left behind on their workspace,
 /// and a yellow surface in the corner of the monitor.
 fn setup() -> (EventLoop, Vec<App>, Panel, u32, Up) {
-    let (mut server, mut apps, mut p, id) = choosing(15);
+    let (mut server, mut apps, mut p, id) = choosing(16);
     let first = &mut apps[0];
     let buffer = first.c.painted(first.s.graphics, SCREEN, GREEN);
     first.c.attach(first.window.surface, Some(buffer));
@@ -74,6 +74,42 @@ fn a_window_is_shown_in_its_place_from_the_surfaces_commit_until_another_list() 
     list(&mut p, id, up.surface, &[]);
     commit(&mut server, &mut p, up);
     assert_eq!(at(&mut server, MIDDLE), YELLOW);
+}
+
+/// The shell goes to a window as its picture is pressed, the button still
+/// down.
+#[test]
+fn a_press_on_a_picture_brings_the_pointer_to_the_window() {
+    let (mut server, mut apps, mut p, id, _) = shown();
+    let left = |pressed| {
+        let code = 0x110;
+        Input::Backend(Event::Button { code, pressed })
+    };
+    let (x, y) = MIDDLE;
+    server.input(Input::Backend(Event::Pointer { x, y }));
+    server.input(left(true));
+    p.c.send(|out| req::go_to_window(out, id, 1));
+    p.c.roundtrip(&mut server);
+    let entered = |app: &mut App, server: &mut EventLoop| {
+        app.c.roundtrip(server);
+        let on = |s: &Seen| matches!(s, Seen::Pointed { .. });
+        app.c.seen.iter().any(on)
+    };
+    apps[0].c.seen.clear();
+    assert!(
+        !entered(&mut apps[0], &mut server),
+        "the shell has the button"
+    );
+    server.input(left(false));
+    let layout = server.desktop().layout();
+    let rest = layout.resting(layout.focus().unwrap()).unwrap();
+    let middle = Point {
+        x: rest.loc.x + rest.size.w / 2,
+        y: rest.loc.y + rest.size.h / 2,
+    };
+    assert_eq!(server.desktop().pointer(), Some(middle));
+    assert!(entered(&mut apps[0], &mut server));
+    assert!(!entered(&mut apps[1], &mut server));
 }
 
 #[test]

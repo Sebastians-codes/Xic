@@ -4,7 +4,7 @@
     xic's own protocol, between xic and its shell (xiq). Not a standard.
   </copyright>
 
-  <interface name="xic_shell_v1" version="15">
+  <interface name="xic_shell_v1" version="16">
     <description summary="what xic's shell sees of it, and asks of it">
       Offered only to programs xic starts itself. Binding it is answered with
       the whole state: every workspace, every window, the focused output, then
@@ -211,6 +211,16 @@
       <arg name="y" type="int"/>
       <arg name="width" type="int"/>
       <arg name="height" type="int"/>
+    </request>
+
+    <request name="go_to_window" since="16">
+      <description summary="bring a window to the user, and the pointer to it">
+        As focus_window, and the pointer goes to the middle of the window, as
+        after a key: for one the user picked. Not for one they pass on the way
+        to another, as with the wheel, whose next turn is to be heard where the
+        pointer is.
+      </description>
+      <arg name="window" type="uint"/>
     </request>
 
     <event name="workspace">
