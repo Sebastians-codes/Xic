@@ -702,6 +702,11 @@ single one, and its title over it. A minimized window's own icon has that one.
 - Environment for children: `XDG_CURRENT_DESKTOP=xic:GNOME` (keyring for
   Electron apps), `QT_QPA_PLATFORMTHEME=kde`, `TERMINAL=hyq`,
   `QT_WAYLAND_DISABLE_WINDOWDECORATION=1`.
+- From a login screen (`install.sh` puts xic there) or by hand the session
+  starts unlocked, the password being given already, and leads back there when
+  xic ends, failed or not. The login screen's PAM opens gnome-keyring or KDE's
+  wallet; the wallet still waits to be told of the session, which Plasma does
+  for its own only, so xic's session does it (`/usr/lib/pam_kwallet_init`).
 - Autostart: `xiq lock --boot` when tty1 autologin is set up (the lock is
   the login screen), then `xiq` (the bar). xic starts it again when it ends,
   with a new connection, 0.1 s later the first time.

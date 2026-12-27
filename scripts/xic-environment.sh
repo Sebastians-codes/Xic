@@ -4,6 +4,8 @@
 #          user manager and D-Bus activation where the session's display is,
 #          and starts xic-session.target, which brings
 #          graphical-session.target, the polkit agent and the XDG autostarts.
+#          KDE's wallet, which the login screen has opened with the password,
+#          waits to be told of the session, and only Plasma does it by itself.
 #   end    run by xic-session.sh after xic ended: stops all of that.
 # A nested xic (XIC_NESTED) leaves the host's session alone; with
 # XIC_NESTED_BUS=1, saying its D-Bus session bus is its own (dbus-run-session),
@@ -11,6 +13,7 @@
 #   XIC_READY_MARK=FILE  written before the session is told: `end` is due
 #   XIC_LIVE=FILE        there while xic runs; `ready` locks it, and goes no
 #                        further once it is gone
+#   XIC_WALLET=PROGRAM   what tells the wallet, default kwallet-pam's
 set -u
 state=${XDG_STATE_HOME:-$HOME/.local/state}/xic
 mkdir -p "$state"
@@ -51,6 +54,10 @@ ready)
     # shellcheck disable=SC2086
     dbus-update-activation-environment --systemd $names
     live || exit 0
+    wallet=${XIC_WALLET:-/usr/lib/pam_kwallet_init}
+    if [ -n "${PAM_KWALLET5_LOGIN:-}" ] && [ -x "$wallet" ]; then
+        "$wallet" 9<&- &
+    fi
     # Not waited for, so that the lock is soon free; `end` replaces the job.
     systemctl --user start --no-block xic-session.target
     ;;

@@ -688,6 +688,14 @@ xiq is missing, whenever xic ends with an error or is killed, and after any end
 within 10 s (a switch picked on the boot lock excepted); only a clean quit after
 that ends the login. Logs are in `~/.local/state/xic/`.
 
+Everybody else has a login screen: `install.sh` writes `session/xic.desktop`,
+with the repo's path in it, to `/usr/share/wayland-sessions`, and that runs
+`scripts/xic-session.sh --unlocked`: no cover, no lock, and no niri after a
+failure. Without `--unlocked` the script stays the laptop's, locked: a login
+that asks for no password must never get the other by leaving something out.
+SDDM takes an entry's `Exec` apart at every space, whatever the quotes, and
+hides one whose `TryExec` its own user cannot see, as in a home.
+
 `fedup sync` first brings this repo up to date (fast-forward only; what is here
 and not pushed stays), then builds and installs xic and xiq into `~/.local/bin`
 when the installed `--version` differs from `scripts/source-version.sh`, and gives xic
@@ -698,7 +706,8 @@ scripts or the session on the real home or login; `tests/session_sh.rs` and
 
 `install.sh` in the repo root does all of an install at once, for whoever has
 no fedup: the packages that are missing (Arch and what is made from it only),
-both programs, the links to `session/` and the PAM file. A file added there for
+both programs, the links to `session/`, the login screen's entry and the PAM
+file. A file added there for
 fedup to put in place goes into it too (`tests/install_sh.rs`), and so does the
 package of a program or library that xic or xiq newly uses, with a word on what
 it is for in `README.md`.

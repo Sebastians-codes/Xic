@@ -216,6 +216,39 @@ fn without_a_xic_or_a_xiq_to_lock_it_niri_starts() {
     }
 }
 
+/// Whoever comes from a login screen has given the password there, and that is
+/// where a failure leads back to.
+#[test]
+fn a_login_from_a_login_screen_is_not_locked_and_never_turns_into_niri() {
+    let unlocked = "xic --backend tty lock= type=wayland";
+    let ends = [
+        ("exit 0", true),
+        ("exit 3", false),
+        ("kill -KILL $$", false),
+    ];
+    for (at, (xic, well)) in ends.into_iter().enumerate() {
+        let login = Login::new(&format!("screen-{at}"), xic);
+        // What an earlier boot lock picked is nothing to it.
+        login.pick("niri\n");
+        for fail_seconds in ["0", "10"] {
+            let (ran, done) = login.start(fail_seconds, &["--unlocked"]);
+            assert_eq!((ran.last().unwrap().as_str(), done), (unlocked, well));
+        }
+    }
+    let login = Login::new("screen-without", "exit 0");
+    fs::remove_file(login.home.join(".local/bin/xic")).unwrap();
+    assert_eq!(login.start("10", &["--unlocked"]), (vec![], false));
+}
+
+/// A slip of the pen is no login without a lock.
+#[test]
+fn rejects_any_other_argument() {
+    let login = Login::new("arguments", "exit 0");
+    for wrong in [&["--unlock"][..], &["--unlocked", "x"], &["", "x"]] {
+        assert_eq!(login.start("0", wrong), (vec![], false), "{wrong:?}");
+    }
+}
+
 /// The session script starts and ends it by name; without the polkit agent no
 /// program could ask for more rights.
 #[test]
@@ -249,6 +282,6 @@ fn no_portal_is_asked_that_needs_gnomes_shell() {
     ] {
         assert_eq!(asked(interface), Some("none;"), "{interface}");
     }
-    assert_eq!(asked("Secret"), Some("gnome-keyring;"));
+    assert_eq!(asked("Secret"), Some("gnome-keyring;kwallet;"));
     assert!(!conf.contains("=gnome;"));
 }

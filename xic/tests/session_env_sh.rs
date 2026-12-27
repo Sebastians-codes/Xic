@@ -45,6 +45,34 @@ fn a_session_tells_systemd_and_the_bus_where_it_is_and_starts_its_target() {
     );
 }
 
+/// PAM has it open and waiting; Plasma tells it of its own session only.
+#[test]
+fn kdes_wallet_is_told_of_the_session_if_the_login_opened_it() {
+    let home = fresh("ready-wallet");
+    let told = home.join("told");
+    let wallet = home.join("wallet");
+    let note = format!(
+        "echo \"$WAYLAND_DISPLAY\" >{0}.new; mv {0}.new {0}",
+        told.display()
+    );
+    program(&wallet, &note);
+    let mut with = SESSION.to_vec();
+    with.push(("XIC_WALLET", wallet.to_str().unwrap()));
+    environment(&home, "ready", &with);
+    assert!(!told.exists(), "the login opened none");
+    with.push(("PAM_KWALLET5_LOGIN", "/run/user/1000/kwallet5.socket"));
+    environment(&home, "ready", &with);
+    // It is not waited for: its output is the log's.
+    let start = std::time::Instant::now();
+    while !told.exists() && start.elapsed().as_secs() < 5 {
+        std::thread::yield_now();
+    }
+    assert_eq!(fs::read_to_string(told).unwrap(), "wayland-1\n");
+    // Nor is one that is not installed a failure.
+    fs::remove_file(&wallet).unwrap();
+    environment(&home, "ready", &with);
+}
+
 #[test]
 fn what_is_not_set_is_not_passed_on() {
     let home = fresh("ready-no-x");

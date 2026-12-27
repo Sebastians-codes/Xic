@@ -82,17 +82,24 @@ impl Login {
 
     /// Logs in; what was run, in order.
     pub fn log_in(&self, fail_seconds: &str) -> Vec<String> {
+        self.start(fail_seconds, &[]).0
+    }
+
+    /// The session script with these arguments; what was run, in order, and
+    /// whether it ended well.
+    pub fn start(&self, fail_seconds: &str, arguments: &[&str]) -> (Vec<String>, bool) {
         let path = format!("{}:/usr/bin:/bin", self.home.join("stubs").display());
         let mut command = Command::new("sh");
         command
             .arg(repo().join("scripts/xic-session.sh"))
+            .args(arguments)
             .env_clear()
             .env("HOME", &*self.home)
             .env("PATH", path)
             .env("XIC_FAIL_SECONDS", fail_seconds);
-        let _ = command.output().expect("it runs");
+        let done = said(&mut command).1;
         let ran = fs::read_to_string(self.home.join("ran")).unwrap_or_default();
-        ran.lines().map(str::to_owned).collect()
+        (ran.lines().map(str::to_owned).collect(), done)
     }
 }
 

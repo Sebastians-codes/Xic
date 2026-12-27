@@ -5,17 +5,20 @@
 #   sh install.sh --no-packages      without looking at what else is installed
 # It has pacman install what is missing of what the two need, builds what is not
 # installed yet into ~/.local/bin, links the session's files (session/) into the
-# home, and gives the lock screen its PAM service. It asks nothing but sudo's
-# password, for three things only: the packages, that service, and CAP_SYS_NICE
-# for xic. Run again it does what is left to do. Nothing that runs is touched:
+# home, gives the lock screen its PAM service and puts xic on the login screen.
+# It asks nothing but sudo's password, for four things only: the packages, that
+# service, that entry, and CAP_SYS_NICE for xic. Run again it does what is left to do. Nothing that runs is touched:
 # the next login has the new ones, and `sh scripts/xic-back.sh` puts the old
 # ones back.
 #   XIC_PAM_DIR=DIR    default /etc/pam.d
+#   XIC_LOGIN_DIR=DIR  default /usr/share/wayland-sessions
 #   XIC_SYS_DIR=DIR    default /sys
 set -eu
 repo=$(cd "$(dirname "$0")" && pwd -P)
 PATH=$HOME/.cargo/bin:$PATH
 pam=${XIC_PAM_DIR:-/etc/pam.d}/xiq-lock
+# Where every login screen looks; not all do in /usr/local.
+login=${XIC_LOGIN_DIR:-/usr/share/wayland-sessions}/xic.desktop
 sys=${XIC_SYS_DIR:-/sys}
 # Beside this repo, where hyq is cloned to if it is picked.
 hyq=$(dirname "$repo")/hyq
@@ -155,7 +158,24 @@ if [ "$(cat "$repo/pam/xiq-lock")" != "$(cat "$pam" 2>/dev/null)" ]; then
     echo "$pam: installing"
     sudo install -m 644 "$repo/pam/xiq-lock" "$pam"
 fi
-echo "Installed. The next login has them."
+
+# Login screens take what an entry runs apart at the spaces, quoted or not, and
+# hand it to a shell; % means something in an entry.
+case $repo in
+*[[:space:]\"\'\\\$\`%\*\?\[\&\|\;\<\>\(\)]*)
+    echo "xic is not put on the login screen: there is a space or a sign such as % in" \
+        "$repo. Rename the folder and run this again" >&2
+    ;;
+*)
+    entry=$(sed "s|@repo@|$repo|" "$repo/session/xic.desktop")
+    if [ "$entry" != "$(cat "$login" 2>/dev/null)" ]; then
+        echo "$login: installing"
+        echo "$entry" | sudo install -D -m 644 /dev/stdin "$login"
+    fi
+    ;;
+esac
+echo "Installed. Log out and pick xic on the login screen; the next login has what is new."
+echo "Without a login screen: sh $repo/scripts/xic-session.sh --unlocked, on a text terminal"
 
 if [ "$terminal" = hyq ] && ! have_hyq; then
     echo "hyq: building"

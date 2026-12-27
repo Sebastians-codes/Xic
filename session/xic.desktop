@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=xic
+Comment=Windows in columns on a strip that scrolls
+Exec=/bin/sh @repo@/scripts/xic-session.sh --unlocked
+Type=Application
+DesktopNames=xic;GNOME

@@ -1,6 +1,6 @@
 //! `install.sh`: everything at once, in a home of its own with stand-ins for
 //! cargo, rustup, pacman and sudo, and with folders of its own for the PAM
-//! service and for what the kernel says of the machine.
+//! service, the login screen and what the kernel says of the machine.
 
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -30,7 +30,7 @@ impl Machine {
         let home = fresh(&format!("{name}-home"));
         let files = LINKS.map(|(file, _)| format!("session/{file}"));
         let files = files.iter().map(String::as_str);
-        for file in files.chain(["install.sh", "pam/xiq-lock"]) {
+        for file in files.chain(["install.sh", "pam/xiq-lock", "session/xic.desktop"]) {
             let text = fs::read_to_string(repo().join(file)).unwrap();
             write(&root.join(file), &text);
         }
@@ -39,7 +39,7 @@ impl Machine {
         let cargo = format!(
             "[ \"$1\" = --version ] && exit 0\necho \"cargo $5\" >>{ran}\n\
              [ ! -e {home}/broken ] || exit 101\nmkdir -p \"$7/bin\"\n\
-             printf '#!/bin/sh\\necho \"%s %s\"\\n' \"$5\" \"$(sh {root}/scripts/source-version.sh \"$5\")\" >\"$7/bin/$5\"\n\
+             printf '#!/bin/sh\\necho \"%s %s\"\\n' \"$5\" \"$(sh \"{root}/scripts/source-version.sh\" \"$5\")\" >\"$7/bin/$5\"\n\
              chmod 755 \"$7/bin/$5\"",
             ran = home.join("ran").display(),
             home = home.display(),
@@ -89,6 +89,7 @@ impl Machine {
         command.env_clear();
         command.env("HOME", &*self.home).env("PATH", path);
         command.env("XIC_PAM_DIR", self.home.join("pam.d"));
+        command.env("XIC_LOGIN_DIR", self.home.join("logins"));
         command.env("XIC_SYS_DIR", self.home.join("sys"));
         said(&mut command)
     }
@@ -130,7 +131,13 @@ fn one_run_installs_everything_and_the_next_finds_nothing_to_do() {
     assert!(done, "{text}");
     assert_eq!(
         m.ran(),
-        ["cargo xiq", "cargo xic", "sudo setcap", "sudo install"]
+        [
+            "cargo xiq",
+            "cargo xic",
+            "sudo setcap",
+            "sudo install",
+            "sudo install"
+        ]
     );
     for link in LINKS {
         assert_eq!(fs::read_link(m.link(link)).unwrap(), m.ours(link.0));
@@ -140,6 +147,41 @@ fn one_run_installs_everything_and_the_next_finds_nothing_to_do() {
     let (text, done) = m.install();
     assert!(done, "{text}");
     assert!(m.ran().is_empty(), "{text}");
+}
+
+/// In a folder no login screen has made yet; and again once the repo is
+/// elsewhere, or what it says has changed.
+#[test]
+fn the_login_screen_gets_an_entry_that_starts_it_unlocked() {
+    let m = Machine::new("login-é");
+    let entry = m.home.join("logins/xic.desktop");
+    assert!(m.install().1);
+    let text = fs::read_to_string(&entry).unwrap();
+    let root = fs::canonicalize(&m.root).unwrap();
+    let script = format!("{}/scripts/xic-session.sh", root.display());
+    assert!(repo().join("scripts/xic-session.sh").exists());
+    let line = format!("Exec=/bin/sh {script} --unlocked");
+    assert!(text.lines().any(|l| l == line), "{text}");
+    // SDDM looks for that as a user who cannot see into a home.
+    assert!(!text.contains("TryExec"), "{text}");
+    write(
+        &entry,
+        "[Desktop Entry]\nExec=/bin/sh /elsewhere/xic-session.sh",
+    );
+    m.ran();
+    assert!(m.install().1);
+    assert_eq!(m.ran(), ["sudo install"]);
+    assert_eq!(fs::read_to_string(&entry).unwrap(), text);
+}
+
+/// Quotes would not help: login screens take the line apart at every space.
+#[test]
+fn a_folder_whose_name_an_entry_cannot_have_is_said_and_all_else_installed() {
+    let m = Machine::new("per%cent");
+    let (text, done) = m.install();
+    assert!(done && text.contains("Installed."), "{text}");
+    assert!(!m.home.join("logins/xic.desktop").exists());
+    assert!(m.home.join("pam.d/xiq-lock").exists());
 }
 
 #[test]

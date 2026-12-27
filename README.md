@@ -11,10 +11,9 @@ A Wayland desktop in two programs, written in Rust.
 
 > **Early days for anyone but its author.** The keyboard starts as US and
 > Swedish with Caps Lock as Escape (Settings, Keyboard has the others),
-> workspaces 6 to 10 are meant for the author's second monitor (yours
-> take them in), and there is no entry for a login screen yet. Most of what is
-> not in the settings is in `xic/src/config.rs` and `xiq/src/config.rs`: change
-> it and install again.
+> and workspaces 6 to 10 are meant for the author's second monitor (yours
+> take them in). Most of what is not in the settings is in `xic/src/config.rs`
+> and `xiq/src/config.rs`: change it and install again.
 
 ## Install and update
 
@@ -35,9 +34,11 @@ too (hyq is cloned beside this folder and built), name it:
     sh install.sh --terminal hyq
 
 Run it as yourself. It builds both programs into `~/.local/bin`, links the
-session's files into your home, and asks for sudo for three things: the
-packages, the lock screen's PAM service, and the right to raise xic's own
-priority (`CAP_SYS_NICE`). Keep the folder: the session starts from it.
+session's files into your home, and asks for sudo for four things: the
+packages, the lock screen's PAM service, xic's entry on the login screen
+(`/usr/share/wayland-sessions/xic.desktop`), and the right to raise xic's own
+priority (`CAP_SYS_NICE`). Keep the folder: the session starts from it. If you
+move it, run `sh install.sh` again.
 
 To update, run `git pull` and `sh install.sh` again; it builds only what
 changed. A session that is running is not touched, so log out and in for the new
@@ -69,12 +70,16 @@ To do without some of it, get the others yourself and run
 
 Alt then stands in for Super, which your own desktop keeps for itself.
 
-**As your session**, logged in on a text terminal (Ctrl+Alt+F3):
+**As your session**: log out, and pick xic on the login screen, where you would
+pick Plasma or GNOME (SDDM, Plasma's and GNOME's own show it). Your password
+there opens the keyring or KDE's wallet too, as it does for them.
 
-    sh scripts/xic-session.sh
+Without a login screen, log in on a text terminal (Ctrl+Alt+F3) and run
 
-It starts locked; your password unlocks it. If xic fails, niri starts instead,
-if you have it. Logs are in `~/.local/state/xic/`.
+    sh scripts/xic-session.sh --unlocked
+
+If xic fails you are back where you started it. Logs are in
+`~/.local/state/xic/`.
 
 ## Keys
 
@@ -104,7 +109,7 @@ All of them are in [xic/SPEC.md](xic/SPEC.md).
 | `xic/`, `xiq/` | the two programs, each built by itself, with its checks in `scripts/check.sh` |
 | `install.sh` | installs and updates both |
 | `scripts/` | what it is made of, the login session, the way back |
-| `session/`, `pam/` | systemd units, desktop portals, the lock screen's PAM service |
+| `session/`, `pam/` | the login screen's entry, systemd units, desktop portals, the lock screen's PAM service |
 
 Working on it: [xic/CLAUDE.md](xic/CLAUDE.md) has the rules,
 [xic/PLAN.md](xic/PLAN.md) how xic is built up and
