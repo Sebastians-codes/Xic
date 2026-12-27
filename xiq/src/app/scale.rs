@@ -83,7 +83,8 @@ impl BarMon {
             look: m["look"].as_u64().map(|l| l.min(3) as u8),
             style,
             date: m["date"].as_bool().unwrap_or(true),
-            parts: Parts::from_json(&m["parts"], style),
+            // (One that says nothing of it was kept before that icon moved.)
+            parts: Parts::from_json(&m["parts"], style).map(|p| if m["windows_by_sound"] == true { p } else { p.moved_on() }),
             size: Size::read(&m["size"]),
         }
     }
@@ -99,6 +100,7 @@ impl BarMon {
             "style": self.style,
             "date": self.date,
             "parts": self.parts.map(Parts::to_json),
+            "windows_by_sound": true,
             "size": self.size.kept(),
         })
     }
@@ -378,6 +380,14 @@ mod tests {
         let size = Size { width: 60, height: 52, zoom: 120 };
         let bar = BarMon { style: STYLE_FLOAT, date: false, parts: Some(parts), size, clock_mode: 2, ..Default::default() };
         assert_eq!(BarMon::read(&bar.kept(), &BarMon::default()), bar);
+        // The icon of tiling moves once: put back, it stays there.
+        parts.put(Part::NewWindows, Side::Left, Some(Part::Title));
+        let bar = BarMon { parts: Some(parts), ..bar };
+        let mut kept = bar.kept();
+        assert_eq!(BarMon::read(&kept, &BarMon::default()), bar);
+        kept.as_object_mut().unwrap().remove("windows_by_sound");
+        let read = BarMon::read(&kept, &BarMon::default()).arranged();
+        assert_eq!(read.of(Part::NewWindows).side, Side::Right);
         // One kept before there was anything to arrange.
         let old = BarMon::read(&serde_json::json!({"style": 1, "clock_mode": 2}), &BarMon::default());
         assert_eq!(old, BarMon { style: STYLE_FULL, clock_mode: 2, ..Default::default() });

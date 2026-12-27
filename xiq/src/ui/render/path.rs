@@ -540,6 +540,11 @@ pub enum Icon {
     Screen,
     /// A padlock.
     Lock,
+    /// A door with an arrow out of it (logging out), an arrow that goes round
+    /// (starting anew), and the sign of a switch (turning it off).
+    LogOut,
+    Restart,
+    Power,
     /// Windows beside each other, and one over another.
     Columns,
     Floating,
@@ -813,6 +818,31 @@ pub fn fill_icon(buf: &mut Buf, icon: Icon, x: f32, y: f32, s: f32, color: [u8; 
                 rect_poly(x + s * 0.67, y + s * 0.3, s * 0.11, s * 0.14),
             ]
         }
+        Icon::LogOut => {
+            let p = |a: f32, b: f32| (x + s * a, y + s * b);
+            vec![
+                // The frame, open where the arrow goes out.
+                vec![p(0.56, 0.06), p(0.56, 0.19), p(0.19, 0.19), p(0.19, 0.81), p(0.56, 0.81), p(0.56, 0.94), p(0.06, 0.94), p(0.06, 0.06)],
+                vec![p(0.34, 0.435), p(0.68, 0.435), p(0.68, 0.24), p(0.97, 0.5), p(0.68, 0.76), p(0.68, 0.565), p(0.34, 0.565)],
+            ]
+        }
+        Icon::Restart => {
+            // Nearly round, from the head on, which points on along it.
+            let (cx, cy, r, half) = (x + s * 0.5, y + s * 0.53, 0.35, 0.065);
+            let (from, to) = (-0.62, 4.1);
+            let middle = (from + to) / 2.0;
+            let band = |a: f32, b: f32| arc_band(cx, cy, s * (r - half), s * (r + half), a, b);
+            let at = |r: f32, a: f32| (cx + s * r * a.cos(), cy + s * r * a.sin());
+            let ahead = |(px, py): P, a: f32, by: f32| (px - s * by * a.sin(), py + s * by * a.cos());
+            vec![band(from, middle), band(middle, to), vec![at(r - 0.19, to), ahead(at(r, to), to, 0.3), at(r + 0.19, to)]]
+        }
+        Icon::Power => {
+            // A ring open at its top, and the stroke that stands in there.
+            let (cx, cy) = (x + s * 0.5, y + s * 0.55);
+            let (open, half) = (0.62, std::f32::consts::FRAC_PI_2);
+            let ring = |a: f32, b: f32| arc_band(cx, cy, s * 0.295, s * 0.425, a, b);
+            vec![ring(open - half, half), ring(half, 3.0 * half - open), rounded(&rect_poly(cx - s * 0.065, y + s * 0.03, s * 0.13, s * 0.48), s * 0.05)]
+        }
         Icon::Columns => vec![
             rect_poly(x, y + s * 0.1, s * 0.27, s * 0.8),
             rect_poly(x + s * 0.36, y + s * 0.1, s * 0.27, s * 0.8),
@@ -1048,7 +1078,7 @@ mod tests {
 
     #[test]
     fn icons_draw_inside_their_box() {
-        for icon in [Icon::Play, Icon::Pause, Icon::Prev, Icon::Next, Icon::Notes, Icon::Check, Icon::Bell, Icon::Bluetooth, Icon::Grip, Icon::Mark, Icon::MarkBehind] {
+        for icon in [Icon::Play, Icon::Pause, Icon::Prev, Icon::Next, Icon::Notes, Icon::Check, Icon::Bell, Icon::Bluetooth, Icon::Grip, Icon::Mark, Icon::MarkBehind, Icon::Lock, Icon::Moon, Icon::LogOut, Icon::Restart, Icon::Power] {
             let mut fb = Framebuf::new(40, 40);
             fill_icon(&mut fb.view(), icon, 10.0, 10.0, 20.0, [255, 255, 255, 255]);
             assert!(fb.count_where(|p| p != 0) > 40, "{icon:?} has ink");

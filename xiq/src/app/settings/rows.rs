@@ -85,7 +85,7 @@ impl<'a> Ctx<'a> {
             if let Some(r) = self.vr(self.x0, y, self.x1 - self.x0, 1).filter(|_| y > self.top + CARD_PAD) {
                 self.items.push(plain(r, N::track(), 0.0));
             }
-            let lit = if self.flash == Some(name.as_str()) { self.anim.peek(KEY_FLASH).unwrap_or(0.0) } else { 0.0 };
+            let lit = self.lit(&name);
             if let Some(r) = self.vr(X0 - CARD_X + 4, y, X1 - X0 + 2 * CARD_X - 8, ROW_H).filter(|_| lit > 0.0) {
                 let [red, green, blue, _] = N::accent();
                 self.items.push(plain(r, [red, green, blue, (lit * 90.0) as u8], 10.0));
@@ -115,6 +115,16 @@ impl<'a> Ctx<'a> {
         }
         self.y += GROUP_H as i32;
         self.open();
+    }
+
+    /// How much the row of that name lights up, as it was gone to.
+    pub fn lit(&self, name: &str) -> f32 {
+        if self.flash == Some(name) { self.anim.peek(KEY_FLASH).unwrap_or(0.0) } else { 0.0 }
+    }
+
+    /// All down to there the page drew itself: no card goes under it.
+    pub fn drawn_to(&mut self, end: i32) {
+        (self.y, self.top, self.from) = (end, end, self.items.len());
     }
 
     /// The end of the page: how high all of it is.
@@ -242,6 +252,12 @@ impl<'a> Ctx<'a> {
         self.labels.push((y, name.to_string(), sub.to_string()));
         let at = (y - self.first).max(0) as u32;
         self.names.push(Name { page: self.page, group: self.group.clone(), name: name.to_string(), sub: sub.to_string(), also: String::new(), at: Some(at) });
+    }
+
+    /// The name of a row that the page draws itself, for the search.
+    pub fn name(&mut self, y: i32, group: &str, name: &str, also: &str) {
+        let at = (y - self.first).max(0) as u32;
+        self.names.push(Name { page: self.page, group: group.into(), name: name.into(), sub: String::new(), also: also.into(), at: Some(at) });
     }
 
     /// Other words the last row is to be found by.

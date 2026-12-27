@@ -46,6 +46,15 @@ fn given(board: &Board, what: For, key: &str) -> (Board, Option<String>) {
     (new, was)
 }
 
+impl Xsboard {
+    /// The keys there are, each with what it does.
+    pub(in crate::app) fn keyed(&self) -> Vec<(String, String)> {
+        let pads = self.board.pads.iter().filter_map(|p| Some((p.key.clone()?, p.name.clone())));
+        let stop = self.board.stop.iter().map(|key| (key.clone(), "Stop all sounds".to_string()));
+        pads.chain(stop).filter(|_| self.board.on).collect()
+    }
+}
+
 impl AppState {
     fn board_setting(&self, name: &str) -> Option<&str> {
         let settings = self.backend.as_ref()?.settings();

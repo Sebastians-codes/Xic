@@ -73,7 +73,7 @@ shadow-strength|0.45|number 0 1 0.05
 shadow-inactive|0.25|number 0 1 0.05
 keyboard-layouts|us,se|text
 caps-lock|escape|choice escape caps ctrl super backspace none
-super-launcher|off|choice off on
+super-launcher|on|choice off on
 a-new-one|4|number 0 8 1";
 
 pub(super) fn told() -> Vec<crate::services::compositor::Setting> {
@@ -113,6 +113,7 @@ pub(super) fn view(n: usize) -> View {
         walls: std::env::var("XIQ_FOLDER").map(|typed| walls::tests::looking_at(&typed)).unwrap_or_default(),
         keyboard: keyboard::tests::state(std::env::var("XIQ_LANGUAGE").ok()),
         recording: None,
+        sounds: Vec::new(),
         xic: std::env::var_os("XIQ_XIC").map(|_| told()),
         idle: Default::default(),
         night: crate::services::nightlight::Kept { timed: true, ..Default::default() },
@@ -144,7 +145,7 @@ pub(super) fn one_monitor() -> AppState {
 
 #[test]
 fn codes_round_trip() {
-    for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::BarDate, Act::BarWidth(1), Act::BarHeight(2), Act::BarZoom(3), Act::PartShown(4), Act::PartText(5), Act::PartMove(6), Act::PartsUsual, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::DockLauncher, Act::DockHeight(4), Act::DockIcons(3), Act::DockWidth(2), Act::DockLook(4), Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::Page(2), Act::Border(3), Act::BorderWidth(6), Act::Frost(2), Act::Night, Act::NightWarmth, Act::NightHours(2, 1), Act::NightHere(1), Act::Find, Act::Found(3), Act::Close, Act::Everywhere, Act::PanelPlace(1, 2), Act::PanelOff(2), Act::PanelTry(1), Act::AppsLook(1), Act::AppsRows(2), Act::WallsLook(3), Act::Arrives(4), Act::ClipsLook(5), Act::Mirrored, Act::XicSlide(6), Act::XicColour(7, 8), Act::XicWidth(9, 1), Act::XicKey(2), Act::NightFull, Act::ScreenDrag(1), Act::ScreenPrimary, Act::ScreenScale(3), Act::ScreenWs(9), Act::ScreensReset, Act::ScreenSize(3), Act::ScreenRate(2), Act::ScreenKeep, Act::ScreenBack, Act::FolderChange, Act::FolderField, Act::FolderUp, Act::FolderUsual, Act::FolderInto(7), Act::FolderUse, Act::LanguageAdd, Act::LanguageField, Act::LanguageTake(7), Act::LanguageUp(1), Act::LanguageRemove(3), Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh, Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh, Act::Input(5, 2)] {
+    for a in [Act::Keys, Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::BarDate, Act::BarWidth(1), Act::BarHeight(2), Act::BarZoom(3), Act::PartShown(4), Act::PartText(5), Act::PartMove(6), Act::PartsUsual, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::DockLauncher, Act::DockHeight(4), Act::DockIcons(3), Act::DockWidth(2), Act::DockLook(4), Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::Page(2), Act::Border(3), Act::BorderWidth(6), Act::Frost(2), Act::Night, Act::NightWarmth, Act::NightHours(2, 1), Act::NightHere(1), Act::Find, Act::Found(3), Act::Close, Act::Everywhere, Act::PanelPlace(1, 2), Act::PanelOff(2), Act::PanelTry(1), Act::AppsLook(1), Act::AppsRows(2), Act::WallsLook(3), Act::Arrives(4), Act::ClipsLook(5), Act::Mirrored, Act::XicSlide(6), Act::XicColour(7, 8), Act::XicWidth(9, 1), Act::XicKey(2), Act::NightFull, Act::ScreenDrag(1), Act::ScreenPrimary, Act::ScreenScale(3), Act::ScreenWs(9), Act::ScreensReset, Act::ScreenSize(3), Act::ScreenRate(2), Act::ScreenKeep, Act::ScreenBack, Act::FolderChange, Act::FolderField, Act::FolderUp, Act::FolderUsual, Act::FolderInto(7), Act::FolderUse, Act::LanguageAdd, Act::LanguageField, Act::LanguageTake(7), Act::LanguageUp(1), Act::LanguageRemove(3), Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh, Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh, Act::Input(5, 2)] {
         assert_eq!(Act::from_code(a.code()), Some(a));
     }
     // Autostart stays in 50–59 and Input in 60–69.
@@ -194,7 +195,7 @@ fn everywhere(n: usize) -> [View; 3] {
 }
 
 /// All of a page at once, as if the panel were as high as that.
-fn whole(v: &View, p: u8, fonts: &FontSet) -> (Vec<Item>, Vec<Hit>, Vec<Name>) {
+pub(super) fn whole(v: &View, p: u8, fonts: &FontSet) -> (Vec<Item>, Vec<Hit>, Vec<Name>) {
     let anim = SetAnim::default();
     let m = &v.mons[v.sel];
     let mut c = Ctx::new(v, p, None, (fonts, &anim), Rect::new(SIDE_W, 100, W - SIDE_W, 9000), 0);
@@ -216,7 +217,7 @@ fn everything_fits_and_the_height_is_fixed() {
                 let at = hit.area;
                 let (l, r, top) = match hit.target {
                     Target::Setting(24 | 101, ..) => (SIDE_PAD, SIDE_W - SIDE_PAD, 0),
-                    Target::Setting(103, ..) => (SIDE_W, W - PAD, 0),
+                    Target::Setting(103 | 144, ..) => (SIDE_W, W - PAD, 0),
                     Target::Setting(0, ..) if at.y < PAD + TITLE_H => (SIDE_W + PAD + 100, W - PAD - 40, 0),
                     _ => (X0 - CARD_X, X1 + CARD_X, PAD + TITLE_H),
                 };

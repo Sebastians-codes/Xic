@@ -16,8 +16,10 @@ xic)
         xic/clip xic/layout xic/wire xic/dbus xic/pipewire xic/protocols xic/keymaps
     ;;
 xiq)
-    # xiq generates its side of xic's protocols from them.
-    set -- xiq/build.rs xiq/Cargo.toml xiq/Cargo.lock xiq/.cargo xiq/src xic/protocols
+    # xiq generates its side of xic's protocols from them, and shows its
+    # shortcuts.
+    set -- xiq/build.rs xiq/Cargo.toml xiq/Cargo.lock xiq/.cargo xiq/src xic/protocols \
+        xic/shortcuts.txt
     ;;
 *)
     echo "usage: source-version.sh xic|xiq [--paths]" >&2

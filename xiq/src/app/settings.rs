@@ -41,6 +41,7 @@ mod panels;
 mod rows;
 pub(super) mod screens;
 mod shell;
+mod shortcuts;
 mod theme;
 pub(super) mod tiles;
 pub(super) mod walls;
@@ -107,11 +108,12 @@ const PAGE_INPUT: u8 = 14;
 const PAGE_AUTOSTART: u8 = 15;
 const PAGE_SCREENS: u8 = 16;
 const PAGE_KEYBOARD: u8 = 17;
+const PAGE_SHORTCUTS: u8 = 18;
 /// What is found, in a page's place.
 const PAGE_FOUND: u8 = u8::MAX;
 
 /// The sidebar's order.
-const ORDER: [u8; 18] = [
+const ORDER: [u8; 19] = [
     PAGE_THEME,
     PAGE_BAR,
     PAGE_DOCK,
@@ -124,6 +126,7 @@ const ORDER: [u8; 18] = [
     PAGE_LOOKS,
     PAGE_GAMES,
     PAGE_KEYBOARD,
+    PAGE_SHORTCUTS,
     PAGE_XIC,
     PAGE_LAYOUT,
     PAGE_EFFECTS,
@@ -162,12 +165,18 @@ const PAGES: [Sheet; ORDER.len()] = {
         niri(Icon::Play, "Autostart", autostart::PAGE, "startup programs"),
         Sheet { on: Some("xic"), ..sheet("Screens", Icon::Screen, "Screens", screens::PAGE, "monitors display arrange primary resolution") },
         Sheet { mods: keyboard::PAGE, ..xic(Icon::Keys, "Keyboard", "language layout input keys") },
+        Sheet { mods: shortcuts::PAGE, ..xic(Icon::Bolt, "Shortcuts", "keybinds keybindings keys help hotkeys") },
     ]
 };
 
 /// The pages there are on that compositor.
 fn pages(compositor: &str) -> impl Iterator<Item = u8> + '_ {
     ORDER.into_iter().filter(move |p| PAGES[*p as usize].on.is_none_or(|on| on == compositor))
+}
+
+/// The page of its shortcuts, where that has one.
+fn keys_page(compositor: &str) -> Option<u8> {
+    pages(compositor).find(|p| matches!(*p, PAGE_SHORTCUTS | PAGE_KEYBINDS))
 }
 
 /// One monitor's settings as the panel shows them.
@@ -211,6 +220,8 @@ pub struct View {
     pub walls: walls::State,
     /// The Keyboard page's.
     pub keyboard: keyboard::State,
+    /// The soundboard's keys, each with what it plays.
+    pub sounds: Vec<(String, String)>,
     /// xic's setting whose key is being recorded.
     pub recording: Option<String>,
     pub idle: super::idle::IdlePrefs,
@@ -520,6 +531,7 @@ impl AppState {
             panels: self.panels,
             walls: self.settings_walls.clone(),
             keyboard: self.settings_keyboard.clone(),
+            sounds: self.xsboard.keyed(),
             recording: self.settings_capture.and_then(|_| self.settings_key_for.clone()),
             idle: self.idle_prefs,
             night: self.night.as_ref().map(|n| (**n).clone()).unwrap_or_default(),
@@ -569,6 +581,17 @@ impl AppState {
         let at = there.iter().position(|p| *p == self.settings_page_now()).unwrap_or(0);
         let next = if on { (at + 1).min(there.len() - 1) } else { at.saturating_sub(1) };
         self.settings_show(there[next]);
+    }
+
+    /// Shows the shortcuts, or again what was there before them; false where
+    /// there are none to show.
+    fn settings_ask_keys(&mut self) -> bool {
+        let Some(keys) = keys_page(self.backend.as_ref().map_or("", |b| b.name())) else { return false };
+        let now = self.settings_page_now();
+        let to = if now == keys { self.settings_before_keys } else { keys };
+        self.settings_before_keys = if now == keys { PAGE_THEME } else { now };
+        self.settings_show(to);
+        true
     }
 
     fn settings_page_now(&self) -> u8 {
@@ -689,6 +712,7 @@ impl AppState {
                 self.settings_show(p);
             }
             Act::Page(p) => self.settings_show(p),
+            Act::Keys => drop(self.settings_ask_keys()),
             _ => {
                 let page = self.settings_page_now();
                 if !(PAGES[page as usize].mods.press)(self, act, i, &name) {
@@ -823,6 +847,7 @@ impl AppState {
             // (A page that has a field to type in comes first.)
             k if (PAGES[self.settings_page_now() as usize].mods.key)(self, k.clone()) => {}
             Key::Text(t) if t.eq_ignore_ascii_case("q") => return self.toggle_settings(),
+            Key::Text(t) if t == "?" && self.settings_ask_keys() => {}
             Key::Text(t) if !t.trim().is_empty() => {
                 self.settings_find = find::Find { on: true, ..Default::default() };
                 self.settings_find_key(Key::Text(t));
