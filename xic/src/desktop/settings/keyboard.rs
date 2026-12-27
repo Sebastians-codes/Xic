@@ -56,13 +56,18 @@ impl Desktop {
 mod tests {
     use std::time::Duration;
 
-    use layout::Size;
+    use layout::{Action, Size};
 
     use super::super::read;
     use super::*;
     use crate::backend::Event;
     use crate::desktop::Options;
-    use crate::input::bindings::key;
+    use crate::devices::input::What;
+    use crate::input::bindings::Command;
+    use crate::input::codes::{EV_KEY, KEY_CAPSLOCK, Raw};
+    use crate::input::devices::Inputs;
+    use crate::input::keyboard::Modifiers;
+    use crate::session::Device;
 
     #[test]
     fn accepts_layouts_and_each_choice_for_caps_lock() {
@@ -104,24 +109,45 @@ mod tests {
         assert!(listed.contains("\ncaps-lock ctrl  "), "{listed}");
     }
 
+    /// Straight from the keyboard, as on hardware.
     #[test]
-    fn caps_lock_leaves_a_panel_only_while_it_is_escape() {
-        for (caps, leaves) in [(Caps::Escape, true), (Caps::Control, false)] {
+    fn caps_lock_shuts_the_overview_and_a_panel_only_while_it_is_escape() {
+        for (caps, shuts) in [(Caps::Escape, true), (Caps::Control, false)] {
             let mut desktop = Desktop::new(Options {
                 demo: 1,
                 ..Options::default()
             });
-            let send = |desktop: &mut Desktop, event| desktop.handle(event, Duration::ZERO);
-            send(&mut desktop, Event::Resized(Size { w: 1000, h: 600 }));
-            desktop.change(Change::CapsLock(caps));
+            let mut inputs = Inputs::default();
+            let keyboard = Device {
+                major: 13,
+                minor: 64,
+            };
+            inputs.add(keyboard, What::default(), None);
+            let mut events = vec![Event::Resized(Size { w: 1000, h: 600 })];
+            inputs.use_keys(Modifiers::default(), 0, caps, &mut events);
+            let mut tap = |desktop: &mut Desktop| {
+                for value in [1, 0] {
+                    let press = Raw {
+                        time: Duration::ZERO,
+                        kind: EV_KEY,
+                        code: KEY_CAPSLOCK,
+                        value,
+                    };
+                    inputs.feed(keyboard, &press, &mut events);
+                }
+                for event in events.drain(..) {
+                    desktop.handle(event, Duration::ZERO);
+                }
+            };
+            tap(&mut desktop);
+            desktop.run(Command::Layout(Action::ToggleOverview));
+            assert!(desktop.layout.overview_open());
+            tap(&mut desktop);
+            assert_eq!(desktop.layout.overview_open(), !shuts, "{caps:?}");
             desktop.toggle_recording();
             assert!(desktop.picking());
-            let press = Event::Key {
-                code: key::CAPSLOCK,
-                pressed: true,
-            };
-            send(&mut desktop, press);
-            assert_eq!(desktop.picking(), !leaves, "{caps:?}");
+            tap(&mut desktop);
+            assert_eq!(desktop.picking(), !shuts, "{caps:?}");
         }
     }
 }

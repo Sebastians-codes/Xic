@@ -245,3 +245,102 @@ fn a_touchpad_gone_mid_scroll_ends_it() {
     inputs.remove(pad, &mut out);
     assert_eq!(out, [Event::AxisStop]);
 }
+
+/// Two keyboards, and the presses and releases that come of what is done to
+/// them.
+struct Two {
+    inputs: Inputs,
+    out: Vec<Event>,
+}
+
+const FIRST: Device = Device {
+    major: 13,
+    minor: 64,
+};
+const SECOND: Device = Device {
+    major: 13,
+    minor: 65,
+};
+
+impl Two {
+    fn new() -> Self {
+        let mut inputs = Inputs::default();
+        for device in [FIRST, SECOND] {
+            inputs.add(device, What::default(), None);
+        }
+        let out = Vec::new();
+        Two { inputs, out }
+    }
+
+    fn choose(&mut self, caps: Caps) {
+        let keys = Modifiers::default();
+        self.inputs.use_keys(keys, 0, caps, &mut self.out);
+    }
+
+    fn key(&mut self, device: Device, code: u16, down: bool) -> Vec<(u32, bool)> {
+        let raw = Raw {
+            time: Duration::ZERO,
+            kind: EV_KEY,
+            code,
+            value: i32::from(down),
+        };
+        self.inputs.feed(device, &raw, &mut self.out);
+        self.told()
+    }
+
+    fn told(&mut self) -> Vec<(u32, bool)> {
+        let of = |e: Event| match e {
+            Event::Key { code, pressed } => Some((code, pressed)),
+            _ => None,
+        };
+        self.out.drain(..).filter_map(of).collect()
+    }
+}
+
+const ESCAPE: u32 = KEY_ESC as u32;
+
+#[test]
+fn caps_lock_is_told_of_as_the_key_it_was_chosen_to_be() {
+    let mut two = Two::new();
+    assert_eq!(two.key(FIRST, KEY_CAPSLOCK, true), [(ESCAPE, true)]);
+    assert_eq!(two.key(FIRST, KEY_CAPSLOCK, false), [(ESCAPE, false)]);
+    two.choose(Caps::Layout);
+    let caps = u32::from(KEY_CAPSLOCK);
+    assert_eq!(two.key(FIRST, KEY_CAPSLOCK, true), [(caps, true)]);
+    assert_eq!(two.key(FIRST, KEY_CAPSLOCK, false), [(caps, false)]);
+}
+
+#[test]
+fn escape_and_a_caps_lock_that_is_one_are_one_key_that_goes_up_with_the_last() {
+    for other in [FIRST, SECOND] {
+        let mut two = Two::new();
+        assert_eq!(two.key(FIRST, KEY_CAPSLOCK, true), [(ESCAPE, true)]);
+        assert_eq!(two.key(other, KEY_ESC, true), []);
+        assert_eq!(two.key(FIRST, KEY_CAPSLOCK, false), []);
+        assert_eq!(two.key(other, KEY_ESC, false), [(ESCAPE, false)]);
+    }
+}
+
+#[test]
+fn a_caps_lock_held_as_it_is_chosen_anew_goes_up_as_what_it_was() {
+    let mut two = Two::new();
+    two.key(FIRST, KEY_CAPSLOCK, true);
+    two.choose(Caps::Backspace);
+    assert_eq!(two.key(FIRST, KEY_CAPSLOCK, false), [(ESCAPE, false)]);
+    let backspace = u32::from(KEY_BACKSPACE);
+    assert_eq!(two.key(FIRST, KEY_CAPSLOCK, true), [(backspace, true)]);
+}
+
+#[test]
+fn a_keyboard_gone_with_both_held_lets_go_of_one_escape() {
+    for leave in [false, true] {
+        let mut two = Two::new();
+        two.key(FIRST, KEY_CAPSLOCK, true);
+        two.key(FIRST, KEY_ESC, true);
+        match leave {
+            true => two.inputs.release_all(&mut two.out),
+            false => two.inputs.remove(FIRST, &mut two.out),
+        }
+        assert_eq!(two.told(), [(ESCAPE, false)]);
+    }
+}

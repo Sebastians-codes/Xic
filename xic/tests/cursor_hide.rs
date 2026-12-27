@@ -358,21 +358,19 @@ fn leaving_fullscreen_with_the_mouse_long_at_rest_shows_it() {
     assert!(!shown(&mut server));
 }
 
+/// Caps Lock comes from the keyboard as the key it was chosen to be.
 #[test]
-fn caps_lock_hides_it_as_typing_does_only_while_it_is_escape_or_backspace() {
-    for (caps, types) in [
-        (None, true),
-        (Some("backspace"), true),
-        (Some("ctrl"), false),
-        (Some("none"), false),
+fn what_caps_lock_may_be_hides_it_as_typing_does_unless_a_modifier() {
+    let (left_control, caps_lock) = (29, 58);
+    for (code, types) in [
+        (key::ESC, true),
+        (key::BACKSPACE, true),
+        (left_control, false),
+        (caps_lock, false),
     ] {
         let mut server = drawing();
-        if let Some(caps) = caps {
-            let (key, value) = ("caps-lock".into(), caps.into());
-            server.input(Input::Set { key, value });
-        }
         point(&mut server, BARE);
-        press(&mut server, key::CAPSLOCK);
-        assert_eq!(shown(&mut server), !types, "{caps:?}");
+        press(&mut server, code);
+        assert_eq!(shown(&mut server), !types, "{code}");
     }
 }

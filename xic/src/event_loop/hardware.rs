@@ -19,6 +19,7 @@ use crate::devices::uevent::{Action, Uevent};
 use crate::input::bindings;
 use crate::input::keyboard::Modifiers;
 use crate::input::keymap;
+use crate::input::layouts::Caps;
 use crate::log::Level;
 use crate::session::Device;
 
@@ -255,7 +256,7 @@ impl EventLoop {
     pub(super) fn change_keymap(
         &mut self,
         text: &str,
-        keys: Modifiers,
+        (keys, caps): (Modifiers, Caps),
         moved: impl Fn(u32) -> u32,
     ) -> io::Result<()> {
         self.give_keymap(text)?;
@@ -263,7 +264,7 @@ impl EventLoop {
             && let Some(devices) = &mut hardware.devices
         {
             let group = moved(devices.group());
-            devices.use_keys(keys, group, &mut hardware.events);
+            devices.use_keys(keys, group, caps, &mut hardware.events);
         }
         self.pass_input(Ready::None);
         Ok(())

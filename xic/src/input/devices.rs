@@ -11,6 +11,7 @@ use layout::{Point, Rect, Size};
 use super::codes::*;
 use super::held::Held;
 use super::keyboard::{Keyboard, Modifiers, Mods};
+use super::layouts::Caps;
 use super::pointer::{Mover, Place};
 use super::touchpad::{self, Geometry, Touchpad};
 use crate::backend::Event;
@@ -37,8 +38,9 @@ struct Plugged {
     fine: [bool; 2],
     /// What is left of a fine wheel short of a step.
     rest: [i32; 2],
-    /// Keys and buttons held down on it.
-    held: Vec<u16>,
+    /// Keys and buttons held down on it, each with the one it was as it went
+    /// down: Caps Lock is what the user chose.
+    held: Vec<(u16, u16)>,
     /// It lost events: until the next report, nothing it says counts.
     dropped: bool,
     /// It lost events and has not been asked since what it holds.
@@ -51,6 +53,7 @@ struct Plugged {
 #[derive(Debug)]
 pub struct Inputs {
     keyboard: Keyboard,
+    caps: Caps,
     mouse: Mover,
     pad: Mover,
     place: Place,
@@ -67,6 +70,7 @@ impl Default for Inputs {
     fn default() -> Self {
         Inputs {
             keyboard: Keyboard::default(),
+            caps: Caps::default(),
             mouse: Mover::new(config::MOUSE_PROFILE),
             pad: Mover::new(config::TOUCHPAD_PROFILE),
             place: Place::default(),
@@ -114,31 +118,37 @@ impl Inputs {
         let Some(at) = self.plugged.iter().position(|p| p.device == device) else {
             return;
         };
-        let mut gone = self.plugged.remove(at);
-        end_touches(gone.touchpad.as_mut(), out);
-        for code in gone.held {
-            self.release(code, out);
-        }
+        self.let_go(at, out);
+        self.plugged.remove(at);
     }
 
     /// Lets go of every key and button, as when the session leaves the
     /// screen; the devices stay.
     pub fn release_all(&mut self, out: &mut Vec<Event>) {
         for at in 0..self.plugged.len() {
-            end_touches(self.plugged[at].touchpad.as_mut(), out);
-            for code in std::mem::take(&mut self.plugged[at].held) {
-                self.release(code, out);
-            }
+            self.let_go(at, out);
         }
         if self.keyboard.mods() != self.keyboard.release_all() {
             push_mods(self.keyboard.mods(), out);
         }
     }
 
-    fn release(&mut self, code: u16, out: &mut Vec<Event>) {
-        if !self.plugged.iter().any(|p| p.held.contains(&code)) {
-            self.key(code, false, out);
+    /// Lets go of all that is held on and touches one.
+    fn let_go(&mut self, at: usize, out: &mut Vec<Event>) {
+        end_touches(self.plugged[at].touchpad.as_mut(), out);
+        while !self.plugged[at].held.is_empty() {
+            let (_, is) = self.plugged[at].held.remove(0);
+            if !self.holds(is) {
+                self.key(is, false, out);
+            }
         }
+    }
+
+    /// Whether some key held down on any of them is this one.
+    fn holds(&self, is: u16) -> bool {
+        self.plugged
+            .iter()
+            .any(|p| p.held.iter().any(|h| h.1 == is))
     }
 
     /// There is one monitor, this large; the pointer stays on it.
@@ -167,9 +177,11 @@ impl Inputs {
         self.keyboard.group()
     }
 
-    /// Another keymap is in use, in its layout `group`. The modifiers are
-    /// told in any case: a client that takes a keymap forgets them.
-    pub fn use_keys(&mut self, keys: Modifiers, group: u32, out: &mut Vec<Event>) {
+    /// Another keymap is in use, in its layout `group`, and Caps Lock is this
+    /// from its next press on. The modifiers are told in any case: a client
+    /// that takes a keymap forgets them.
+    pub fn use_keys(&mut self, keys: Modifiers, group: u32, caps: Caps, out: &mut Vec<Event>) {
+        self.caps = caps;
         push_mods(self.keyboard.use_keys(keys, group), out);
     }
 
@@ -236,7 +248,7 @@ impl Inputs {
         };
         // Let go from the last pressed, each going from the list as it is.
         for i in (0..plugged.held.len()).rev() {
-            let code = self.plugged[at].held[i];
+            let (code, _) = self.plugged[at].held[i];
             if !held.has(code) {
                 self.key_of(at, code, &key(code, 0), out);
             }
@@ -255,28 +267,28 @@ impl Inputs {
             return;
         }
         let pressed = raw.value != 0;
-        if plugged.held.contains(&code) == pressed {
+        let held = plugged.held.iter().position(|h| h.0 == code);
+        if held.is_some() == pressed {
             return;
         }
-        match pressed {
-            true => plugged.held.push(code),
-            false => plugged.held.retain(|&c| c != code),
+        let is = match held {
+            Some(i) => plugged.held.remove(i).1,
+            None => self.caps.stands_for(code),
+        };
+        // Held by another key or on another device too: only the first press
+        // and the last release count.
+        let held = self.holds(is);
+        if pressed {
+            self.plugged[at].held.push((code, is));
         }
-        // Held on another device too: only the first press and the last
-        // release count.
-        if self
-            .plugged
-            .iter()
-            .enumerate()
-            .any(|(i, p)| i != at && p.held.contains(&code))
-        {
+        if held {
             return;
         }
-        if pressed && is_key(code) && !self.keyboard.is_modifier(u32::from(code)) {
+        if pressed && is_key(is) && !self.keyboard.is_modifier(u32::from(is)) {
             self.typed = Some(raw.time);
         }
         self.at(raw.time, out);
-        self.key(code, pressed, out);
+        self.key(is, pressed, out);
     }
 
     /// What is told next happened at `time`.

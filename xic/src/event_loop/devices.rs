@@ -15,6 +15,7 @@ use crate::input::codes::Raw;
 use crate::input::devices::Inputs;
 use crate::input::evdev::Evdev;
 use crate::input::keyboard::Modifiers;
+use crate::input::layouts::Caps;
 use crate::log::Level;
 use crate::session::Device;
 
@@ -117,9 +118,9 @@ impl Devices {
         self.inputs.group()
     }
 
-    /// Another keymap is in use, in its layout `group`.
-    pub fn use_keys(&mut self, keys: Modifiers, group: u32, out: &mut Vec<Event>) {
-        self.inputs.use_keys(keys, group, out);
+    /// Another keymap is in use, in its layout `group`, and Caps Lock is this.
+    pub fn use_keys(&mut self, keys: Modifiers, group: u32, caps: Caps, out: &mut Vec<Event>) {
+        self.inputs.use_keys(keys, group, caps, out);
     }
 
     /// Reads the devices with something to `say`, asked by their place among

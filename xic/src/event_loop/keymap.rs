@@ -95,7 +95,8 @@ impl EventLoop {
             let keys = keymap::modifiers(&text, of.layouts.count());
             let keys = keys.ok_or(io::ErrorKind::InvalidData)?;
             let before = self.keymaps.used.layouts.clone();
-            self.change_keymap(&text, keys, |group| of.layouts.stays(&before, group))
+            let stays = |group| of.layouts.stays(&before, group);
+            self.change_keymap(&text, (keys, of.caps), stays)
         });
         let error = match changed {
             Ok(()) => {

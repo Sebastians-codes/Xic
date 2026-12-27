@@ -234,6 +234,7 @@ fn a_device_that_lost_events_is_asked_what_it_holds_after_its_next_report() {
 #[test]
 fn a_key_held_as_the_keymap_changes_is_told_of_and_let_go_as_it_was_pressed() {
     use crate::input::keyboard::{Action, CONTROL, MOD4};
+    use crate::input::layouts::Caps;
     let (mut devices, mut theirs) = given();
     let mut out = Vec::new();
     theirs.write_all(&press(125, 1)).unwrap();
@@ -241,8 +242,8 @@ fn a_key_held_as_the_keymap_changes_is_told_of_and_let_go_as_it_was_pressed() {
     out.clear();
     // Now Caps Lock is Control, and the key that is down nothing.
     let mut keys = Modifiers::new(3);
-    keys.add(58, vec![vec![Action::Set(CONTROL)]]);
-    devices.use_keys(keys, 2, &mut out);
+    keys.add(29, vec![vec![Action::Set(CONTROL)]]);
+    devices.use_keys(keys, 2, Caps::Control, &mut out);
     let state = |depressed| Event::ModifierState {
         depressed,
         latched: 0,

@@ -519,7 +519,10 @@ single one, and its title over it. A minimized window's own icon has that one.
   `xkbcli` compiles when it is set, while everything goes on. If that fails or
   takes over 5 s, the keyboard stays as it was and a notification says so. The
   layout in use stays in use if it is still among them, else the first is; what
-  is held stays held, and a lock whose key is gone goes off. Both hold behind
+  is held stays held, and a lock whose key is gone goes off. Chosen to be
+  another key, Caps Lock is that key from the moment it is read: xic itself,
+  its shortcuts and every app are told of an Escape, by its key code too, and
+  with both held down it goes up with the last. Both settings hold behind
   the lock too, where the password is typed. Nested, clients have the host's
   keymap, and neither changes anything.
 - Mice are raw: flat, a device count is a logical pixel (`config::Profile`,
@@ -543,7 +546,7 @@ single one, and its title over it. A minimized window's own icon has that one.
   show what is seen. It stays while a button is held, something is dragged or a
   screenshot is picked. Over a fullscreen window and with the pointer locked or
   confined nothing is hidden: games keep their own cursor.
-  Caps Lock counts as typing while it is Escape or Backspace. As a program lets the pointer go
+  As a program lets the pointer go
   again, unlocking it or leaving fullscreen, it shows at once and for 3 s.
   A key that moves the focus brings no pointer into sight: where none was
   before it, because of typing or rest, a game's or video player's own, or a

@@ -42,12 +42,7 @@ impl Desktop {
         // A locked screen's keys are the locker's.
         let command = command.filter(|c| !self.locked || bindings::while_locked(c));
         let Some(command) = command else {
-            // Caps Lock is a modifier's key, but may be Escape.
-            let types = match code {
-                key::CAPSLOCK => self.keymap().caps.types(),
-                _ => !keyboard::is_modifier(code),
-            };
-            if types && !self.switcher.active() {
+            if !keyboard::is_modifier(code) && !self.switcher.active() {
                 self.hiding.typed();
             }
             // While choosing, only the modifiers go on: nobody has the

@@ -30,6 +30,11 @@ pub const ABS_MT_TOOL_TYPE: u16 = 0x37;
 pub const ABS_MT_TRACKING_ID: u16 = 0x39;
 pub const MT_TOOL_PALM: i32 = 2;
 
+pub const KEY_ESC: u16 = 1;
+pub const KEY_BACKSPACE: u16 = 14;
+pub const KEY_LEFTCTRL: u16 = 29;
+pub const KEY_CAPSLOCK: u16 = 58;
+pub const KEY_LEFTMETA: u16 = 125;
 pub const BTN_LEFT: u16 = 0x110;
 pub const BTN_RIGHT: u16 = 0x111;
 pub const BTN_MIDDLE: u16 = 0x112;

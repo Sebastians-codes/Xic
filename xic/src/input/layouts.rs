@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use super::bindings::key;
+use super::codes::{KEY_BACKSPACE, KEY_CAPSLOCK, KEY_ESC, KEY_LEFTCTRL, KEY_LEFTMETA};
 
 /// The most layouts xkb has in one keymap.
 pub const MOST: usize = 4;
@@ -105,14 +105,20 @@ pub enum Caps {
     Nothing,
 }
 
-/// Each with its name in the settings and xkeyboard-config's option for it.
-const CAPS: [(Caps, &str, &str); 6] = [
-    (Caps::Escape, "escape", "caps:escape"),
-    (Caps::Layout, "caps", ""),
-    (Caps::Control, "ctrl", "ctrl:nocaps"),
-    (Caps::Super, "super", "caps:super"),
-    (Caps::Backspace, "backspace", "caps:backspace"),
-    (Caps::Nothing, "none", "caps:none"),
+/// Each with its name in the settings, xkeyboard-config's option for it and
+/// the key it stands for.
+const CAPS: [(Caps, &str, &str, u16); 6] = [
+    (Caps::Escape, "escape", "caps:escape", KEY_ESC),
+    (Caps::Layout, "caps", "", KEY_CAPSLOCK),
+    (Caps::Control, "ctrl", "ctrl:nocaps", KEY_LEFTCTRL),
+    (Caps::Super, "super", "caps:super", KEY_LEFTMETA),
+    (
+        Caps::Backspace,
+        "backspace",
+        "caps:backspace",
+        KEY_BACKSPACE,
+    ),
+    (Caps::Nothing, "none", "caps:none", KEY_CAPSLOCK),
 ];
 
 impl Caps {
@@ -128,17 +134,10 @@ impl Caps {
         CAPS.iter().find(|c| c.0 == self).map_or("", |c| c.2)
     }
 
-    /// Whether pressing it writes something, or takes it back.
-    pub fn types(self) -> bool {
-        matches!(self, Caps::Escape | Caps::Backspace)
-    }
-
-    /// The key that `code` stands for: Escape for a Caps Lock that is one.
-    pub fn stands_for(self, code: u32) -> u32 {
-        match code == key::CAPSLOCK && self == Caps::Escape {
-            true => key::ESC,
-            false => code,
-        }
+    /// The key that `code` is: Escape for a Caps Lock that is one.
+    pub fn stands_for(self, code: u16) -> u16 {
+        let chosen = CAPS.iter().find(|c| c.0 == self && code == KEY_CAPSLOCK);
+        chosen.map_or(code, |c| c.3)
     }
 }
 

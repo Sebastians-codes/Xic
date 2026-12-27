@@ -55,7 +55,7 @@ fn rejects_what_is_no_layout_or_might_be_more_than_a_name() {
 
 #[test]
 fn accepts_each_name_for_caps_lock() {
-    for (caps, name, _) in CAPS {
+    for (caps, name, ..) in CAPS {
         assert_eq!(Caps::parse(name), Some(caps));
         assert_eq!(caps.name(), name);
     }
@@ -102,10 +102,19 @@ fn a_layout_keeps_its_place_by_its_name_and_else_gives_way_to_the_first() {
 }
 
 #[test]
-fn caps_lock_stands_for_escape_only_when_it_is_one() {
-    assert_eq!(Caps::Escape.stands_for(key::CAPSLOCK), key::ESC);
-    assert_eq!(Caps::Escape.stands_for(key::A), key::A);
-    for caps in [Caps::Layout, Caps::Control, Caps::Nothing] {
-        assert_eq!(caps.stands_for(key::CAPSLOCK), key::CAPSLOCK);
+fn caps_lock_stands_for_the_key_it_was_chosen_to_be_and_no_other_does() {
+    let is = [
+        (Caps::Escape, KEY_ESC),
+        (Caps::Control, KEY_LEFTCTRL),
+        (Caps::Super, KEY_LEFTMETA),
+        (Caps::Backspace, KEY_BACKSPACE),
+        (Caps::Layout, KEY_CAPSLOCK),
+        (Caps::Nothing, KEY_CAPSLOCK),
+    ];
+    for (caps, key) in is {
+        assert_eq!(caps.stands_for(KEY_CAPSLOCK), key, "{caps:?}");
+        for other in [KEY_ESC, KEY_LEFTCTRL, 30] {
+            assert_eq!(caps.stands_for(other), other, "{caps:?}");
+        }
     }
 }
