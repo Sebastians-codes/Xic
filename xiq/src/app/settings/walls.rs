@@ -117,34 +117,12 @@ pub(super) fn rows(c: &mut Ctx, v: &View) {
         c.button(c.x1 - (3 - k as u32) * (w + 8) + 8, c.mid(y), w, SEG_H, name, act);
     }
     let here = look.pictures.map_or("There is no such folder".into(), |n| format!("{} in it", pictures(n)));
-    line(c, y, (&here, if has { N::fg() } else { N::dim() }), "");
-    c.y += ROW_I;
-
+    c.line(&here, if has { N::fg() } else { N::dim() }, "");
     for (k, (name, n)) in look.there.iter().enumerate() {
-        let (y, t) = (c.y, Act::FolderInto(k as u8).target());
-        if let Some(r) = c.vr(X0 - CARD_X + 4, y, X1 - X0 + 2 * CARD_X - 8, ROW_H) {
-            if c.hover == Some(t) {
-                c.items.push(Item::Panel { rect: r, style: Style::default().bg(N::hover_tint()).radius(10.0), tag: None });
-            }
-            c.hit(r, t);
-        }
-        line(c, y, (name, N::fg()), &if *n > 0 { pictures(*n) } else { String::new() });
-        c.y += ROW_I;
+        c.entry(name, &if *n > 0 { pictures(*n) } else { String::new() }, false, Act::FolderInto(k as u8));
     }
     if look.more > 0 {
-        line(c, c.y, (&format!("and {} more: type how its name begins", look.more), N::dim()), "");
-        c.y += ROW_I;
-    }
-}
-
-/// Words on a row, and some at its end. (Not a setting's name, which the search
-/// would find.)
-fn line(c: &mut Ctx, y: i32, (words, ink): (&str, [u8; 4]), end: &str) {
-    if let Some(r) = c.vr(c.x0, y, 400, ROW_H) {
-        c.text(r, words, ink, 14.0, 0.0, HAlign::Left);
-    }
-    if let Some(r) = c.vr(c.x1 - 200, y, 200, ROW_H).filter(|_| !end.is_empty()) {
-        c.text(r, end, N::dim(), 12.0, 0.0, HAlign::Right);
+        c.line(&format!("and {} more: type how its name begins", look.more), N::dim(), "");
     }
 }
 

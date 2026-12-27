@@ -204,6 +204,15 @@ pub enum Act {
     FolderUsual,
     FolderInto(u8),
     FolderUse,
+    // ---- the languages of the keyboard (135–139) ----
+    /// Look for another one, or no longer.
+    LanguageAdd,
+    /// The field its name is typed in, and the `k`th found.
+    LanguageField,
+    LanguageTake(u8),
+    /// The `k`th chosen: one place up, and away.
+    LanguageUp(u8),
+    LanguageRemove(u8),
     // ---- Autostart page (kind bytes 50–59) ----
     /// Select entry `k` in the list.
     AsSelect(u8),
@@ -336,6 +345,11 @@ impl Act {
             Act::FolderUsual => (132, 0, 0),
             Act::FolderInto(k) => (133, k, 0),
             Act::FolderUse => (134, 0, 0),
+            Act::LanguageAdd => (135, 0, 0),
+            Act::LanguageField => (136, 0, 0),
+            Act::LanguageTake(k) => (137, k, 0),
+            Act::LanguageUp(k) => (138, k, 0),
+            Act::LanguageRemove(k) => (139, k, 0),
             Act::AsSelect(k) => (50, k, 0),
             Act::AsAdd => (51, 0, 0),
             Act::AsEdit => (52, 0, 0),
@@ -465,6 +479,11 @@ impl Act {
             132 => Act::FolderUsual,
             133 => Act::FolderInto(a),
             134 => Act::FolderUse,
+            135 => Act::LanguageAdd,
+            136 => Act::LanguageField,
+            137 => Act::LanguageTake(a),
+            138 => Act::LanguageUp(a),
+            139 => Act::LanguageRemove(a),
             _ => return None,
         })
     }

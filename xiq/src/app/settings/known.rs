@@ -42,7 +42,7 @@ type Group = (u8, &'static str, &'static [Known]);
 const PX: Unit = Unit::Of("px");
 const MS: Unit = Unit::Of("ms");
 
-const GROUPS: [Group; 11] = [
+const GROUPS: [Group; 12] = [
     (PAGE_WINDOWS, "Widths and space", &[
         number("default-width", "Width of a new window", "a share of the screen", Unit::Share, "column size"),
         row("presets", "Widths to switch between", "Mod+R goes through these", "column size presets"),
@@ -106,6 +106,9 @@ const GROUPS: [Group; 11] = [
         row("sound-key", "Key that saves the sound", "", "audio shortcut replay"),
         row("sound-microphone", "Your voice with that sound", "", "audio microphone"),
     ]),
+    (PAGE_KEYBOARD, "Keys", &[
+        Known { choices: &["Escape", "Caps Lock", "Ctrl", "Super", "Backspace", "Nothing"], ..row("caps-lock", "Caps Lock is", "", "caps-lock capslock escape control remap swap") },
+    ]),
     (PAGE_XIC, "Drawing", &[
         row("overlay", "Let the screen's hardware help", "it mixes a video or a game in by itself, which saves power", "overlay plane"),
         row("direct-scanout", "Straight to the screen", "a full-screen window skips the drawing of the rest", "direct scanout"),
@@ -114,10 +117,10 @@ const GROUPS: [Group; 11] = [
     ]),
 ];
 
-/// Those that other pages see to: the night light, the screens, and
-/// Settings → Theme with the one border, whose colours turn as xiq's do; the
+/// Those that other pages see to: the night light, the screens, the languages of
+/// the keyboard, and Settings → Theme with the one border, whose colours turn as xiq's do; the
 /// soundboard has its keys itself.
-const ELSEWHERE: [&str; 11] = ["shell-keys", "night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "modes", "primary", "workspaces"];
+const ELSEWHERE: [&str; 12] = ["shell-keys", "night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "modes", "primary", "workspaces", "keyboard-layouts"];
 
 fn elsewhere(name: &str) -> bool {
     ELSEWHERE.contains(&name) || BORDER.contains(&name) || name == FADE

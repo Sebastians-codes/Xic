@@ -242,6 +242,12 @@ for a person, on which page and under which heading; one that is missing there i
 on the Advanced page under xic's name, so a newer xic loses nothing. The control
 comes from the shape that xic tells.
 
+The Keyboard page (`settings/keyboard.rs`) has xic's `keyboard-layouts` as a
+list of languages by the names people know, from xkeyboard-config's `evdev.lst`,
+which is read as the panel opens and let go of as it closes. xic makes the
+keymap and says so itself if none comes of it. In a nested xic the page says
+that it changes nothing: the keys are then the host's.
+
 The Screens page on xic (`settings/screens.rs`) shows the screens where
 `xdg-output` says they lie. A screen that is let go stands beside the nearest
 other one, and what lost its neighbour comes along (`screens/place.rs`), so the
