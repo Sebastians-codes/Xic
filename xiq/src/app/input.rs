@@ -370,7 +370,7 @@ impl AppState {
             Kind::Cal => self.cal_ext.value(),
             Kind::Launcher => self.l_ext.value(),
             Kind::Sys => self.sys_ext.value(),
-            Kind::W(_) | Kind::Menu | Kind::Notifs | Kind::Wall | Kind::Carousel | Kind::Dock | Kind::Settings | Kind::Titles | Kind::Xlip | Kind::Xsboard => 1.0,
+            Kind::W(_) | Kind::Menu | Kind::Notifs | Kind::Wall | Kind::Carousel | Kind::Dock | Kind::Settings | Kind::Titles | Kind::Titlebars | Kind::Xlip | Kind::Xsboard => 1.0,
         } >= 0.99;
         // Before the bar has slid open too: its dot is what was aimed at.
         if left && p.kind == Kind::Bar && self.hit_at().is_some_and(|h| h.target == Target::Recording) {

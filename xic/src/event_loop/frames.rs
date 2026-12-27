@@ -11,7 +11,7 @@ use super::{Backend, EventLoop, Input};
 use crate::backend::nested::Presented;
 use crate::backend::{Event, cpu_time};
 use crate::desktop::{Desktop, OWN};
-use crate::render::scene::{Content, Element, Own, Plane, Scene};
+use crate::render::scene::{Content, Element, Own, Piece, Plane, Scene};
 use crate::server::{self, Server, frame_trace};
 
 /// Writes what monitor `number` should show into `scene`; a `capture` sees
@@ -41,9 +41,11 @@ pub(super) fn compose(
                 true => blank(rect, popups, out),
                 false => server.compose(window, rect, popups, out),
             },
-            |plane, out| match untitled && plane == Plane::Titles {
-                true => {}
-                false => server.compose_layers(plane, output, out),
+            |plane, out| match plane {
+                Plane::Titles if untitled => {}
+                Plane::Piece(Piece::Title(window))
+                    if capture && server.hidden_from_shares(window) => {}
+                _ => server.compose_layers(plane, output, out),
             },
             // Solid where it is blanked, however see-through it is.
             |window| match capture && server.hidden_from_shares(window) {

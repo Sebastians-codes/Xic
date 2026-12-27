@@ -38,6 +38,8 @@ const KEY_SINCE: u32 = 13;
 const MODES_SINCE: u32 = 14;
 /// And of minimized windows.
 const MINIMIZED_SINCE: u32 = 15;
+/// And of titlebars.
+const TITLEBAR_SINCE: u32 = 15;
 
 /// Longer titles and app ids are cut.
 const MOST_TEXT: usize = 1024;
@@ -79,6 +81,11 @@ impl Ipc {
 
     pub fn listened(&self) -> bool {
         !self.listeners.is_empty()
+    }
+
+    /// The windows listeners know of.
+    pub(super) fn told_windows(&self) -> impl Iterator<Item = &WindowInfo> {
+        self.told.windows.iter()
     }
 
     /// Whether something here changed since the last look.
@@ -291,6 +298,14 @@ fn tell_windows(
                 ev::place(
                     out, object, w.number, at.loc.x, at.loc.y, at.size.w, at.size.h,
                 )
+            })?;
+        }
+        let had = before.map_or((0, 0), |b| b.titlebar);
+        if had != w.titlebar && version >= TITLEBAR_SINCE {
+            news = true;
+            let (wide, high) = w.titlebar;
+            cx.send(object, |out| {
+                ev::titlebar(out, object, w.number, wide, high)
             })?;
         }
     }

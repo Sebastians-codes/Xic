@@ -12,7 +12,7 @@ use serde_json::{Map, Value};
 /// undo each other. Nor is the border, which is the theme's; what an earlier
 /// xiq kept of it stays in the file, unused.
 pub(super) fn ours(name: &str) -> bool {
-    !name.starts_with("night-") && !super::theme::BORDER.contains(&name) && name != super::theme::FADE
+    !name.starts_with("night-") && !super::theme::owns(name)
 }
 
 /// The saved settings, and where. With no path nothing is read or written.

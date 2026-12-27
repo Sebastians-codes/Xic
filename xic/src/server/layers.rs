@@ -3,6 +3,7 @@
 //! means for the monitor.
 
 pub mod arrange;
+mod bars;
 mod room;
 mod screen;
 
@@ -46,6 +47,8 @@ pub struct LayerSurface {
     pub mapped: bool,
     /// It has the titles of Alt+Tab's cards: shown over those alone.
     pub titles: bool,
+    /// It has what is on windows' titlebars, and is not shown itself.
+    bars: Option<bars::Sheet>,
     fence: Fence,
     /// It is the shell's bar or dock: what of it shows is kept clear.
     pub room: bool,
@@ -109,6 +112,7 @@ impl Cx<'_> {
             asked: false,
             mapped: false,
             titles: false,
+            bars: None,
             fence: Fence::No,
             room: room::takes_room(namespace),
             told: None,
@@ -248,6 +252,9 @@ impl Cx<'_> {
         };
         let anew = l.fence == Fence::No;
         self.shared.layers.titles_changes += u64::from(l.titles && anew);
+        if let Some(sheet) = &mut l.bars {
+            sheet.committed();
+        }
         let mut gone = None;
         let before = std::mem::replace(&mut l.current, l.pending);
         let mut news = before != l.pending;

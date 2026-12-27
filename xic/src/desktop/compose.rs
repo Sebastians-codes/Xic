@@ -1,11 +1,13 @@
 //! The picture of a monitor: its scene, built from the layout with what
 //! clients show.
 
+use std::cell::RefCell;
+
 use layout::Rect;
 
-use super::{Desktop, OWN};
+use super::{Desktop, Monitor, OWN};
 use crate::render::scale;
-use crate::render::scene::{self, Element, Own, Plane, Scene};
+use crate::render::scene::{self, Element, Own, Plane, Scene, Stage};
 use crate::server::WindowRef;
 
 impl Desktop {
@@ -37,7 +39,7 @@ impl Desktop {
         mut contents: impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
         mut layers: impl FnMut(Plane, &mut Vec<Element>),
         own: impl Fn(WindowRef) -> Own,
-        kept: impl FnMut(WindowRef, Rect, &mut Vec<Element>),
+        mut kept: impl FnMut(WindowRef, Rect, &mut Vec<Element>),
     ) {
         let clients = &self.clients;
         let Some(monitor) = self.monitors.get(number) else {
@@ -51,24 +53,34 @@ impl Desktop {
         // what is carried and the layers over the windows.
         // Where the preview goes: just under the overlay layer.
         let mut under = None;
+        // The windows' bars are of the shell's drawing as the layers are.
+        let shell = RefCell::new(&mut layers);
         let mut planes = |plane, out: &mut Vec<Element>| match plane {
-            Plane::Titles => self.append_overview_titles(number, out, &mut layers),
+            Plane::Titles => self.append_overview_titles(number, out, &mut *shell.borrow_mut()),
             _ => {
                 if plane == Plane::Overlay {
                     under = Some(out.len());
                 }
-                layers(plane, out);
+                (shell.borrow_mut())(plane, out);
             }
         };
         let sources = scene::Sources {
             paint: |window| self.paint(window, &own),
             contents: |window, rect, popups, out: &mut Vec<Element>| {
-                if let Some(client) = clients.of(window) {
-                    contents(client, rect, popups, out);
+                let Some(client) = clients.of(window) else {
+                    return;
+                };
+                if popups {
+                    return contents(client, self.content_in(window, rect), true, out);
                 }
+                let shows = |rect, out: &mut Vec<Element>| contents(client, rect, false, out);
+                let of_shell = &mut *shell.borrow_mut();
+                self.frame((window, client), rect, out, shows, of_shell);
             },
             layers: &mut planes,
-            kept,
+            kept: |client, rect, out: &mut Vec<Element>| {
+                self.frame_kept(client, rect, out, |rect, out| kept(client, rect, out));
+            },
             own: &own,
         };
         scene::build(scene, stage, sources);
@@ -88,5 +100,20 @@ impl Desktop {
         scale::scene(scene, monitor.window(), monitor.scale());
         self.dirty = false;
         self.held_drawn(number);
+    }
+
+    /// What monitor `monitor`'s scene is built of now.
+    pub(super) fn stage<'a>(&'a self, monitor: &'a Monitor) -> Stage<'a> {
+        Stage {
+            layout: &self.layout,
+            monitor: monitor.name(),
+            origin: monitor.origin(),
+            size: monitor.size(),
+            sight: None,
+            look: self.look_on(monitor),
+            fades: &self.fades,
+            now: self.now,
+            wallpaper: 0,
+        }
     }
 }

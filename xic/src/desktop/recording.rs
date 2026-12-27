@@ -82,7 +82,7 @@ impl Desktop {
     /// Where `window` is on its monitor, in the monitor's pixels.
     pub fn window_pixels(&self, window: WindowId) -> Option<Rect> {
         let monitor = self.monitor(self.monitor_of(window)?)?;
-        let rect = self.layout.placement(window)?.rect;
+        let (_, rect) = self.content_at(window)?;
         Some(on_monitor(rect, monitor.origin(), monitor.scale()))
     }
 

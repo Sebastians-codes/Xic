@@ -244,6 +244,7 @@ impl AppState {
             }
             self.dirty_dock();
             self.dirty_titles();
+            self.dirty_titlebars();
         }
     }
 

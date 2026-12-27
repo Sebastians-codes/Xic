@@ -30,6 +30,8 @@ pub struct Look {
     pub active_opacity: f32,
     pub inactive_opacity: f32,
     pub shadow: ShadowLook,
+    /// Of the bars over windows.
+    pub titlebar: u32,
 }
 
 /// The soft shadow around windows.
@@ -91,6 +93,7 @@ impl Default for Look {
             active_opacity: config::ACTIVE_OPACITY,
             inactive_opacity: config::INACTIVE_OPACITY,
             shadow: ShadowLook::default(),
+            titlebar: config::TITLEBAR_COLOUR,
         }
     }
 }

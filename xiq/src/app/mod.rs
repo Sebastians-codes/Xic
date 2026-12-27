@@ -79,6 +79,7 @@ mod page;
 mod files;
 mod standing;
 mod titles;
+mod titlebars;
 mod dock;
 pub use dock::more::GAMES;
 pub mod scale;
@@ -273,6 +274,7 @@ pub struct AppState {
     keys_on: Option<u32>,
     /// The windows the compositor shows as cards, whose titles we draw.
     cards: crate::services::compositor::Cards,
+    titlebars: titlebars::Titlebars,
     // ---- dock
     pub dock: dock::DockSettings,
     dock_apps: Vec<crate::launcher::desktop::App>,
@@ -661,6 +663,7 @@ impl AppState {
                     return;
                 }
                 let cards = b.cards().clone();
+                let bars = b.bar_titles().to_vec();
                 let how = match (first, b.unlocked()) {
                     (true, _) => Told::First,
                     (_, true) => Told::Unlocked,
@@ -669,6 +672,7 @@ impl AppState {
                 self.set_quiet(quiet);
                 self.set_recording(recording);
                 self.set_cards(cards);
+                self.set_bar_titles(bars);
                 self.hear_night(how);
                 // (What it has just told may be that it can be themed.)
                 self.theme_backend();
@@ -699,6 +703,7 @@ impl AppState {
                 self.set_quiet(false);
                 self.set_recording(None);
                 self.set_cards(Default::default());
+                self.set_bar_titles(Vec::new());
             }
         }
     }

@@ -6,6 +6,7 @@ mod centre;
 mod drag;
 mod floating;
 mod focus;
+mod frame;
 mod minimize;
 mod movement;
 mod open;
@@ -161,6 +162,13 @@ pub enum Action {
         window: WindowId,
         min: Size,
         max: Size,
+    },
+    /// What is around a window's own picture is this much higher than it was,
+    /// or lower: its limits go with that, and a float grows by it. It is told
+    /// its size again.
+    Reframe {
+        window: WindowId,
+        by: Logical,
     },
     /// The window goes out of sight until it is activated.
     Minimize(WindowId),
@@ -344,6 +352,7 @@ impl Layout {
             Action::DragFloating { window, rect, at } => self.drag_float(window, rect, at),
             Action::DropFloating { window, rect, at } => self.drop_dragged(window, rect, at),
             Action::Raise(window) => self.raise(window),
+            Action::Reframe { window, by } => self.reframe(window, by),
             Action::Minimize(window) => self.minimize(window),
             Action::SendToScratchpad => self.send_to_scratchpad(),
             Action::ToggleScratchpad => self.toggle_scratchpad(),

@@ -63,6 +63,7 @@ impl Desktop {
                     workspace: at as u32 + 1,
                     state: state | if focused { FOCUSED } else { 0 },
                     place: (state == FLOATING).then(|| self.place_of(window)).flatten(),
+                    titlebar: self.title_room(window).unwrap_or_default(),
                     ..WindowInfo::default()
                 });
             }

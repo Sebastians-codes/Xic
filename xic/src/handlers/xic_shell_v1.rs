@@ -68,6 +68,16 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<
             return Ok(());
         }
         Request::TitlesSurface { surface } => return cx.show_titles_on(id, surface),
+        Request::TitlebarSurface { surface } => return cx.draw_bars_on(id, surface),
+        Request::TitlebarPiece {
+            surface,
+            part,
+            window,
+            x,
+            y,
+            width,
+            height,
+        } => return cx.add_bar_piece(id, surface, (part, window), [x, y, width, height]),
     };
     cx.shared.wishes.push(Wish::Shell(wish));
     Ok(())

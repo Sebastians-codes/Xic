@@ -93,7 +93,8 @@ the M2 layout spec and the default `config.rs`.
   text), whether they are dialogs and whether they are X11's. All it names must
   hold. It sets: floating or tiled, a float's size and place, the workspace or
   monitor, fullscreen, opacity, no focus on opening, being kept from screen
-  shares, and not being remembered for the next start. Of two that set the same, the later wins.
+  shares, not being remembered for the next start, and having no titlebar. Of
+  two that set the same, the later wins.
 - Rules are looked up as a window opens, and once more for an app id or title
   that comes only after that. What is done with a window afterwards stands.
 - A float a rule gives no place is in the middle as a dialog is, and stays
@@ -268,6 +269,31 @@ the M2 layout spec and the default `config.rs`.
   to its workspace and its place there: a tile beside the neighbours it had
   and as wide, a float where it lay.
 - After a restart it is open again in that place.
+
+## Titlebars
+
+- Off as shipped (`titlebars`). On, every client's window has a bar over it, 32
+  high, in xiq's colours: its icon and title on the left, and on the right what
+  minimizes, maximizes and closes it. Without the focus they are fainter.
+- The bar is part of the window's place: a tile's client draws that much less,
+  a float is that much higher than what its client draws. The border, the
+  shadow and the round corners are the whole window's, bar and all: the bar
+  lies inside the border and has its corners. Switched while windows are open,
+  it goes for them at once.
+- Dragging the bar carries the window as `Mod` with the left button does, to a
+  monitor's edges too. A double click maximizes, as `Mod+F` has it, and so does
+  the button; on a window that is maximized both give it its size back.
+- A button acts once it is let go of with the pointer still on it. A bar too
+  narrow for all three has the one that closes alone, or none.
+- No bar: a fullscreen window, picture-in-picture, the window of `wl-copy`, and
+  any a rule leaves without. Apps are asked to draw no title bar of their own;
+  one that does all the same, as GTK's do, has both.
+- What shows a window alone is without its bar: Alt+Tab's cards, the pinned
+  preview, a screenshot, share or recording of it. A share of the screen has
+  the bar of a window kept from shares, without its title.
+- xiq draws the titles and the marks on a surface of its own which xic never
+  shows but takes the pieces from (`titlebar_surface`); the rest xic draws.
+  Without xiq the bars are plain and work.
 
 ## Dragging with the mouse
 

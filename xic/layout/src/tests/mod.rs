@@ -8,6 +8,7 @@ mod drag;
 mod effects;
 mod floating;
 mod focus;
+mod frame;
 mod fullscreen;
 mod gesture;
 mod invariants;

@@ -33,6 +33,7 @@ impl Desktop {
         (self.pointer, self.over, self.hovered) = (None, None, None);
         self.shown.forget_buttons();
         self.forget_pin_buttons();
+        self.follow_bar();
     }
 
     pub(super) fn pointer_moved(&mut self, x: i32, y: i32) {

@@ -1,6 +1,8 @@
 //! The icons and titles of Alt+Tab's cards: xic tells its shell where they
 //! go, and shows over the cards what the shell draws there.
 
+#[path = "titles/bars.rs"]
+mod bars;
 mod client;
 mod panel;
 #[path = "titles/pinned.rs"]

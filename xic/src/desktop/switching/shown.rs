@@ -155,14 +155,11 @@ impl Desktop {
             return self.hide_cards();
         };
         let size = monitor.size();
-        let layout = &self.layout;
-        let sized = |&w: &WindowId| {
-            let placed = layout.placement(w).map(|p| p.rect.size);
-            Some((w, placed.or_else(|| layout.minimized_size(w))?))
-        };
-        self.shown.sizes.clear();
-        let row = self.switcher.row().iter().filter_map(sized);
-        self.shown.sizes.extend(row);
+        let mut sizes = std::mem::take(&mut self.shown.sizes);
+        sizes.clear();
+        let row = self.switcher.row().iter();
+        sizes.extend(row.filter_map(|&w| Some((w, self.content_size(w)?))));
+        self.shown.sizes = sizes;
         let at = self.shown.sizes.iter().position(|&(w, _)| w == chosen);
         let at = at.unwrap_or(usize::MAX);
         self.shown.cards.lay_out(size, &self.shown.sizes, at);
@@ -327,7 +324,7 @@ impl Desktop {
         contents: &mut impl FnMut(WindowRef, Rect, bool, &mut Vec<Element>),
     ) -> Rect {
         let placed = self.layout.placement(window);
-        let size = placed.map_or(size, |p| p.rect.size);
+        let size = self.content_at(window).map_or(size, |(_, rect)| rect.size);
         let whole = Rect::new(0, 0, size.w, size.h);
         let from = out.len();
         match (

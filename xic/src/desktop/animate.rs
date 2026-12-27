@@ -152,6 +152,9 @@ impl Desktop {
                 let focused = self.layout.focus() == Some(window);
                 let lit = self.fades.lit(window, focused, self.now);
                 self.fades.close(window, gone, place, lit, self.now);
+                if let Some(client) = client.filter(|_| !fullscreen) {
+                    self.clients.bars.closed(client, true);
+                }
             }
             _ => self.forget(gone),
         }
@@ -159,6 +162,7 @@ impl Desktop {
 
     fn forget(&mut self, gone: Gone) {
         if let Gone::Client(window) = gone {
+            self.clients.bars.closed(window, false);
             self.order(Order::Forget(window));
         }
     }
@@ -168,6 +172,7 @@ impl Desktop {
         let mut done = Vec::new();
         self.fades.settle(self.now, &mut done);
         for window in done {
+            self.clients.bars.forgotten(window);
             self.order(Order::Forget(window));
         }
     }
@@ -221,7 +226,10 @@ impl Desktop {
         if !on {
             let mut done = Vec::new();
             self.fades.clear(&mut done);
-            done.into_iter().for_each(|w| self.order(Order::Forget(w)));
+            for window in done {
+                self.clients.bars.forgotten(window);
+                self.order(Order::Forget(window));
+            }
         }
         self.apply(layout::Action::Tune(Tune::AnimateWindows(on)));
     }

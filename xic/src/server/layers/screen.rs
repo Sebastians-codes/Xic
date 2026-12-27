@@ -20,6 +20,8 @@ pub struct Key {
     made: u64,
     /// It is shown over Alt+Tab's cards alone.
     titles: bool,
+    /// It has what is on the titlebars, and is not shown itself.
+    bars: bool,
     /// The shell's bar or dock.
     pub(super) room: bool,
 }
@@ -120,7 +122,7 @@ impl Layers {
             Plane::Overlay => layer == 3,
             // Their popups lie over every plane.
             Plane::Popups => true,
-            Plane::Drag | Plane::Titles => false,
+            Plane::Drag | Plane::Titles | Plane::Piece(_) => false,
         };
         let of = move |i: &Item<Key>| match i.key.titles {
             true => plane == Plane::Titles,
@@ -128,7 +130,12 @@ impl Layers {
         };
         // Nothing of a covered one is drawn or hit, its popups neither.
         let all = self.list.iter();
-        all.filter(move |i| self.in_sight(i) && of(i))
+        all.filter(move |i| !i.key.bars && self.in_sight(i) && of(i))
+    }
+
+    /// Those with what is on the titlebars.
+    pub(super) fn bars(&self) -> impl Iterator<Item = &Item<Key>> {
+        self.list.iter().filter(|i| i.key.bars && i.mapped)
     }
 
     /// Whether it is where the user could see it. What is not is neither
@@ -231,6 +238,7 @@ impl Server {
                         wl_surface: l.wl_surface,
                         made: l.made,
                         titles: l.titles,
+                        bars: l.bars.is_some(),
                         room: l.room,
                     },
                     wanted: l.current,
@@ -292,8 +300,10 @@ impl Server {
     /// registry name `output`; of popups and what is dragged, all there is,
     /// as they reach across monitors.
     pub fn compose_layers(&self, plane: Plane, output: u32, out: &mut Vec<Element>) {
-        if plane == Plane::Drag {
-            return self.compose_drag_icon(out);
+        match plane {
+            Plane::Drag => return self.compose_drag_icon(out),
+            Plane::Piece(piece) => return self.compose_piece(piece, output, out),
+            _ => {}
         }
         let here = |i: &&Item<Key>| plane == Plane::Popups || i.key.output == output;
         for item in self.shared.layers.on(plane).filter(here) {

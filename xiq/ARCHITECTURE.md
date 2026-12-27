@@ -449,6 +449,11 @@ that are not critical are held (`app/notifs/quiet.rs`); afterwards one card
 says how many there are and shows them. They are held in memory only: xiq
 ending loses them.
 
+Windows' titlebars are xic's, but for their titles and the marks on their
+buttons (`app/titlebars.rs`). Those are drawn on a surface for each monitor that
+is never shown: xic takes each bar's pieces from it (`titlebar_surface`).
+`xic/scripts/windows.sh` handles windows by them, with the mouse, nested.
+
 ## Configuration
 
 User configuration is Rust (`config.rs`, builder DSL + theme): type-checked,

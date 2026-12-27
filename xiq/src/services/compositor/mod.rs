@@ -152,6 +152,34 @@ pub struct CardTitle {
     pub style: Style,
 }
 
+/// What is written on a window's titlebar. Only xic leaves that to us.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BarTitle {
+    pub window: u32,
+    pub title: String,
+    pub app_id: String,
+    /// The output its workspace is on.
+    pub output: String,
+    /// How wide and high it may be, in the compositor's logical coordinates.
+    pub room: (i32, i32),
+}
+
+/// What the surface that has all titlebars' drawing is cut into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarPart {
+    /// The icon and title of a window.
+    Title(u32),
+    /// What is on the buttons.
+    Minimize,
+    Maximize,
+    /// On a window that is maximized.
+    Restore,
+    Close,
+}
+
+/// A part, and where it is on that surface.
+pub type BarPiece = (BarPart, [i32; 4]);
+
 /// How a title is written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Style {
@@ -222,6 +250,13 @@ pub trait Backend {
     }
     /// Says that this layer surface is where the cards' titles are drawn.
     fn titles_on(&self, _: &WlSurface) {}
+    /// The windows with titlebars.
+    fn bar_titles(&self) -> &[BarTitle] {
+        &[]
+    }
+    /// Says that this layer surface has what is on the titlebars, and with its
+    /// next commit these pieces of it.
+    fn bar_pieces_on(&self, _: &WlSurface, _: &[BarPiece]) {}
     /// Ask the compositor to focus a workspace (by [`Workspace::id`]).
     fn focus_workspace(&self, id: i64);
     /// Ask the compositor to focus a window (by [`Window::id`]).

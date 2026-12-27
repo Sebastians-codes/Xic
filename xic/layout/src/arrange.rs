@@ -20,6 +20,17 @@ pub struct Placement {
     pub on_screen: bool,
 }
 
+/// A window that is on screen, as `Placement` has it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sight {
+    pub window: WindowId,
+    pub rect: Rect,
+    /// Its monitor's rectangle.
+    pub screen: Rect,
+    pub floating: bool,
+    pub fullscreen: bool,
+}
+
 /// Rows share the column's height by their shares; the first ones take the
 /// leftover pixels.
 fn rows(
@@ -222,10 +233,10 @@ impl Layout {
         })
     }
 
-    /// Every window that is on screen, with where `placement` has it, its
-    /// monitor's rectangle and whether it floats, going over the windows
-    /// once. In the workspaces' order: not the order anything is drawn in.
-    pub fn each_in_sight(&self, mut each: impl FnMut(WindowId, Rect, Rect, bool)) {
+    /// Every window that is on screen, as `placement` has it, going over the
+    /// windows once. In the workspaces' order: not the order anything is drawn
+    /// in.
+    pub fn each_in_sight(&self, mut each: impl FnMut(Sight)) {
         for (index, strip) in self.workspaces.iter().enumerate() {
             let ws = WorkspaceId(index);
             if strip.floating.is_empty() && strip.columns.is_empty() {
@@ -246,13 +257,25 @@ impl Layout {
             for &window in &strip.floating {
                 let seen = |&rect: &Rect| self.float_in_sight(ws, window, rect, shown, &screen);
                 if let Some(rect) = self.float_rect(ws, window).filter(seen) {
-                    each(window, rect, screen.monitor, true);
+                    each(Sight {
+                        window,
+                        rect,
+                        screen: screen.monitor,
+                        floating: true,
+                        fullscreen: false,
+                    });
                 }
             }
             let ahead = strip.view.offset - strip.view.target;
-            each_window(&screen, strip, |window, rect, _| {
+            each_window(&screen, strip, |window, rect, fullscreen| {
                 if tile_in_sight(zoom, shown, &rect, ahead, &screen) {
-                    each(window, rect, screen.monitor, false);
+                    each(Sight {
+                        window,
+                        rect,
+                        screen: screen.monitor,
+                        floating: false,
+                        fullscreen,
+                    });
                 }
             });
         }

@@ -76,6 +76,9 @@ pub enum Change {
     ShellKeys(Vec<Shortcut>),
     /// Windows open floating, not in the strip.
     NewWindowsFloat(bool),
+    /// Windows have titlebars, on a ground of this colour.
+    Titlebars(bool),
+    TitlebarColour(u32),
     /// Windows are opened again after a restart.
     Reopen(bool),
 }

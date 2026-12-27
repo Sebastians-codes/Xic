@@ -20,7 +20,7 @@ const THRESHOLD: i32 = 4;
 /// and between one and the next.
 const SCROLL: Duration = Duration::from_millis(500);
 /// Two clicks within this time are a double click.
-const DOUBLE: Duration = Duration::from_millis(400);
+pub(super) const DOUBLE: Duration = Duration::from_millis(400);
 
 /// The window a drag is begun on, as it is then.
 #[derive(Debug, Clone, Copy)]

@@ -1,6 +1,6 @@
 //! Random action sequences with every invariant checked after each step.
 
-use crate::{Change, Dest, Opening, Place};
+use crate::{Change, Dest, Opening, Place, Sight};
 use std::time::SystemTime;
 
 use super::*;
@@ -56,11 +56,17 @@ impl Run {
     fn check_sight(&self, seed: u64, step: usize) {
         let layout = &self.layout;
         let mut once = Vec::new();
-        layout.each_in_sight(|w, rect, screen, floating| once.push((w, rect, screen, floating)));
+        layout.each_in_sight(|s| once.push(s));
         let asked = |&window: &WindowId| {
             let placed = layout.placement(window).filter(|p| p.on_screen)?;
             let screen = layout.monitor_info(placed.monitor).expect("connected").rect;
-            Some((window, placed.rect, screen, placed.floating))
+            Some(Sight {
+                window,
+                rect: placed.rect,
+                screen,
+                floating: placed.floating,
+                fullscreen: placed.fullscreen,
+            })
         };
         let asked: Vec<_> = self.windows.iter().filter_map(asked).collect();
         assert_eq!(once.len(), asked.len(), "seed {seed}, step {step}");
@@ -344,7 +350,7 @@ impl Run {
             return Action::OpenFloating { parent: None, size };
         };
         let rect = self.rect();
-        match self.rng.below(22) {
+        match self.rng.below(23) {
             0 if self.windows.len() < WINDOWS => Action::OpenFloating {
                 parent: self.window().filter(|_| self.rng.below(2) == 0),
                 size,
@@ -398,6 +404,10 @@ impl Run {
             17 => Action::ToggleScratchpad,
             18 => Action::ClientDrew { window, size },
             19 => Action::Minimize(window),
+            21 => Action::Reframe {
+                window,
+                by: [32, -32][self.rng.below(2)],
+            },
             20 => Action::Activate(window),
             _ => Action::ToggleFloating,
         }

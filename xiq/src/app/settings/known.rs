@@ -3,7 +3,7 @@
 //! is not here is shown under xic's own name on the Advanced page.
 
 use super::*;
-use crate::services::compositor::xic::theme::{BORDER, FADE};
+use crate::services::compositor::xic::theme;
 
 /// How a number is said.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,8 +42,11 @@ type Group = (u8, &'static str, &'static [Known]);
 const PX: Unit = Unit::Of("px");
 const MS: Unit = Unit::Of("ms");
 
-const GROUPS: [Group; 12] = [
+const GROUPS: [Group; 13] = [
     (PAGE_WINDOWS, "New windows", &[Known { choices: &["Tiled", "Floating"], ..row("new-windows", "A new window is", "those that are open stay as they are", "floating tiling mode float tile default") }]),
+    (PAGE_WINDOWS, "Titlebars", &[
+        row("titlebars", "A titlebar on every window", "drag it to move the window, with buttons to minimize, maximize and close", "title bar decoration header minimize maximize close button drag"),
+    ]),
     (PAGE_WINDOWS, "Widths and space", &[
         number("default-width", "Width of a new window", "a share of the screen", Unit::Share, "column size"),
         row("presets", "Widths to switch between", "Mod+R goes through these", "column size presets"),
@@ -121,7 +124,7 @@ const GROUPS: [Group; 12] = [
 const ELSEWHERE: [&str; 11] = ["shell-keys", "night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "modes", "primary", "workspaces"];
 
 fn elsewhere(name: &str) -> bool {
-    ELSEWHERE.contains(&name) || BORDER.contains(&name) || name == FADE
+    ELSEWHERE.contains(&name) || theme::owns(name)
 }
 
 /// A setting by its place in what xic told of, and what is known of it.
@@ -150,12 +153,12 @@ mod tests {
 
     #[test]
     fn a_setting_is_on_one_page_and_an_unknown_one_on_the_advanced() {
-        let mut names: Vec<&str> = GROUPS.iter().flat_map(|(_, _, all)| all.iter().map(|k| k.name)).chain(ELSEWHERE).chain(BORDER).collect();
+        let mut names: Vec<&str> = GROUPS.iter().flat_map(|(_, _, all)| all.iter().map(|k| k.name)).chain(ELSEWHERE).chain(theme::BORDER).collect();
         let all = names.len();
         names.sort();
         names.dedup();
         assert_eq!(names.len(), all);
-        let told = ["blur", "something-new", "scale", "gaps", "client-ring-width", FADE].map(|name| crate::services::compositor::Setting { name: name.into(), value: "1".into(), takes: String::new(), shape: String::new(), default: None, kept: false });
+        let told = ["blur", "something-new", "scale", "gaps", "client-ring-width", theme::FADE, theme::TITLEBAR].map(|name| crate::services::compositor::Setting { name: name.into(), value: "1".into(), takes: String::new(), shape: String::new(), default: None, kept: false });
         let rows = |page| on(page, &told).into_iter().flat_map(|(_, rows)| rows.into_iter().map(|(i, _)| i)).collect::<Vec<_>>();
         assert_eq!((rows(PAGE_LOOKS), rows(PAGE_WINDOWS), rows(PAGE_XIC), rows(PAGE_GAMES)), (vec![0], vec![3], vec![1], vec![]));
     }

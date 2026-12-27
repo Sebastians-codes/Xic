@@ -22,6 +22,7 @@
     <enum name="error">
       <entry name="invalid_action" value="0" summary="no such action"/>
       <entry name="not_a_layer" value="1" summary="the surface is no layer surface"/>
+      <entry name="invalid_piece" value="2" since="15" summary="no such piece of a titlebar"/>
     </enum>
 
     <enum name="workspace_state" bitfield="true">
@@ -134,6 +135,44 @@
         As the key for it does: while something is recorded, that ends. Else
         the game being played is recorded, or the user picks what is to be.
       </description>
+    </request>
+
+    <enum name="titlebar_part" since="15">
+      <entry name="title" value="0" summary="a window's icon and title"/>
+      <entry name="minimize" value="1" summary="the mark on the button that minimizes"/>
+      <entry name="maximize" value="2" summary="the mark on the one that maximizes"/>
+      <entry name="restore" value="3" summary="the same of a maximized window"/>
+      <entry name="close" value="4" summary="the mark on the one that closes"/>
+    </enum>
+
+    <request name="titlebar_surface" since="15">
+      <description summary="name the surface that has what is on titlebars">
+        A layer surface on which the shell draws the titles of the windows
+        told of by titlebar events, and the marks of the buttons. It is never
+        shown itself: xic draws each titlebar's ground and what lights up, and
+        over that takes the pieces of this surface that titlebar_piece says
+        are there. This begins their list anew, which takes effect with the
+        surface's next commit; a commit without one leaves the list as it is.
+        A shell makes one for each output, at its scale. A surface that is no
+        layer surface is a not_a_layer error.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+
+    <request name="titlebar_piece" since="15">
+      <description summary="say where on that surface a piece is">
+        In the surface's logical coordinates. Only a title is of a window; the
+        marks are every window's. A piece not on the surface, of an unknown
+        part or before titlebar_surface named it since its last commit is an
+        invalid_piece error.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="part" type="uint" enum="titlebar_part"/>
+      <arg name="window" type="uint" summary="the window, or 0"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
     </request>
 
     <event name="workspace">
@@ -347,6 +386,18 @@
       <arg name="height" type="int"/>
       <arg name="refresh" type="int" summary="in thousandths of a hertz"/>
       <arg name="state" type="uint" enum="mode_state"/>
+    </event>
+
+    <event name="titlebar" since="15">
+      <description summary="how much room a window's title has">
+        The window has a titlebar, and its icon and title may be this wide and
+        high in it, in logical pixels; they start at its left end. Told after
+        the window's event and again as it changes, with 0 and 0 when the
+        window has none any more.
+      </description>
+      <arg name="window" type="uint"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
     </event>
   </interface>
 </protocol>

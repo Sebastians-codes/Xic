@@ -16,9 +16,9 @@ use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 
-use super::{Backend, Cards, CompState, ScreenMode, SessionAct, Setting, Theme, WinAction};
+use super::{Backend, BarPart, BarPiece, BarTitle, Cards, CompState, ScreenMode, SessionAct, Setting, Theme, WinAction};
 use crate::app::AppState;
-use protocol::xic_shell_v1::{self, Event, XicShellV1};
+use protocol::xic_shell_v1::{self, Event, TitlebarPart, XicShellV1};
 use saved::Saved;
 
 mod model;
@@ -49,11 +49,12 @@ pub const GLOBAL: &str = "xic_shell_v1";
 /// 3 on xic tells its settings, from 5 on also what each is by default, from
 /// 6 on where Alt+Tab's titles go, from 8 on where floating windows lie, from
 /// 14 on what sizes and rates each output offers, and from 15 on which windows
-/// are minimized.
+/// are minimized or have titlebars.
 const VERSION: u32 = 15;
 /// xic can be asked to record.
 const RECORD_SINCE: u32 = 10;
 const CARDS_SINCE: u32 = 6;
+const TITLEBARS_SINCE: u32 = 15;
 const LOCK_SINCE: u32 = 2;
 const SETTINGS_SINCE: u32 = 3;
 
@@ -69,6 +70,7 @@ struct News {
     quiet: bool,
     recording: Option<Instant>,
     modes: Modes,
+    bars: Vec<BarTitle>,
 }
 
 #[derive(Default)]
@@ -115,6 +117,7 @@ impl Link {
                 quiet: model.quiet,
                 recording: model.recording,
                 modes: model.modes.clone(),
+                bars: model.bar_titles(),
             });
         }
         done
@@ -170,6 +173,7 @@ pub struct Xic {
     quiet: bool,
     recording: Option<Instant>,
     modes: Modes,
+    bars: Vec<BarTitle>,
     saved: Saved,
     /// What was asked to be set that xic has not yet been seen to hold:
     /// sent again after an unlock. It drops what it is sent from when it
@@ -190,7 +194,7 @@ impl Xic {
         *SESSION.lock().unwrap_or_else(PoisonError::into_inner) = Some((shell.clone(), link.clone()));
         let untaken = saved.all().map(|(name, value)| (name.to_string(), value.to_string())).collect();
         send_untaken(&shell, &untaken);
-        Xic { shell, link, state: CompState::default(), settings: Vec::new(), cards: Cards::default(), quiet: false, recording: None, modes: Vec::new(), saved, untaken, unlocked: false, only_moved: false }
+        Xic { shell, link, state: CompState::default(), settings: Vec::new(), cards: Cards::default(), quiet: false, recording: None, modes: Vec::new(), bars: Vec::new(), saved, untaken, unlocked: false, only_moved: false }
     }
 }
 
@@ -244,15 +248,16 @@ impl Backend for Xic {
         if unlocked {
             send_untaken(&self.shell, &self.untaken);
         }
-        let Some(News { state, settings, cards, quiet, recording, modes }) = news else {
+        let Some(News { state, settings, cards, quiet, recording, modes, bars }) = news else {
             // An unlock alone is not the news before it.
             self.only_moved = false;
             return Ok(unlocked);
         };
-        let same = settings == self.settings && cards == self.cards && quiet == self.quiet && recording == self.recording && modes == self.modes;
+        let same = settings == self.settings && cards == self.cards && quiet == self.quiet && recording == self.recording && modes == self.modes && bars == self.bars;
         let changed = state != self.state || !same;
         self.only_moved = changed && same && !unlocked && state.only_moved_from(&self.state);
         (self.state, self.settings, self.cards, self.quiet, self.recording, self.modes) = (state, settings, cards, quiet, recording, modes);
+        self.bars = bars;
         Ok(changed || unlocked)
     }
 
@@ -289,6 +294,27 @@ impl Backend for Xic {
     fn titles_on(&self, surface: &WlSurface) {
         if self.shell.version() >= CARDS_SINCE {
             self.shell.titles_surface(surface);
+        }
+    }
+
+    fn bar_titles(&self) -> &[BarTitle] {
+        &self.bars
+    }
+
+    fn bar_pieces_on(&self, surface: &WlSurface, pieces: &[BarPiece]) {
+        if self.shell.version() < TITLEBARS_SINCE {
+            return;
+        }
+        self.shell.titlebar_surface(surface);
+        for &(part, [x, y, w, h]) in pieces {
+            let (part, window) = match part {
+                BarPart::Title(window) => (TitlebarPart::Title, window),
+                BarPart::Minimize => (TitlebarPart::Minimize, 0),
+                BarPart::Maximize => (TitlebarPart::Maximize, 0),
+                BarPart::Restore => (TitlebarPart::Restore, 0),
+                BarPart::Close => (TitlebarPart::Close, 0),
+            };
+            self.shell.titlebar_piece(surface, part, window, x, y, w, h);
         }
     }
 

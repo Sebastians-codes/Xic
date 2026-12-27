@@ -10,6 +10,8 @@ pub(super) fn fonts() -> FontSet {
 const TOLD: &str = "\
 focus-follows-mouse|off|choice off on
 new-windows|tile|choice tile float
+titlebars|off|choice off on
+titlebar-colour|1c1c24|colour
 scale|1.0833|number 1 3 0.25
 gaps|8|number 0 256 2
 default-width|0.5|number 0.1 1 0.05
@@ -264,7 +266,7 @@ fn each_of_xics_settings_can_be_changed_and_put_back() {
     for (i, s) in told().iter().enumerate() {
         let i = i as u8;
         let number = s.shape.starts_with("number");
-        let of_others = ["night", "scale"].iter().any(|n| s.name.starts_with(n)) || crate::services::compositor::xic::theme::BORDER.contains(&s.name.as_str());
+        let of_others = ["night", "scale"].iter().any(|n| s.name.starts_with(n)) || crate::services::compositor::xic::theme::owns(&s.name);
         let once = usize::from(!of_others);
         if number {
             assert_eq!([has(Act::XicStep(i, 0)), has(Act::XicStep(i, 1)), has(Act::XicSlide(i)), has(Act::XicReset(i))], [once; 4], "{}", s.name);

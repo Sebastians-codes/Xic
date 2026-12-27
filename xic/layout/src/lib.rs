@@ -28,7 +28,7 @@ mod workspace;
 mod zoom;
 
 pub use actions::{Action, Change, Dest, Fill, Horizontal, Opening, Place, Vertical};
-pub use arrange::Placement;
+pub use arrange::{Placement, Sight};
 pub use column::{Column, Width};
 pub use config::{Config, Tune, WorkspaceDecl};
 pub use effects::Effect;

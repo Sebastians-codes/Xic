@@ -239,7 +239,6 @@ pub enum Seen {
         shape: String,
     },
     SetRefused(String),
-    /// What a setting is when nobody has changed it.
     /// An output whose modes follow: width, height, rate and `mode_state`.
     ShellModes(String),
     ShellMode([i32; 3], u32),
@@ -257,6 +256,7 @@ pub enum Seen {
         window: u32,
         at: (i32, i32, i32, i32),
     },
+    Titlebar(u32, (i32, i32)),
     Card {
         window: u32,
         at: (i32, i32, i32, i32),
