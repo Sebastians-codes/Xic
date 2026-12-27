@@ -49,6 +49,8 @@ app/          orchestration
   dock/       look.rs: its looks, and where everything is in each (pure);
               more.rs: what an app itself offers in its menu (its tray menu,
               Steam's games)
+  previews.rs an app's windows, small beside its icon in the dock: when they
+              come and go; previews/plan.rs: where everything is (pure)
   stand.rs    where the launcher, the picker and xlip (and the soundboard, as
               xlip) stand, and their looks
   wallpaper.rs  each monitor's wallpaper, and how the next one comes

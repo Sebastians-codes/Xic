@@ -136,6 +136,44 @@
       </description>
     </request>
 
+    <request name="pictures" since="15">
+      <description summary="begin the list of windows a surface shows small">
+        xic draws windows small on a layer surface of the shell's, as the
+        previews beside a dock. This begins that surface's list of them anew,
+        empty, and picture adds to it. The list takes effect with the
+        surface's next commit, along with what that shows, and stands until
+        another does or the surface is unmapped. A surface that is no layer
+        surface is a not_a_layer error.
+
+        The pictures lie right over the surface, under its subsurfaces, and
+        are as faint as it is. They take no input: it is the surface's.
+
+        A surface with titles of windows is to list those windows, for
+        captures leave it out while one of them is hidden from shares. It may
+        be configured again at the size it has once none is any more, and
+        stays out of them until something is committed after that is
+        acknowledged.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+
+    <request name="picture" since="15">
+      <description summary="add a window to a surface's list">
+        A live picture of the window, in its own shape and with round corners,
+        as large as the place has room for, but no larger than the window, and
+        in the middle of it. The place is from the surface's corner, in its
+        logical coordinates. Nothing is drawn of a window that is not there,
+        nor in a place without a size. More than 64 on a surface are a
+        wl_display.implementation error.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="window" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+
     <event name="workspace">
       <description summary="a workspace, or how it changed"/>
       <arg name="workspace" type="uint"/>

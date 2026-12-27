@@ -80,6 +80,7 @@ impl Desktop {
             &mut contents,
             &mut layers,
         );
+        self.draw_previews(&mut scene.elements, &mut contents);
         self.draw_cards(number, scene, &mut contents, &mut layers);
         self.frame_hold = None;
         if let Some(overlay) = &mut self.overlay {

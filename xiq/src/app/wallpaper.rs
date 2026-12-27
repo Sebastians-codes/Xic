@@ -422,6 +422,7 @@ impl AppState {
         moved |= self.step_xlip(dt);
         moved |= self.step_xsboard(dt);
         moved |= self.step_dock(dt);
+        moved |= self.step_previews(dt);
         moved |= self.step_colours(dt);
         moved
     }
@@ -432,6 +433,7 @@ impl AppState {
             || self.xlip_active()
             || self.xsboard_active()
             || self.dock_active()
+            || self.previews.active()
             || self.outs.iter().any(|o| o.wall.col_t.is_some())
     }
 

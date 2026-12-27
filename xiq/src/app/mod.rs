@@ -47,6 +47,7 @@ mod sys;
 mod password;
 mod pairing;
 mod popups;
+mod previews;
 mod fullbar;
 mod wdata;
 mod sources;
@@ -330,6 +331,8 @@ pub struct AppState {
     menu_away: Option<Instant>,
     /// A dock icon held down (click or reorder drag).
     dock_drag: Option<dock::DockDrag>,
+    /// The windows of the icon under the pointer, small beside it.
+    previews: previews::Previews,
     /// The dock icon whose menu is open.
     dock_menu_key: Option<String>,
     /// What that menu has of the app's own, and one that waits for it.
@@ -686,6 +689,7 @@ impl AppState {
                         o.drop_mut(Kind::W(W::Ws)).surf.change = Change::Full;
                     }
                     self.dirty_dock();
+                    self.dirty_previews();
                     if self.launcher.open {
                         self.launcher.set_windows(s.windows.clone());
                         self.dirty_launcher();
@@ -763,6 +767,7 @@ impl AppState {
     pub fn step(&mut self, dt: f32) -> bool {
         self.update_open();
         self.menu_away_check();
+        self.previews_check(Instant::now());
         self.asked_check(Instant::now());
         self.trial_check(Instant::now());
         self.sync_looks();

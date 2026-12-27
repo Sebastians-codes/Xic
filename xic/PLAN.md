@@ -387,7 +387,9 @@ xic/                     cargo workspace
                          buffers; hidden windows on them are `peeked` at:
                          frame callbacks, no configure; the shell is
                          told where the titles go and draws them, the
-                         scene's `Plane::Titles`);
+                         scene's `Plane::Titles`; switching/previews.rs: the
+                         same pictures on a surface of the shell's own, where
+                         it asked for them);
                          builds each monitor's scene; monitors.rs their
                          pixels, places, scales and logical sizes, settings.rs
                          the table behind `xic set` and the shell's settings.

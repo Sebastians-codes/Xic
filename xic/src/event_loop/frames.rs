@@ -15,8 +15,9 @@ use crate::render::scene::{Content, Element, Own, Plane, Scene};
 use crate::server::{self, Server, frame_trace};
 
 /// Writes what monitor `number` should show into `scene`; a `capture` sees
-/// black in place of the windows hidden from it, no titles while the shell's
-/// may have one of theirs, and a lock as if it took no time.
+/// black in place of the windows hidden from it, no titles and none of the
+/// shell's previews while those may have one of theirs, and a lock as if it
+/// took no time.
 pub(super) fn compose(
     desktop: &mut Desktop,
     server: &Server,
@@ -28,6 +29,9 @@ pub(super) fn compose(
     let changes = server.shared.layers.titles_changes;
     desktop.note_hidden_titles(changes, |window| server.hidden_from_shares(window));
     let untitled = capture && desktop.titles_kept();
+    let changes = server.shared.layers.pictures.changes;
+    desktop.note_hidden_previews(changes, |window| server.hidden_from_shares(window));
+    let unpictured = capture && desktop.previews_kept();
     let fading = server.cover_fading().filter(|_| !capture);
     let through = fading.is_some() && server.shared.lock.over_desktop();
     match server.locked() && !through {
@@ -41,9 +45,10 @@ pub(super) fn compose(
                 true => blank(rect, popups, out),
                 false => server.compose(window, rect, popups, out),
             },
-            |plane, out| match untitled && plane == Plane::Titles {
-                true => {}
-                false => server.compose_layers(plane, output, out),
+            |plane, out| match plane {
+                Plane::Titles if untitled => {}
+                _ if unpictured => server.compose_unpictured(plane, output, out),
+                _ => server.compose_layers(plane, output, out),
             },
             // Solid where it is blanked, however see-through it is.
             |window| match capture && server.hidden_from_shares(window) {
