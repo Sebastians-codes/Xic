@@ -210,8 +210,8 @@ impl Layout {
 }
 
 /// The focused column is entirely in the resting view, or as much of it as
-/// fits. Only while the pointer holds the view may it be partly out, and a
-/// fullscreen one never.
+/// fits. Only while the pointer holds the view may it be partly out, and one
+/// that is fullscreen or pinned to full width never.
 fn column_shows(screen: &Screen, ws: &Workspace, fullscreen: bool) -> bool {
     let Some((x, width)) = screen.spans(ws).nth(ws.focus) else {
         return true;
@@ -219,7 +219,7 @@ fn column_shows(screen: &Screen, ws: &Workspace, fullscreen: bool) -> bool {
     let (left, right) = (ws.view.target, ws.view.target + screen.work.size.w);
     if fullscreen {
         left == screen.fullscreen_view(x)
-    } else if ws.view.held {
+    } else if ws.view.held && !ws.focused_column().is_some_and(|c| c.pinned) {
         x < right && left < x + width
     } else {
         let narrow = width + 2 * screen.config.gaps > screen.work.size.w;

@@ -109,6 +109,19 @@ fn inv_focused_column_visible_at_rest() {
         ws.view.target += 100;
         ws.view.offset = ws.view.target;
     });
+    // Nor one pinned to full width.
+    rejects("inv_focused_column_visible", |l| {
+        let ws = &mut l.workspaces[0];
+        ws.columns[ws.focus].pinned = true;
+        ws.view.held = true;
+        let x = l.screen_of(WorkspaceId(0)).and_then(|s| {
+            let ws = &l.workspaces[0];
+            s.spans(ws).nth(ws.focus).map(|(x, _)| x)
+        });
+        let view = &mut l.workspaces[0].view;
+        view.target = (x.unwrap() - 100).max(0);
+        view.offset = view.target;
+    });
 }
 
 #[test]
