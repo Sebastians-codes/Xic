@@ -637,7 +637,7 @@ single one, and its title over it. A minimized window's own icon has that one.
 - Nothing seen through: opacity 1.0 focused and unfocused. Where set below
   that (`xic set`), ghostty, hyq, flow, Edge and Brave stay opaque.
 - Blur behind the surfaces that ask for it, as xiq's frosted bar and panel: 3 passes, offset 4,
-  noise 0.03, saturation 1.2; xiq layers blur what's really behind them.
+  noise 0.03, saturation 1.2; xiq layers blur the wallpaper (`xray-panels`).
   The blurred picture is no brighter than 42% of white (`blur-ceiling`, a
   setting; 100 lifts it): darker than 31% it is as it was, above that the
   way to white is pressed into what's left, so light text on a panel tinted
@@ -650,8 +650,9 @@ single one, and its title over it. A minimized window's own icon has that one.
   through: with blur on, all that shows through it is blurred, the wallpaper
   or what is there. One the pointer carries is left sharp. One that lets
   through by itself alone has blurred only what it asks for.
-  Layer surfaces keep the blur of what's really behind them unless
-  `xray-panels` is on; popups always do: they lie on what they belong to. The
+  Layer surfaces, so the bar, the dock and panels, blur the wallpaper alone as
+  well (`xray-panels`, on), and what's really behind them with that off; popups
+  always do the latter: they lie on what they belong to. The
   blurred wallpaper is one picture for the monitor, made again only when the
   wallpaper changes. A fullscreen window has black behind it, and what lies
   on the bottom layer (applets) is not wallpaper.
