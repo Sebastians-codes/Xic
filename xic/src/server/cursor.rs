@@ -223,6 +223,24 @@ impl Server {
         self.shared.paced = dragged;
     }
 
+    /// Our own cursor of the shape given while the pointer is on a window's
+    /// border, and the usual one again beside it. Not while a client's press
+    /// or a drag has the pointer.
+    pub fn border_cursor(&mut self, shape: Option<u32>) {
+        let free = !self.shared.paced && self.shared.seat.buttons.is_empty();
+        let cursor = shape.filter(|_| free).map(Cursor::Shape);
+        let had = std::mem::replace(&mut self.shared.on_border, cursor.is_some());
+        match cursor {
+            Some(cursor) if self.shared.cursor != cursor => {
+                self.reset_cursor();
+                self.shared.cursor = cursor;
+                self.shared.cursor_changed = true;
+            }
+            None if had && !self.shared.paced => self.reset_cursor(),
+            _ => {}
+        }
+    }
+
     /// The pointer moved to another client's surface or none: until that one
     /// says otherwise, it looks as usual.
     pub(super) fn reset_cursor(&mut self) {

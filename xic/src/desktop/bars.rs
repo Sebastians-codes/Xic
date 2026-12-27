@@ -1,4 +1,4 @@
-//! Titlebars: a bar over each client's window with its title and what
+//! Titlebars: a bar over each window whose client draws none, with its title and what
 //! minimizes, maximizes and closes it. The layout knows of none: its windows
 //! have theirs within, and what a client is told and says is of the rest.
 //! `look` draws them, `press` has what the pointer does there.
@@ -23,8 +23,10 @@ pub(super) enum Button {
 #[derive(Debug)]
 pub(super) struct Bars {
     pub on: bool,
-    /// The windows a rule leaves without one.
-    without: Vec<WindowRef>,
+    /// The windows a rule says it of, and whether they have one.
+    ruled: Vec<(WindowRef, bool)>,
+    /// Those that draw their own, which get no second one.
+    own: Vec<WindowRef>,
     /// Those that had one as they closed, while they are still drawn.
     closing: Vec<WindowRef>,
     pub(super) pointer: press::Pointer,
@@ -40,7 +42,8 @@ impl Default for Bars {
     fn default() -> Self {
         Bars {
             on: TITLEBARS,
-            without: Vec::new(),
+            ruled: Vec::new(),
+            own: Vec::new(),
             closing: Vec::new(),
             pointer: press::Pointer::default(),
         }
@@ -50,15 +53,9 @@ impl Default for Bars {
 impl Bars {
     /// How high the bar of a client's window is, 0 with none.
     pub fn high(&self, window: WindowRef) -> i32 {
-        match self.on && !self.without.contains(&window) {
-            true => TITLEBAR,
-            false => 0,
-        }
-    }
-
-    /// How high a bar a window will have that a rule says this of.
-    fn coming(&self, ruled: Option<bool>) -> i32 {
-        match self.on && ruled != Some(false) {
+        let ruled = self.ruled.iter().find(|r| r.0 == window);
+        let has = ruled.map_or_else(|| !self.own.contains(&window), |r| r.1);
+        match self.on && has {
             true => TITLEBAR,
             false => 0,
         }
@@ -66,18 +63,18 @@ impl Bars {
 
     /// What a rule says of whether a window has one, if it does.
     pub fn rule(&mut self, window: WindowRef, ruled: Option<bool>) {
-        let Some(has) = ruled else {
-            return;
-        };
-        self.without.retain(|&w| w != window);
-        if !has {
-            self.without.push(window);
+        if let Some(has) = ruled {
+            self.ruled.retain(|r| r.0 != window);
+            self.ruled.push((window, has));
         }
     }
 
-    /// What was said of it last.
-    pub fn ruled(&self, window: WindowRef) -> Option<bool> {
-        self.without.contains(&window).then_some(false)
+    /// Whether its client draws one itself.
+    pub fn owns(&mut self, window: WindowRef, own: bool) {
+        self.own.retain(|&w| w != window);
+        if own {
+            self.own.push(window);
+        }
     }
 
     /// What a client draws of its window at `rect`.
@@ -89,24 +86,13 @@ impl Bars {
         }
     }
 
-    /// The size a new tile's client draws, of what the tile takes.
-    pub fn new_tile(&self, size: Size) -> Size {
-        let rect = Rect {
-            size,
-            ..Rect::default()
-        };
-        match self.coming(None) {
-            0 => size,
-            high => beneath(rect, high).size,
-        }
-    }
-
     /// The window has closed; `drawn` says its picture is still drawn.
     pub fn closed(&mut self, window: WindowRef, drawn: bool) {
         if drawn && self.high(window) > 0 {
             self.closing.push(window);
         }
-        self.without.retain(|&w| w != window);
+        self.ruled.retain(|r| r.0 != window);
+        self.own.retain(|&w| w != window);
     }
 
     /// What a closed window's kept picture takes of the place it had, and
@@ -168,10 +154,9 @@ impl Desktop {
         }
     }
 
-    /// The same of one that opens, a rule saying this of its bar. A size of
-    /// nothing stays that.
-    pub(super) fn opening_with_bar(&self, size: Size, ruled: Option<bool>) -> Size {
-        let high = self.clients.bars.coming(ruled);
+    /// The same of one that opens. A size of nothing stays that.
+    pub(super) fn opening_with_bar(&self, size: Size, client: WindowRef) -> Size {
+        let high = self.clients.bars.high(client);
         let h = if size.h > 0 { size.h + high } else { size.h };
         Size { h, ..size }
     }
@@ -196,6 +181,15 @@ impl Desktop {
     pub(super) fn rule_bar(&mut self, client: WindowRef, ruled: Option<bool>) {
         let had = self.clients.bars.high(client);
         self.clients.bars.rule(client, ruled);
+        if let Some(window) = self.clients.window(client) {
+            self.reframed(window, had);
+        }
+    }
+
+    /// A window's client says of an open one whether it draws its own bar.
+    pub(super) fn own_bar(&mut self, client: WindowRef, own: bool) {
+        let had = self.clients.bars.high(client);
+        self.clients.bars.owns(client, own);
         if let Some(window) = self.clients.window(client) {
             self.reframed(window, had);
         }

@@ -171,7 +171,7 @@ fn accepts_new_windows_floating_at_their_own_size_until_told_to_tile() {
     float_all(&mut server, false);
     let window = open(&mut server, &mut c, s);
     assert!(is_tiled(&c, window));
-    assert_eq!(floats(&server).len(), 1);
+    assert!(floats(&server).is_empty(), "those that floated are tiled");
 }
 
 #[test]
@@ -402,6 +402,15 @@ fn accepts_the_pointer_on_what_a_float_drew_around_its_window() {
     let rect = floats(&server)[0];
     let beside = (rect.loc.x - 5, rect.loc.y + 50);
     assert_eq!(on(&mut server, &mut c, beside), Some(float.surface));
+    // Its own handles are there: a press is not xic's to resize it with.
+    let press = |pressed| {
+        let code = 0x110;
+        Input::Backend(Event::Button { code, pressed })
+    };
+    server.input(press(true));
+    on(&mut server, &mut c, (beside.0 - 40, beside.1));
+    server.input(press(false));
+    assert_eq!(floats(&server)[0], rect);
     let past = (rect.loc.x - 15, rect.loc.y + 50);
     assert_eq!(on(&mut server, &mut c, past), Some(tile.surface));
 }
@@ -420,7 +429,8 @@ fn a_new_geometry_waits_for_its_commit() {
     let rect = floats(&server)[0];
     let beside = (rect.loc.x - 5, rect.loc.y + 50);
     c.send(|out| xdg_surface::req::set_window_geometry(out, float.xdg, 10, 10, 400, 300));
-    assert_eq!(on(&mut server, &mut c, beside), Some(tile.surface));
+    // Until then the border is there, over the tile.
+    assert_eq!(on(&mut server, &mut c, beside), None);
     c.commit(float.surface);
     c.roundtrip(&mut server);
     assert_eq!(on(&mut server, &mut c, beside), Some(float.surface));

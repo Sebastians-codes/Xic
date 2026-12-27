@@ -46,7 +46,10 @@ pub fn of<'a, T>(all: &'a [T], name: impl Fn(&T) -> &str, monitor: &MonitorName)
 
 /// What a value says of each monitor, as NAME@WHAT parted by `;`; nothing of
 /// any for `auto`. `None` if it says nothing of one, or two things.
-pub(super) fn each<T>(value: &str, read: impl Fn(&str, &str) -> Option<T>) -> Option<Vec<T>> {
+pub(in crate::desktop) fn each<T>(
+    value: &str,
+    read: impl Fn(&str, &str) -> Option<T>,
+) -> Option<Vec<T>> {
     if value == AUTO {
         return Some(Vec::new());
     }
@@ -65,7 +68,7 @@ pub(super) fn each<T>(value: &str, read: impl Fn(&str, &str) -> Option<T>) -> Op
 }
 
 /// The same back; `auto` if nothing was chosen.
-pub(super) fn shown(each: impl Iterator<Item = String>) -> String {
+pub(in crate::desktop) fn shown(each: impl Iterator<Item = String>) -> String {
     let all: Vec<String> = each.collect();
     if all.is_empty() {
         return AUTO.to_owned();

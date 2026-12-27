@@ -1,6 +1,7 @@
 //! The test client's windows, and the headless screen they appear on.
 
 use layout::Size;
+use wire::proto::zxdg_decoration_manager_v1;
 use wire::proto::{Iface, wl_seat, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 use xic::backend::Event;
 use xic::event_loop::{EventLoop, Input};
@@ -69,6 +70,17 @@ impl TestClient {
         }
     }
 
+    /// The object that leaves a window's titlebar to xic, until it is asked
+    /// for something else.
+    pub fn decorated(&mut self, s: Shell, window: Window) -> u32 {
+        let id = self.new_object(Iface::ZxdgToplevelDecorationV1);
+        let (manager, toplevel) = (s.decorations, window.toplevel);
+        self.send(|out| {
+            zxdg_decoration_manager_v1::req::get_toplevel_decoration(out, manager, id, toplevel)
+        });
+        id
+    }
+
     /// The serial of the latest configure of this `xdg_surface`.
     pub fn serial(&self, xdg: u32) -> u32 {
         let found = self.seen.iter().rev().find_map(|s| match s {
@@ -83,9 +95,15 @@ impl TestClient {
         self.send(|out| xdg_surface::req::ack_configure(out, xdg, serial));
     }
 
-    /// The whole dance: initial commit, ack, attach and commit.
+    /// The whole dance: initial commit, ack, attach and commit. Its titlebar,
+    /// where windows have one, it draws itself.
     pub fn open_window(&mut self, server: &mut EventLoop, s: Shell) -> Window {
         let window = self.unmapped(s);
+        self.map(server, s, window);
+        window
+    }
+
+    pub fn map(&mut self, server: &mut EventLoop, s: Shell, window: Window) {
         self.commit(window.surface);
         self.pump(server);
         self.acknowledge(window.xdg);
@@ -93,7 +111,6 @@ impl TestClient {
         self.attach(window.surface, Some(buffer));
         self.commit(window.surface);
         self.pump(server);
-        window
     }
 
     /// The latest size and states told to a toplevel.

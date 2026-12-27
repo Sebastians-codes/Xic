@@ -7,6 +7,7 @@ pub const EV_SYN: u16 = 0x00;
 pub const EV_KEY: u16 = 0x01;
 pub const EV_REL: u16 = 0x02;
 pub const EV_ABS: u16 = 0x03;
+pub const EV_LED: u16 = 0x11;
 
 pub const SYN_REPORT: u16 = 0;
 /// The device's buffer overflowed: what it holds now is to be read anew.
@@ -29,6 +30,9 @@ pub const ABS_MT_POSITION_Y: u16 = 0x36;
 pub const ABS_MT_TOOL_TYPE: u16 = 0x37;
 pub const ABS_MT_TRACKING_ID: u16 = 0x39;
 pub const MT_TOOL_PALM: i32 = 2;
+
+pub const LED_NUML: u16 = 0x00;
+pub const LED_CAPSL: u16 = 0x01;
 
 pub const KEY_ESC: u16 = 1;
 pub const KEY_BACKSPACE: u16 = 14;

@@ -37,17 +37,19 @@ impl EventLoop {
 
     /// The float taking input at a point, and whether the point is outside
     /// its window: GTK has its resize handles there, on its shadow. A tile
-    /// gets no such room, which is its neighbours' and the gaps'.
+    /// gets no such room, which is its neighbours' and the gaps'. The border
+    /// that is ours goes before what lies beneath it, but not before those.
     fn float_at(&self, point: Point) -> Option<(Hit, bool)> {
         if self.desktop.zoomed_at(point) || self.desktop.on_bar(point) {
             return None;
         }
         let floats = self.desktop.client_floats();
         let mut shown = floats.filter(|&(_, _, on)| within(on, point));
-        shown.find_map(|(w, rect, _)| {
+        let found = shown.find_map(|(w, rect, _)| {
             let hit = self.server.hit(w, rect, false, point)?;
             Some((hit, !within(rect, point)))
-        })
+        });
+        found.filter(|&(_, around)| around || !self.desktop.on_border(point))
     }
 
     /// The popup under a point: they lie over every window.
@@ -72,15 +74,16 @@ impl EventLoop {
         }
         let layer = |plane| self.server.hit_layers(plane, point);
         let window = || {
+            if let Some((hit, _)) = self.float_at(point) {
+                return Some(hit);
+            }
             // The overview draws them elsewhere: none is under the pointer.
-            if self.desktop.zoomed_at(point) || self.desktop.on_bar(point) {
+            if self.desktop.takes(point) {
                 return None;
             }
             let shown = self.desktop.client_windows();
             let mut windows = shown.filter(|&(_, r, on)| within(r, point) && within(on, point));
-            let float = self.float_at(point).map(|(hit, _)| hit);
-            float
-                .or_else(|| windows.find_map(|(w, rect, _)| self.server.hit(w, rect, false, point)))
+            windows.find_map(|(w, rect, _)| self.server.hit(w, rect, false, point))
         };
         let over = layer(Plane::Popups)
             .or_else(|| self.popup_at(point))
@@ -96,11 +99,10 @@ impl EventLoop {
         over.or_else(|| layer(Plane::Top))
             .or_else(window)
             // What lies beneath the windows is faded out of the overview,
-            // and covered by a window's bar, which is no client's.
+            // and covered by a window's bar and border, which are no client's.
             .or_else(|| {
                 let beneath = || layer(Plane::Beneath).or_else(|| layer(Plane::Wallpaper));
-                let covered = self.desktop.zoomed_at(point) || self.desktop.on_bar(point);
-                (!covered).then(beneath)?
+                (!self.desktop.takes(point)).then(beneath)?
             })
     }
 
@@ -139,6 +141,9 @@ impl EventLoop {
         self.desktop.set_on_pin(on_pin);
         self.server.drag_cursor(drag);
         self.server.pointer_to(point.map(|p| (p.x, p.y)), hit);
+        let beside = point.filter(|_| hit.is_none());
+        let border = beside.and_then(|p| self.desktop.border_cursor(p));
+        self.server.border_cursor(border);
     }
 
     /// Has the keyboard go with the mouse onto a panel one works beside, and

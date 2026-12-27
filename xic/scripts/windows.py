@@ -12,6 +12,7 @@ import e2e  # noqa: E402
 import xlip  # noqa: E402
 
 ALT, TAB, F = 56, 15, 33
+UP, LEFT, RIGHT, DOWN = 103, 105, 106, 108
 FIRST, SECOND = e2e.COLOURS["foot"], (0x20, 0x70, 0x40)
 # xic's window on KWin's screen: left, top, right, bottom.
 SCREEN = (320, 154, 1600, 954)
@@ -76,18 +77,19 @@ class User(xlip.Xlip):
 
     def second(self):
         shade = "%02x%02x%02x" % SECOND
-        shell = ["foot", f"--override=colors-dark.background={shade}", "--title=The second one", "sleep", "60"]
+        shell = ["foot", f"--override=colors-dark.background={shade}", "--title=The second one", "sleep", "120"]
         self.other = subprocess.Popen(shell, env=self.env, stderr=subprocess.DEVNULL)
         e2e.until("the second terminal", lambda: found(e2e.screenshot(), SECOND))
 
     def usual(self):
-        """What xiq is like where nothing was chosen yet: the bar and the dock
-        keep windows clear of them, the launcher is in the middle."""
+        """What xiq is like where nothing was chosen yet: the bar and the dock,
+        as high as each other, keep windows clear of them, the launcher is in
+        the middle."""
         self.second()
         _, top, _, bottom = self.there(SECOND)
         self.shot("usual")
         above, below = top - SCREEN[1], SCREEN[3] - bottom
-        self.expect(f"windows begin {above} below the top and end {below} above the bottom", above > 30 and below > 60)
+        self.expect(f"windows begin {above} below the top and end {below} above the bottom", above > 40 and abs(above - below) <= 2)
         self.ask("launcher", "open")
         time.sleep(0.8)
         self.shot("launcher")
@@ -157,11 +159,11 @@ class User(xlip.Xlip):
         self.session.done("a button minimized one, Alt+Tab brought it back")
 
     def docked(self):
-        """One that is minimized has its own place at the dock's right end, which
-        brings it back."""
+        """One that is minimized is under its app's icon, the only one there is,
+        which brings it back."""
         middle = (SCREEN[0] + SCREEN[2]) // 2
         # The dock is in the middle, and its icons so far from its edge.
-        row = SCREEN[3] - 34
+        row = SCREEN[3] - 22
         self.point(SCREEN[0] + 40, SCREEN[1] + 300)
         time.sleep(0.6)
         self.shot("dock")
@@ -174,14 +176,14 @@ class User(xlip.Xlip):
         time.sleep(0.8)
         self.expect("it is still there", self.rest(SECOND) is None)
         self.shot("dock-minimized")
-        # Now with two in it.
-        self.point(middle + 28, row)
+        self.point(middle, row)
         time.sleep(1)
         self.shot("preview-minimized")
-        self.keys.click(middle + 28, row)
+        # Its app has the focus, by the other window: on to what is minimized.
+        self.keys.click(middle, row)
         time.sleep(0.6)
         self.there(SECOND)
-        self.session.done("a minimized window came back from its place in the dock")
+        self.session.done("a minimized window came back from its app's icon in the dock")
 
     def dragged(self):
         """To the left side, which gives it that half, and to the top."""
@@ -218,6 +220,69 @@ class User(xlip.Xlip):
         self.expect("it is of another size", (now[2] - now[0], now[3] - now[1]) == (right - left, bottom - top))
         self.session.done("a new window floated and was carried by its bar")
 
+    def placed(self):
+        """Maximized, one is dragged off again by its bar, at its own size; the
+        arrows have it on a half and all of the screen."""
+        left, top, right, bottom = self.there(SECOND)
+        own = right - left
+        self.keys.click(*self.bar(SECOND, MAXIMIZE))
+        time.sleep(0.5)
+        whole = self.there(SECOND)
+        self.expect("it is not maximized", whole[2] - whole[0] > (SCREEN[2] - SCREEN[0]) * 9 // 10)
+        x, y = self.bar(SECOND)
+        self.drag((x, y), (x + 200, y + 200), hold=0)
+        time.sleep(0.4)
+        loose = self.there(SECOND)
+        self.expect(f"it is at {loose}, not {own} wide", abs(loose[2] - loose[0] - own) <= 3 and loose[1] > whole[1] + 100)
+        self.session.done("a maximized window was dragged off by its bar")
+        middle = (SCREEN[0] + SCREEN[2]) // 2
+        for key, there in ((LEFT, lambda at: at[2] <= middle), (RIGHT, lambda at: at[0] >= middle), (UP, lambda at: at[2] - at[0] > 1000), (DOWN, lambda at: at == loose)):
+            self.keys.bind(key)
+            time.sleep(0.4)
+            at = self.there(SECOND)
+            self.expect(f"arrow {key} put it at {at}", there(at))
+        self.session.done("the arrows placed it")
+
+    def resized(self):
+        """By the border at its right, which is just beside it."""
+        left, top, right, bottom = self.there(SECOND)
+        at = (right + 5, (top + bottom) // 2)
+        self.point(*at)
+        self.shot("border")
+        self.drag(at, (at[0] + 80, at[1]), hold=0)
+        time.sleep(0.4)
+        now = self.there(SECOND)
+        self.expect(f"it went from {(left, right)} to {(now[0], now[2])}", now[0] == left and abs(now[2] - right - 80) <= 12)
+        self.session.done("a window was resized by its border")
+
+    def tiled(self):
+        """The bar's icon turns this workspace, whose floats are tiled."""
+        self.set("new-windows", "tile")
+        time.sleep(0.6)
+        first, second = self.there(FIRST), self.there(SECOND)
+        self.expect(f"they are at {first} and {second}", first[1] == second[1] and first[3] == second[3])
+        self.shot("tiled-again")
+        self.session.done("a workspace turned to tiles had its floats tiled")
+
+    def launched(self):
+        """Super alone, once that was chosen, and xic's mark on the bar."""
+        self.set("super-launcher", "on")
+        before = e2e.screenshot()
+        self.keys.tap(e2e.LOGO)
+        time.sleep(0.8)
+        self.shot("super-alone")
+        self.expect("nothing opened", self.middle(before) != self.middle(e2e.screenshot()))
+        self.keys.tap(e2e.LOGO)
+        time.sleep(0.8)
+        self.expect("it did not close", self.middle(before) == self.middle(e2e.screenshot()))
+        self.session.done("Super alone opened the launcher, and closed it")
+
+    def middle(self, shot):
+        """Some rows of the picture where the launcher comes to be."""
+        width, height, stride, data = shot
+        row = (SCREEN[1] + SCREEN[3]) // 2 - 60
+        return [data[y * stride + 850 * 4 : y * stride + 1070 * 4] for y in range(row, row + 4)]
+
     def closed(self):
         self.keys.click(*self.bar(SECOND, CLOSE))
         e2e.until("the window to close", lambda: found(e2e.screenshot(), SECOND) is None, 5)
@@ -226,5 +291,5 @@ class User(xlip.Xlip):
 
 
 if __name__ == "__main__":
-    parts = ["usual", "titlebars", "maximized", "fullscreen", "minimized", "dragged", "floating", "docked", "closed"]
+    parts = ["usual", "titlebars", "maximized", "fullscreen", "minimized", "dragged", "floating", "placed", "resized", "docked", "tiled", "launched", "closed"]
     xlip.drive("windows", User, parts, lambda home: None)

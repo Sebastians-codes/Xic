@@ -10,6 +10,7 @@ use layout::{Action, Effect, Point, Rect, Size, WindowId};
 use self::places::Places;
 use super::Desktop;
 use super::bars::Bars;
+use super::opens::Opens;
 use super::settling::Settling;
 use crate::server::{ClientId, NewSizes, Order, WindowRef, Wish};
 
@@ -38,8 +39,7 @@ pub(super) struct Clients {
     windows: Vec<(WindowId, WindowRef, u64)>,
     /// The window being opened for a client right now.
     pub(super) arriving: Option<(WindowRef, u64)>,
-    /// Windows open as floats where no rule says what they are to be.
-    pub(super) float: bool,
+    pub(super) opens: Opens,
     pub(super) bars: Bars,
     /// Nobody is to have the keyboard: Alt+Tab is choosing.
     held_back: bool,
@@ -262,10 +262,12 @@ impl Desktop {
                 };
                 self.fade_out(window, Some(client));
                 self.clients.windows.retain(|w| w.1 != client);
+                self.clients.opens.closed(client);
                 self.numbers.retain(|&(w, _)| w != window);
                 self.apply(Action::CloseWindow(window));
             }
             Wish::Ruled { window, set } => self.ruled(window, set),
+            Wish::OwnBar { window, own } => self.own_bar(window, own),
             Wish::Activate(client) => {
                 if self.clients.settling.contains(client) {
                     self.clients.settling.keyboard = Some(client);
@@ -400,9 +402,10 @@ impl Desktop {
         let said = |size: Option<Size>| size.map_or((0, 0), |s| (s.w, s.h));
         let tiled = self.layout.new_window_size();
         NewSizes {
-            tiled: said(tiled.map(|size| self.clients.bars.new_tile(size))),
+            tiled: said(tiled),
             fullscreen: said(self.layout.new_fullscreen_size()),
-            float: self.clients.float,
+            float: self.clients.opens.floats(self.layout.current_workspace()),
+            titlebars: self.clients.bars.on,
         }
     }
 }

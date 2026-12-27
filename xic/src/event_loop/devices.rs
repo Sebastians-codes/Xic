@@ -13,7 +13,7 @@ use crate::backend::Event;
 use crate::devices::input::{Input, What};
 use crate::input::codes::Raw;
 use crate::input::devices::Inputs;
-use crate::input::evdev::Evdev;
+use crate::input::evdev::{Evdev, Lights};
 use crate::input::keyboard::Modifiers;
 use crate::input::layouts::Caps;
 use crate::log::Level;
@@ -26,6 +26,8 @@ pub struct Devices {
     wanted: Vec<(Device, What)>,
     /// Those being read; a paused one is not.
     reading: Vec<(Device, Evdev)>,
+    /// What the keyboards' lights were last told.
+    lights: Lights,
     /// Reused for each read.
     raw: Vec<Raw>,
     /// Of the reports read since last taken, for the latency trace: how
@@ -77,6 +79,28 @@ impl Devices {
         let geometry = what.touchpad.then(|| evdev.geometry()).flatten();
         self.inputs.add(device, what, geometry);
         self.reading.push((device, evdev));
+        // Whatever they showed before: the console, or nothing yet.
+        self.light(Some(device));
+    }
+
+    /// Has the lights of one keyboard, or of all where they are to show
+    /// something else now, say what is locked.
+    fn light(&mut self, only: Option<Device>) {
+        let lights = self.inputs.lights();
+        if only.is_none() && lights == self.lights {
+            return;
+        }
+        self.lights = lights;
+        for (device, evdev) in &self.reading {
+            let of = self.wanted.iter().find(|w| w.0 == *device);
+            let keyboard = of.is_some_and(|w| w.1.keyboard);
+            if keyboard
+                && only.is_none_or(|o| o == *device)
+                && let Err(error) = evdev.light(lights)
+            {
+                crate::log!(Level::Info, "input {device}: no lights: {error}");
+            }
+        }
     }
 
     /// The device is paused: what it held is let go, and it is not read
@@ -98,6 +122,7 @@ impl Devices {
     pub fn active(&mut self, on: bool, out: &mut Vec<Event>) {
         if !on {
             self.inputs.release_all(out);
+            self.light(None);
         }
     }
 
@@ -121,6 +146,7 @@ impl Devices {
     /// Another keymap is in use, in its layout `group`, and Caps Lock is this.
     pub fn use_keys(&mut self, keys: Modifiers, group: u32, caps: Caps, out: &mut Vec<Event>) {
         self.inputs.use_keys(keys, group, caps, out);
+        self.light(None);
     }
 
     /// Reads the devices with something to `say`, asked by their place among
@@ -163,6 +189,7 @@ impl Devices {
                 self.inputs.remove(device, out);
             }
         }
+        self.light(None);
     }
 
     /// What `stamps` holds, emptied.

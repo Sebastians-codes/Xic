@@ -17,6 +17,13 @@ impl Desktop {
         self.layout.window_at(shown, at)
     }
 
+    /// Whether a point is on none of the clients' windows though they are
+    /// there: the overview draws them elsewhere, and what is around them,
+    /// their bars and borders, is ours.
+    pub fn takes(&self, at: Point) -> bool {
+        self.zoomed_at(at) || self.on_bar(at) || self.on_border(at)
+    }
+
     /// Whether some client holds a popup grab.
     pub fn set_grabbed(&mut self, grabbed: bool) {
         self.grabbed = grabbed;

@@ -1,9 +1,11 @@
 //! What windows are: tiles of the strip or floats as they open, and whether
 //! they have titlebars.
 
+use crate::desktop::opens;
+
 use super::{COLOUR, Change, Key, colour, on_off, switch};
 
-pub(super) const KEYS: [Key; 3] = [
+pub(super) const KEYS: [Key; 4] = [
     Key {
         name: "new-windows",
         shape: "choice tile float",
@@ -13,7 +15,14 @@ pub(super) const KEYS: [Key; 3] = [
             "float" => Some(Change::NewWindowsFloat(true)),
             _ => None,
         },
-        show: |now| if now.floats { "float" } else { "tile" }.into(),
+        show: |now| if now.floats.0 { "float" } else { "tile" }.into(),
+    },
+    Key {
+        name: "workspace-windows",
+        shape: "text",
+        takes: "auto, or NAME@tile or NAME@float of single workspaces, parted by ;",
+        read: |v| opens::read_own(v).map(Change::WorkspacesFloat),
+        show: |now| opens::show_own(now.floats.1),
     },
     Key {
         name: "titlebars",

@@ -1,4 +1,5 @@
-//! `zxdg_decoration_manager_v1`: decorations are always ours (`prefer-no-csd`).
+//! `zxdg_decoration_manager_v1`: decorations are ours (`prefer-no-csd`), but
+//! where windows have titlebars a client may draw its own instead.
 
 use wire::proto::Iface;
 use wire::proto::zxdg_decoration_manager_v1::Request;
@@ -26,11 +27,34 @@ pub fn request(cx: &mut Cx<'_>, id: u32, object: Object, request: Request) -> Re
     }
 }
 
-/// Says the decorations are drawn by the server.
-pub(super) fn server_side(cx: &mut Cx<'_>, decoration: u32) -> Result<(), Fault> {
+/// Says who draws a window's decorations. A client that would have its own is
+/// told to where it would else have two titlebars; where windows have none it
+/// is to have none either.
+pub(super) fn say(cx: &mut Cx<'_>, decoration: u32, xdg: XdgId) -> Result<(), Fault> {
+    let bars = cx.shared.new_window.titlebars;
+    let own = super::xdg_toplevel::toplevel(cx, xdg).is_some_and(|t| !t.leaves_bar);
+    let mode = match bars && own {
+        true => mode::CLIENT_SIDE,
+        false => mode::SERVER_SIDE,
+    };
     cx.send(decoration, |out| {
-        zxdg_toplevel_decoration_v1::ev::configure(out, decoration, mode::SERVER_SIDE)
+        zxdg_toplevel_decoration_v1::ev::configure(out, decoration, mode)
     })
+}
+
+/// Windows have titlebars from now on, or none any more: the clients that
+/// would draw their own hear whether they are to.
+pub fn say_anew(cx: &mut Cx<'_>) -> Result<(), Fault> {
+    let shell = cx.resources.shell.iter();
+    let own = shell.filter_map(|(id, x)| match &x.kind {
+        Kind::Toplevel(t) if !t.leaves_bar => Some((id, t.decoration?)),
+        _ => None,
+    });
+    for (xdg, decoration) in own.collect::<Vec<_>>() {
+        say(cx, decoration, xdg)?;
+        super::xdg_toplevel::answer(cx, xdg)?;
+    }
+    Ok(())
 }
 
 fn decorate(cx: &mut Cx<'_>, new: u32, xdg: XdgId) -> Result<(), Fault> {
@@ -51,9 +75,10 @@ fn decorate(cx: &mut Cx<'_>, new: u32, xdg: XdgId) -> Result<(), Fault> {
         if t.decoration.is_some() {
             return Err(refused(error::ALREADY_CONSTRUCTED, "it has a decoration"));
         }
-        t.decoration = Some(new);
+        // Until it asks for something it has no wish of its own.
+        (t.decoration, t.leaves_bar) = (Some(new), true);
     }
     cx.resources.set(new, Data::Decoration(xdg));
-    server_side(cx, new)?;
+    say(cx, new, xdg)?;
     super::xdg_toplevel::answer(cx, xdg)
 }

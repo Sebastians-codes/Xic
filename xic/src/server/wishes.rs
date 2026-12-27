@@ -41,6 +41,8 @@ pub struct About {
     pub parent: Option<WindowRef>,
     /// What the window rules set.
     pub set: Set,
+    /// It draws its own titlebar, if any.
+    pub own_bar: bool,
     /// A hash of its app id; 0 with none.
     pub app: u64,
     /// The start its program came by, after a restart of xic.
@@ -94,6 +96,11 @@ pub enum Wish {
         app: u64,
     },
     Unmapped(WindowRef),
+    /// A mapped window draws its own titlebar from now on, or leaves it to us.
+    OwnBar {
+        window: WindowRef,
+        own: bool,
+    },
     /// Rules match a mapped window that did not before.
     Ruled {
         window: WindowRef,

@@ -21,6 +21,7 @@ pub(super) fn secret(server: &mut EventLoop) -> App {
     let keyboard = c.keyboard(s);
     let window = c.unmapped(s);
     c.send(|out| xdg_toplevel::req::set_app_id(out, window.toplevel, "secret"));
+    c.decorated(s, window);
     c.commit(window.surface);
     c.pump(server);
     c.acknowledge(window.xdg);

@@ -1,8 +1,9 @@
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 
 use super::*;
-use crate::input::codes::{EV_KEY, EV_SYN};
+use crate::input::codes::{EV_KEY, EV_LED, EV_SYN, LED_CAPSL, LED_NUML};
+use crate::input::keyboard::{Action, LOCK, MOD2};
 
 const KEYBOARD: Device = Device {
     major: 13,
@@ -258,4 +259,88 @@ fn a_key_held_as_the_keymap_changes_is_told_of_and_let_go_as_it_was_pressed() {
     devices.read(&mut out, |_| true);
     assert!(out.contains(&state(MOD4 | CONTROL)), "{out:?}");
     assert_eq!(out.last(), Some(&state(CONTROL)));
+}
+
+/// What a keyboard was told of its lights since last asked: Num Lock's and
+/// Caps Lock's, each time.
+fn lit(theirs: &mut UnixStream) -> Vec<[i32; 2]> {
+    theirs.set_nonblocking(true).unwrap();
+    let mut told = Vec::new();
+    // It ends in "nothing more for now".
+    let _ = theirs.read_to_end(&mut told);
+    let lights = |report: &[u8]| {
+        let one = |at: usize, wanted: u16| {
+            let event = &report[at * 24..][..24];
+            let half = |at: usize| u16::from_ne_bytes([event[at], event[at + 1]]);
+            assert_eq!((half(16), half(18)), (EV_LED, wanted));
+            i32::from_ne_bytes(event[20..].try_into().unwrap())
+        };
+        assert_eq!(report[64..], [0; 8], "a report ends it");
+        [one(0, LED_NUML), one(1, LED_CAPSL)]
+    };
+    told.chunks(72).map(lights).collect()
+}
+
+const CAPSLOCK: u16 = 58;
+const NUMLOCK: u16 = 69;
+
+/// A keymap with both of them in it.
+fn locks() -> Modifiers {
+    let mut keys = Modifiers::new(1);
+    for (code, locks) in [(CAPSLOCK, LOCK), (NUMLOCK, MOD2)] {
+        keys.add(u32::from(code), vec![vec![Action::Lock(locks)]]);
+    }
+    keys
+}
+
+/// Presses a key and lets go of it.
+fn tap(devices: &mut Devices, theirs: &mut UnixStream, code: u16) {
+    for value in [1, 0] {
+        theirs.write_all(&press(code, value)).unwrap();
+        devices.read(&mut Vec::new(), |_| true);
+    }
+}
+
+#[test]
+fn a_keyboards_lights_say_what_is_locked() {
+    let (mut devices, mut theirs) = given();
+    assert_eq!(lit(&mut theirs), [[0, 0]], "whatever the console had on");
+    devices.use_keys(locks(), 0, Caps::Layout, &mut Vec::new());
+    tap(&mut devices, &mut theirs, CAPSLOCK);
+    assert_eq!(lit(&mut theirs), [[0, 1]]);
+    tap(&mut devices, &mut theirs, NUMLOCK);
+    assert_eq!(lit(&mut theirs), [[1, 1]]);
+    // One plugged in meanwhile, or given back, has them too.
+    let (again, mut other) = UnixStream::pair().unwrap();
+    devices.taken(KEYBOARD, OwnedFd::from(again), false);
+    assert_eq!(lit(&mut other), [[1, 1]]);
+    tap(&mut devices, &mut other, CAPSLOCK);
+    assert_eq!(lit(&mut other), [[1, 0]]);
+}
+
+#[test]
+fn a_keyboard_is_told_nothing_while_nothing_is_locked_anew() {
+    let (mut devices, mut theirs) = given();
+    lit(&mut theirs);
+    devices.use_keys(locks(), 0, Caps::Escape, &mut Vec::new());
+    for code in [30, CAPSLOCK, 42] {
+        tap(&mut devices, &mut theirs, code);
+    }
+    assert_eq!(lit(&mut theirs), [] as [[i32; 2]; 0], "it is Esc");
+}
+
+#[test]
+fn only_keyboards_have_lights() {
+    let mut devices = Devices::default();
+    let mouse = Input {
+        what: What {
+            pointer: true,
+            ..What::default()
+        },
+        ..keyboard()
+    };
+    assert!(devices.found(&mouse));
+    let (ours, mut theirs) = UnixStream::pair().unwrap();
+    devices.taken(KEYBOARD, OwnedFd::from(ours), false);
+    assert_eq!(lit(&mut theirs), [] as [[i32; 2]; 0]);
 }

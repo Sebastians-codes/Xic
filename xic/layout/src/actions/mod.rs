@@ -198,6 +198,12 @@ pub enum Action {
     ShrinkWidth,
     TogglePinFull,
     ToggleFullscreen,
+    /// A window takes that of the work area as a float, or lies where it did
+    /// before; a tile floats for it from then on.
+    FillFloating {
+        window: WindowId,
+        to: Option<Fill>,
+    },
     /// The pointer drags the edges of a tiled window: its column becomes
     /// `width` wide, the other side of `edge` staying where it is, and in a
     /// stack it becomes `height` high at the cost of its neighbour that way.
@@ -305,6 +311,7 @@ impl Layout {
             Action::TogglePinFull => self.toggle_pin_full(),
             Action::ToggleFullscreen => self.toggle_fullscreen(),
             Action::SetFullscreen { window, on } => self.set_fullscreen(window, on),
+            Action::FillFloating { window, to } => self.fill_floating(window, to),
             Action::ResizeTiled {
                 window,
                 width,

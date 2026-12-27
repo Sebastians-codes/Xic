@@ -86,9 +86,10 @@ If xic fails you are back where you started it. Logs are in
 | Keys | |
 |---|---|
 | Super+Return | terminal: hyq, ghostty or foot, the first there is |
-| Super+Backspace | launcher; the settings are in there too |
+| Super+Backspace, or the x at the left of the bar | launcher; the settings are in there too |
 | Super+Q | close the window |
 | Super+H/J/K/L or arrows | move the focus |
+| Super+arrows where windows float | maximize, its own size again, left and right half |
 | Super+Shift+H/J/K/L | move the window |
 | Super+1 to 0 | go to a workspace; with Shift, take the window along |
 | Super+R, Super+- and Super+= | width of the column |

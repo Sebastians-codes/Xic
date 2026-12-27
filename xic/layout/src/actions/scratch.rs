@@ -6,6 +6,11 @@ use crate::floating::{Spot, first_size};
 use crate::model::{Layout, WindowId, WorkspaceId};
 
 impl Layout {
+    /// Whether a window is the scratchpad's, brought or sent off.
+    pub fn is_scratched(&self, window: WindowId) -> bool {
+        self.windows.get(window).is_some_and(|s| s.scratched)
+    }
+
     pub(super) fn send_to_scratchpad(&mut self) {
         if let Some(window) = self.workspaces[self.current.0].focused_window() {
             self.stash(window);

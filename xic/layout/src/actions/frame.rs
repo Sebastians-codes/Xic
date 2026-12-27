@@ -2,6 +2,7 @@
 //! knows only the whole of it, which grows and shrinks with that.
 
 use super::Fill;
+use crate::floating::Limits;
 use crate::geom::{Logical, Size};
 use crate::model::{Layout, WindowId};
 
@@ -25,6 +26,14 @@ impl Layout {
             };
             self.client_resized(window, size, false);
         }
+    }
+
+    /// Whether a window's client takes another width, and another height.
+    pub fn takes_sizes(&self, window: WindowId) -> (bool, bool) {
+        let limits = self.windows.get(window).map(|s| s.limits);
+        let Limits { min, max } = limits.unwrap_or_default();
+        let fixed = |min: Logical, max: Logical| min > 0 && min == max;
+        (!fixed(min.w, max.w), !fixed(min.h, max.h))
     }
 
     /// Whether a window is pinned to full width, or fills the screen as a

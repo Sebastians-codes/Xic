@@ -6,7 +6,8 @@
 use std::time::Duration;
 
 mod parts;
-use parts::{client_part, float_sides, tile_edges};
+pub use parts::shape_of;
+use parts::{client_part, float_sides, shape, tile_edges};
 
 use layout::{Action, Horizontal, Point, Rect, Size, Vertical, WindowId};
 
@@ -28,8 +29,9 @@ pub struct Target {
     pub window: WindowId,
     pub rect: Rect,
     pub floating: bool,
-    /// Of a float put against an edge of the screen: the size it has once it
-    /// is dragged from there.
+    /// Of a float put against an edge of the screen, and of a tile where
+    /// windows are to float: the size it has once it is dragged from there,
+    /// to float.
     pub loose: Option<Size>,
     /// Drawn small in the overview, `rect` being where: any window is then
     /// carried, and only that.
@@ -37,6 +39,13 @@ pub struct Target {
     /// A tile's place in its column, and how many share it.
     pub row: usize,
     pub rows: usize,
+}
+
+impl Target {
+    /// Whether it goes where the pointer takes it, not from slot to slot.
+    fn moves_free(&self) -> bool {
+        self.floating || self.loose.is_some()
+    }
 }
 
 /// What of a window the pointer drags.
@@ -229,24 +238,7 @@ impl Grab {
 
     /// The `wp_cursor_shape_device_v1` shape of what is dragged.
     pub fn cursor(&self) -> Option<u32> {
-        use Horizontal::{Left, Right};
-        use Vertical::{Down, Up};
-        let (side, edge) = match self.held.as_ref()?.part {
-            Part::Whole | Part::Lift => return Some(17),
-            Part::Tile(side, edge) => (side, edge),
-            Part::Float(side, edge) => (side, edge),
-        };
-        Some(match (side, edge) {
-            (Some(Left), None) => 25,
-            (Some(Right), None) => 18,
-            (None, Some(Up)) => 19,
-            (None, Some(Down)) => 22,
-            (Some(Left), Some(Up)) => 21,
-            (Some(Right), Some(Up)) => 20,
-            (Some(Left), Some(Down)) => 24,
-            (Some(Right), Some(Down)) => 23,
-            (None, None) => 17,
-        })
+        self.held.as_ref().map(|held| shape(held.part))
     }
 
     /// A button went down on a window with `Mod` held: the left one moves a
@@ -262,7 +254,7 @@ impl Grab {
     ) -> Option<Press> {
         let part = match button {
             LEFT if target.zoomed => Part::Lift,
-            LEFT if target.floating => Part::Whole,
+            LEFT if target.moves_free() => Part::Whole,
             LEFT => Part::Lift,
             RIGHT if target.floating => float_sides(target.rect, at),
             RIGHT => tile_edges(&target, at),
@@ -293,7 +285,7 @@ impl Grab {
         monitor: u32,
     ) -> bool {
         let part = match edges {
-            None if target.floating => Some(Part::Whole),
+            None if target.moves_free() => Some(Part::Whole),
             None => Some(Part::Lift),
             Some(edges) => client_part(&target, edges),
         };
@@ -442,6 +434,10 @@ impl Grab {
         let window = held.target.window;
         match held.asked? {
             Action::Carry { .. } => Some(Action::PutBack(window)),
+            // Nor did a tile float before that came loose for this.
+            Action::DragFloating { .. } if !held.target.floating => {
+                Some(Action::SetFloating { window, on: false })
+            }
             Action::DragFloating { .. } => Some(Action::KeepFloating(window)),
             _ => None,
         }
@@ -462,6 +458,7 @@ impl Grab {
             return None;
         }
         (held.part, held.edge) = (Part::Whole, None);
+        held.target.floating = true;
         Some(Action::KeepFloating(held.target.window))
     }
 }

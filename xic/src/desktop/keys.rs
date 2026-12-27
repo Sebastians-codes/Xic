@@ -56,6 +56,7 @@ impl Desktop {
             }
             return;
         };
+        let command = self.arrow_places(code, &command).unwrap_or(command);
         self.swallow(code);
         // Reaching for Mod takes the pointer back from whoever holds it.
         if bindings::modded(code, &command) {
@@ -95,7 +96,10 @@ impl Desktop {
                 self.sought |= action == Action::CloseFocused;
                 let moves = matches!(
                     action,
-                    Action::MoveColumn { .. } | Action::MoveWindow(_) | Action::ConsumeOrExpel(_)
+                    Action::MoveColumn { .. }
+                        | Action::MoveWindow(_)
+                        | Action::ConsumeOrExpel(_)
+                        | Action::FillFloating { .. }
                 );
                 let before = moves.then(|| self.place()).flatten();
                 self.apply(action);

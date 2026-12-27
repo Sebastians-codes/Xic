@@ -4,6 +4,7 @@ use layout::Tune;
 
 use crate::desktop::fades::Ring;
 use crate::desktop::monitors::screens::{Homes, Put};
+use crate::desktop::opens::Own;
 use crate::input::layouts::{Caps, Layouts};
 use crate::input::shortcut::Shortcut;
 use crate::modes::Wish;
@@ -77,6 +78,10 @@ pub enum Change {
     ShellKeys(Vec<Shortcut>),
     /// Windows open floating, not in the strip.
     NewWindowsFloat(bool),
+    /// Or on single workspaces, whatever they do elsewhere.
+    WorkspacesFloat(Own),
+    /// Mod pressed and let go of alone opens the launcher.
+    TapLaunches(bool),
     /// Windows have titlebars, on a ground of this colour.
     Titlebars(bool),
     TitlebarColour(u32),

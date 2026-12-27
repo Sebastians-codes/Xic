@@ -4,6 +4,7 @@
 
 mod animate;
 mod bars;
+mod borders;
 mod clients;
 pub mod clips;
 mod compose;
@@ -21,6 +22,7 @@ mod keys;
 mod locked;
 pub mod monitors;
 mod moved;
+pub mod opens;
 mod overview;
 mod overview_titles;
 pub mod picker;
@@ -37,6 +39,7 @@ pub mod sharing;
 mod shell_keys;
 mod switcher;
 mod switching;
+mod tap;
 
 use std::time::Duration;
 
@@ -154,6 +157,7 @@ pub struct Desktop {
     game: Game,
     clips: clips::Clips,
     shell_keys: shell_keys::ShellKeys,
+    tap: tap::Tap,
     keymap: settings::keyboard::Keymap,
     /// Clients were told to draw while something moves: the next picture
     /// waits for them until then.
@@ -232,6 +236,7 @@ impl Desktop {
             game: Game::default(),
             clips: Default::default(),
             shell_keys: Default::default(),
+            tap: Default::default(),
             keymap: Default::default(),
             frame_hold: None,
             drawn_at: None,
@@ -304,6 +309,7 @@ impl Desktop {
         self.now = now;
         self.hiding.heard(event, now, self.pointer);
         self.returning_heard(event);
+        let tapped = self.tap_heard(event);
         if self.picked(event) {
             return;
         }
@@ -339,7 +345,7 @@ impl Desktop {
             Event::Key {
                 code,
                 pressed: false,
-            } => self.release(code),
+            } => self.let_go(code, tapped),
             Event::Pointer { x, y } => {
                 self.pointer_moved(x, y);
                 self.follow_bar();
@@ -355,7 +361,7 @@ impl Desktop {
                 {
                     return;
                 }
-                if pressed {
+                if pressed && !self.press_border(code) {
                     self.pressed_to_focus();
                 }
                 self.bar_button(code, pressed);

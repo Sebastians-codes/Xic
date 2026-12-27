@@ -39,7 +39,7 @@ impl Desktop {
         self.grab.press(button, target, at, monitor, now).is_some()
     }
 
-    fn target_of(&self, window: WindowId) -> Option<Target> {
+    pub(super) fn target_of(&self, window: WindowId) -> Option<Target> {
         let placed = self.draggable(window)?;
         let workspace = self.layout.workspace(self.layout.workspace_of(window)?)?;
         let stacked = workspace.columns().iter().find_map(|column| {
@@ -47,11 +47,14 @@ impl Desktop {
             Some((row, column.windows().len()))
         });
         let (row, rows) = stacked.unwrap_or((0, 1));
+        let on = self.layout.workspace_of(window)?;
+        let to_float = !placed.floating && self.clients.opens.floats(on);
+        let loose = to_float.then(|| self.layout.float_size(window)).flatten();
         Some(Target {
             window,
             rect: placed.rect,
             floating: placed.floating,
-            loose: self.layout.loose_size(window),
+            loose: loose.or_else(|| self.layout.loose_size(window)),
             zoomed: false,
             row,
             rows,

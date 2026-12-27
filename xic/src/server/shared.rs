@@ -16,6 +16,8 @@ pub struct NewSizes {
     pub fullscreen: (i32, i32),
     /// It floats, where no rule says what it is to be.
     pub float: bool,
+    /// It has a titlebar of ours over it, unless it draws its own.
+    pub titlebars: bool,
 }
 
 /// What requests of every client may read and change.
@@ -96,6 +98,8 @@ pub struct Shared {
     /// The pointer drags a window: it is no client's, and configures wait
     /// for the last to be answered.
     pub paced: bool,
+    /// The pointer is on a window's border and looks like it.
+    pub on_border: bool,
     /// The pictures of our own cursors read so far.
     pub cursor_pictures: CursorPictures,
     pub kept_pictures: super::kept_pictures::KeptPictures,

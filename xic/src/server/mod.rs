@@ -196,6 +196,7 @@ impl Server {
                 cursor: Cursor::Default,
                 cursor_changed: false,
                 paced: false,
+                on_border: false,
                 cursor_pictures: Default::default(),
                 kept_pictures: Default::default(),
                 held: None,

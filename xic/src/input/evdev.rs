@@ -40,6 +40,13 @@ const EVIOCGMTSLOTS: libc::c_ulong = reads(0x0a, std::mem::size_of::<Slots>());
 type Keys = [u8; super::held::KEY_BYTES];
 type Slots = [i32; 1 + SLOTS];
 
+/// The lights of a keyboard that say what is locked.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Lights {
+    pub num: bool,
+    pub caps: bool,
+}
+
 #[derive(Debug)]
 pub struct Evdev {
     fd: OwnedFd,
@@ -163,6 +170,29 @@ impl Evdev {
         let done = unsafe { libc::ioctl(self.fd.as_raw_fd(), EVIOCGMTSLOTS, &mut values) };
         let [_, slots @ ..] = values;
         (done >= 0).then_some(slots)
+    }
+
+    /// Has a keyboard's lights show these; the kernel passes over one that it
+    /// has not. While xic reads the keyboards nobody else does this.
+    pub fn light(&self, lights: Lights) -> io::Result<()> {
+        let events = [
+            (EV_LED, LED_NUML, lights.num),
+            (EV_LED, LED_CAPSL, lights.caps),
+            (EV_SYN, SYN_REPORT, false),
+        ];
+        let mut bytes = [0; 3 * EVENT];
+        for (event, (kind, code, on)) in bytes.as_chunks_mut::<EVENT>().0.iter_mut().zip(events) {
+            event[16..18].copy_from_slice(&kind.to_ne_bytes());
+            event[18..20].copy_from_slice(&code.to_ne_bytes());
+            event[20..24].copy_from_slice(&i32::from(on).to_ne_bytes());
+        }
+        // SAFETY: the kernel reads at most `bytes.len()` bytes of `bytes`,
+        // which lives for the call.
+        let wrote = unsafe { libc::write(self.fd.as_raw_fd(), bytes.as_ptr().cast(), bytes.len()) };
+        match wrote {
+            0.. => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        }
     }
 
     /// Appends what the device has said since; `false` once it is gone.

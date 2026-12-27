@@ -9,8 +9,9 @@ use std::time::Duration;
 use layout::{Point, Rect, Size};
 
 use super::codes::*;
+use super::evdev::Lights;
 use super::held::Held;
-use super::keyboard::{Keyboard, Modifiers, Mods};
+use super::keyboard::{Keyboard, LOCK, MOD2, Modifiers, Mods};
 use super::layouts::Caps;
 use super::pointer::{Mover, Place};
 use super::touchpad::{self, Geometry, Touchpad};
@@ -165,6 +166,15 @@ impl Inputs {
     /// Where the pointer is now, if something else moved it.
     pub fn put(&mut self, at: Point) {
         self.place.put(at);
+    }
+
+    /// What is locked, as the keyboards' lights say it.
+    pub fn lights(&self) -> Lights {
+        let locked = self.keyboard.mods().locked;
+        Lights {
+            num: locked & MOD2 != 0,
+            caps: locked & LOCK != 0,
+        }
     }
 
     /// The next keyboard layout.

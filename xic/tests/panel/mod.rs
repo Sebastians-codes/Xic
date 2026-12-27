@@ -39,7 +39,7 @@ pub struct App {
     pub keyboard: u32,
 }
 
-/// An ordinary client with a window.
+/// An ordinary client with a window, whose titlebar it leaves to xic.
 pub fn app(server: &mut EventLoop) -> App {
     let mut c = TestClient::connect(server);
     c.get_registry();
@@ -47,7 +47,9 @@ pub fn app(server: &mut EventLoop) -> App {
     let s = c.shell();
     let keyboard = c.keyboard(s);
     c.pointer(s);
-    let window = c.open_window(server, s);
+    let window = c.unmapped(s);
+    c.decorated(s, window);
+    c.map(server, s, window);
     c.roundtrip(server);
     c.seen.clear();
     App {

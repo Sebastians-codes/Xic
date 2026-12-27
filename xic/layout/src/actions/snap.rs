@@ -4,7 +4,7 @@
 
 use super::Horizontal;
 use crate::column::{Column, Width};
-use crate::floating::{Home, Spot};
+use crate::floating::{Home, Spot, first_size};
 use crate::geom::{Logical, Point, Rect, Size};
 use crate::model::{Layout, WindowId, WorkspaceId};
 use crate::strip::Screen;
@@ -199,6 +199,15 @@ impl Layout {
         }
     }
 
+    pub(super) fn fill_floating(&mut self, window: WindowId, to: Option<Fill>) {
+        self.set_floating(window, true);
+        if self.is_floating(window)
+            && let Some(state) = self.windows.get_mut(window)
+        {
+            state.fill = to;
+        }
+    }
+
     /// A float takes all of the work area, or has its own place back.
     pub(super) fn toggle_filled(&mut self, window: WindowId) {
         if let Some(state) = self.windows.get_mut(window) {
@@ -210,6 +219,19 @@ impl Layout {
     /// Whether a float has been put against an edge.
     pub(super) fn is_filling(&self, window: WindowId) -> bool {
         self.windows.get(window).is_some_and(|s| s.fill.is_some())
+    }
+
+    /// The size a tile has once it is taken out of the strip to float: the
+    /// one it floated with last, else at most a share of the screen.
+    pub fn float_size(&self, window: WindowId) -> Option<Size> {
+        let ws = self.workspace_of(window)?;
+        let state = self.windows.get(window)?;
+        let had = self.placement(window).filter(|p| !p.floating)?.rect.size;
+        let work = self.screen_of(ws)?.work;
+        Some(match state.spot {
+            Some(spot) => spot.rect(work, state.limits).size,
+            None => state.limits.clamp(first_size(had, work)),
+        })
     }
 
     /// The size a float put against an edge has once it is taken from there.

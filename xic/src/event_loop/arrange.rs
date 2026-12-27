@@ -216,12 +216,13 @@ impl EventLoop {
         if self.server.take_pictured() {
             self.desktop.show_previews(self.server.pictures());
         }
+        self.desktop.tile_turned();
         self.desktop.take_orders(&mut self.orders);
         news |= !self.orders.is_empty();
         for order in self.orders.drain(..) {
             self.server.obey(order);
         }
-        self.server.shared.new_window = self.desktop.new_window_sizes();
+        self.server.set_new_window(self.desktop.new_window_sizes());
         self.server.set_blur(self.desktop.blurs());
         let look = self.rest.look(self.desktop.applied(), news);
         self.place_windows(look);

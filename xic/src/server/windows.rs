@@ -7,7 +7,7 @@ use wire::proto::{wl_keyboard, xdg_toplevel, xdg_wm_base};
 
 use layout::Rect;
 
-use super::{ClientId, Cx, Data, Fault, Order, Server, WindowRef};
+use super::{ClientId, Cx, Data, Fault, NewSizes, Order, Server, WindowRef};
 use crate::log::Level;
 use crate::shell::{Kind, Parent, XdgId};
 use crate::surface::SurfaceId;
@@ -255,6 +255,14 @@ impl Server {
         if let Some(Kind::Toplevel(t)) = x.map(|x| &mut x.kind) {
             t.at = Some(at);
             t.screen = (screen.loc.x, screen.loc.y, screen.size.w, screen.size.h);
+        }
+    }
+
+    /// What a window opened now would get.
+    pub fn set_new_window(&mut self, new: NewSizes) {
+        let had = std::mem::replace(&mut self.shared.new_window, new);
+        if had.titlebars != new.titlebars {
+            self.each_client(crate::handlers::zxdg_decoration_manager_v1::say_anew);
         }
     }
 

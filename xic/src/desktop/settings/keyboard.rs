@@ -2,11 +2,11 @@
 //! have the host's keymap. The desktop only holds what is chosen; the event
 //! loop has the keymap made (`event_loop/keymap.rs`).
 
-use super::{Change, Key};
+use super::{Change, Key, on_off, switch};
 use crate::desktop::Desktop;
 use crate::input::layouts::{Caps, Chosen, Layouts};
 
-pub(super) const KEYS: [Key; 2] = [
+pub(super) const KEYS: [Key; 3] = [
     Key {
         name: "keyboard-layouts",
         shape: "text",
@@ -20,6 +20,13 @@ pub(super) const KEYS: [Key; 2] = [
         takes: "escape, caps, ctrl, super, backspace or none: what Caps Lock is",
         read: |v| Caps::parse(v).map(Change::CapsLock),
         show: |now| now.keymap.caps.name().to_owned(),
+    },
+    Key {
+        name: "super-launcher",
+        shape: "choice off on",
+        takes: "on (Super pressed and let go of alone opens the launcher) or off",
+        read: |v| switch(v).map(Change::TapLaunches),
+        show: |now| on_off(now.tap),
     },
 ];
 

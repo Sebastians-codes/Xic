@@ -79,9 +79,19 @@ the M2 layout spec and the default `config.rs`.
 - The setting `new-windows` says what a window opens as that is none of these
   and that no rule speaks of: `tile`, or `float`, which has it in the middle
   of the screen at the size it wants, each a little off the one in that place
-  before it. One that opens fullscreen then floats once it stops. Windows that
-  are open stay what they are. xiq has it on its settings' Windows page and as
-  an icon on the bar; Mod+V changes a single window as ever.
+  before it. One that opens fullscreen then floats once it stops.
+  `workspace-windows` says it of single workspaces (`3@float; 5@tile`), which
+  the others and `new-windows` then do not reach. xiq has the one on its
+  settings' Windows page, and an icon on each bar that turns the workspace it
+  shows; Mod+V changes a single window as ever.
+- A workspace that turns from floats to tiles has its floats tiled, in the
+  order they were opened, but for those that float by themselves or by a rule
+  and the scratchpad's. The other way what is open stays a tile until it is
+  dragged or placed with an arrow, which has it float.
+- On a workspace of floats Mod and an arrow place the focused window, which
+  stays a float: ↑ on all of the work area, ←/→ on that half of it, ↓ where it
+  lay before. Mod+H/J/K/L go among the windows there as ever, and so do the
+  arrows with a fullscreen window focused.
 - A float stays in reach on its monitor; on a monitor of another size it is
   brought wholly inside.
 - Under the fullscreen window that has the focus floats are not seen, its own
@@ -264,16 +274,17 @@ the M2 layout spec and the default `config.rs`.
 - A minimized window is on no workspace, unseen and suspended like one of the
   scratchpad, and what it left goes to its neighbours. A fullscreen one is not
   minimized.
-- It has a card in Alt+Tab, and xiq's dock has an icon for each at its right
-  end, after the apps that are open and not pinned. Turning to it there, or its asking to be activated, brings it back
-  to its workspace and its place there: a tile beside the neighbours it had
-  and as wide, a float where it lay.
+- It has a card in Alt+Tab, and is among its app's windows in xiq's dock, where
+  each app has one icon: a click on that goes to the app, and with the app
+  focused to a window of it that is minimized. Turning to it there, or its
+  asking to be activated, brings it back to its workspace and its place there:
+  a tile beside the neighbours it had and as wide, a float where it lay.
 - After a restart it is open again in that place.
 
 ## Titlebars
 
-- Off as shipped (`titlebars`). On, every client's window has a bar over it, 32
-  high, in xiq's colours: its icon and title on the left, and on the right what
+- Off as shipped (`titlebars`). On, every window whose client draws none itself
+  has a bar over it, 32 high, in xiq's colours: its icon and title on the left, and on the right what
   minimizes, maximizes and closes it. Without the focus they are fainter.
 - The bar is part of the window's place: a tile's client draws that much less,
   a float is that much higher than what its client draws. The border, the
@@ -286,8 +297,13 @@ the M2 layout spec and the default `config.rs`.
 - A button acts once it is let go of with the pointer still on it. A bar too
   narrow for all three has the one that closes alone, or none.
 - No bar: a fullscreen window, picture-in-picture, the window of `wl-copy`, and
-  any a rule leaves without. Apps are asked to draw no title bar of their own;
-  one that does all the same, as GTK's do, has both.
+  any a rule leaves without.
+- Whether a client draws its own it says by `xdg-decoration`: one that makes no
+  such object does (GTK's), and so does one that asks to (Chromium's), which is
+  told that it may. Every other leaves it to xic, until it says otherwise. A
+  rule's `titlebar` counts for more. A bar is as see-through as the opacity
+  settings and rules make its window. With `titlebars` off all are asked to draw
+  none.
 - What shows a window alone is without its bar: Alt+Tab's cards, the pinned
   preview, a screenshot, share or recording of it. A share of the screen has
   the bar of a window kept from shares, without its title.
@@ -311,6 +327,15 @@ the M2 layout spec and the default `config.rs`.
   on whichever monitor, in a column as wide as the one it left. Mod+V during
   the drag keeps it floating instead. At a monitor's left or right side the
   strip shows one column more every half second.
+- Where windows float (see Floating windows) a tile is not carried: it comes
+  loose at the size it has as a float, maximized or not, and is one from then
+  on. Esc puts it back as it was.
+- **Borders:** beside a window, up to 8 px from it, the pointer has the shape
+  that resizes, and the left button drags the side it is by there, or both by a
+  corner. Between two windows the nearer has it; a float has its own over what
+  lies beneath. What a client draws is never taken from it. None for a side
+  that cannot be moved: a lone tile's top and bottom, a window of one size, a
+  fullscreen one.
 - **Floats:** Mod+left drag moves one with the pointer, also to another
   monitor; Mod+V meanwhile ends the drag and puts it back in the strip. Mod+right drag sizes it by the side or corner nearest the pointer
   (by thirds; the nearest corner from the middle), the far side staying put,
@@ -443,6 +468,7 @@ single one, and its title over it. A minimized window's own icon has that one.
 |---|---|
 | Mod+Return | terminal (hyq; ghostty, then foot, where it does not start) |
 | Mod+BackSpace | `xiq launcher toggle` |
+| Mod alone (`super-launcher`, off as shipped) | the same, once it is let go of within half a second with nothing else pressed |
 | Mod+W / Mod+Shift+W | `xiq wallpaper next` / `picker` |
 | Mod+Space | next keyboard layout |
 | Alt+Tab / Alt+Shift+Tab | to the window used last; with Alt held, further along all windows of every workspace and monitor, most recently used first / back |
@@ -463,6 +489,7 @@ single one, and its title over it. A minimized window's own icon has that one.
 | Mod+Escape | `xiq launcher power` |
 | Mod+H/L, Mod+←/→ | focus column left/right, crossing to the next monitor at the strip's end |
 | Mod+J/K, Mod+↓/↑ | focus window down/up in the column, then the next/previous workspace, past the last/first one the monitor below/above |
+| Mod+↑/↓, Mod+←/→ where windows float | maximize the focused float / its own size again, put it on the left/right half |
 | Mod+Shift+H/L | move column left/right, crossing monitors at the edge |
 | Mod+Alt+H/L | consume into / expel from the neighbouring column |
 | Mod+Shift+J/K, Mod+Shift+↓/↑ | move window down/up in its column, then alone to the next/previous workspace or monitor, the focus with it |
@@ -477,6 +504,7 @@ single one, and its title over it. A minimized window's own icon has that one.
 | Mod+wheel down/up | next/previous workspace on this monitor (150 ms cooldown) |
 | Mod+left drag | move a float, or a tile to another place |
 | Mod+right drag | resize; double click: the default size |
+| left drag beside a window | resize by that border |
 | Print / Shift+Print | screenshot: picked on a frozen picture / the focused monitor at once (see Screenshots) |
 | Volume, mute, brightness, media keys | `xiq volume/brightness/media …` (also work while locked) |
 | Mic mute | `wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle` (also while locked) |
@@ -522,7 +550,8 @@ single one, and its title over it. A minimized window's own icon has that one.
   is held stays held, and a lock whose key is gone goes off. Chosen to be
   another key, Caps Lock is that key from the moment it is read: xic itself,
   its shortcuts and every app are told of an Escape, by its key code too, and
-  with both held down it goes up with the last. Both settings hold behind
+  with both held down it goes up with the last. The keyboards' own lights show
+  whether Caps Lock and Num Lock are on, on every one of them. Both settings hold behind
   the lock too, where the password is typed. Nested, clients have the host's
   keymap, and neither changes anything.
 - Mice are raw: flat, a device count is a logical pixel (`config::Profile`,

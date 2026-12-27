@@ -3,12 +3,12 @@
 
 mod client;
 
-use client::{Scenario, Seen, Shell, TestClient, Window, pool_file, screen};
-use wire::proto::zxdg_decoration_manager_v1;
+use client::{Scenario, Seen, Shell, TestClient, pool_file, screen};
 use wire::proto::zxdg_toplevel_decoration_v1::{self, mode};
 use wire::proto::{Iface, wl_pointer, wl_seat, wl_shm, wl_surface};
 use wire::proto::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
-use xic::event_loop::EventLoop;
+use xic::config;
+use xic::event_loop::{EventLoop, Input};
 
 fn beside_b(act: impl FnOnce(&mut TestClient, Shell)) -> Scenario {
     Scenario::new().client("b").client("a").run(|c| {
@@ -65,43 +65,72 @@ fn acknowledging_needs_an_outstanding_serial() {
     assert_eq!(ack(1000), Some(xdg_surface::error::INVALID_SERIAL));
 }
 
-#[test]
-fn decorations_are_always_server_side() {
-    let (mut server, mut c, s) = setup();
-    let window = c.unmapped(s);
-    let decoration = c.new_object(Iface::ZxdgToplevelDecorationV1);
-    c.send(|out| {
-        zxdg_decoration_manager_v1::req::get_toplevel_decoration(
-            out,
-            s.decorations,
-            decoration,
-            window.toplevel,
-        )
-    });
-    c.commit(window.surface);
-    c.pump(&mut server);
-    c.send(|out| zxdg_toplevel_decoration_v1::req::set_mode(out, decoration, mode::CLIENT_SIDE));
-    c.roundtrip(&mut server);
-    let modes: Vec<_> = c
-        .seen
-        .iter()
-        .filter(|e| matches!(e, Seen::Decoration(_)))
-        .collect();
-    let server_side = Seen::Decoration(mode::SERVER_SIDE);
-    assert_eq!(modes, [&server_side, &server_side]);
+/// The modes a client was told since this was last asked.
+fn modes(c: &mut TestClient) -> Vec<u32> {
+    let seen = std::mem::take(&mut c.seen);
+    let mode = |e: Seen| match e {
+        Seen::Decoration(mode) => Some(mode),
+        _ => None,
+    };
+    seen.into_iter().filter_map(mode).collect()
 }
 
-fn decorated(c: &mut TestClient, s: Shell, window: Window) -> u32 {
-    let decoration = c.new_object(Iface::ZxdgToplevelDecorationV1);
-    c.send(|out| {
-        zxdg_decoration_manager_v1::req::get_toplevel_decoration(
-            out,
-            s.decorations,
-            decoration,
-            window.toplevel,
-        )
-    });
-    decoration
+/// Where windows have titlebars, and only there, a client may draw its own.
+#[test]
+fn a_client_draws_its_own_titlebar_only_where_windows_have_them() {
+    use mode::{CLIENT_SIDE, SERVER_SIDE};
+    let (mut server, mut c, s) = setup();
+    let window = c.unmapped(s);
+    let decoration = c.decorated(s, window);
+    c.commit(window.surface);
+    c.pump(&mut server);
+    let wants = |c: &mut TestClient, mode| {
+        c.send(|out| zxdg_toplevel_decoration_v1::req::set_mode(out, decoration, mode));
+    };
+    wants(&mut c, CLIENT_SIDE);
+    c.roundtrip(&mut server);
+    assert_eq!(modes(&mut c), [SERVER_SIDE; 2]);
+    let titlebars = |server: &mut EventLoop, value: &str| {
+        let (key, value) = ("titlebars".into(), value.into());
+        server.input(Input::Set { key, value });
+    };
+    // Those that would have heard as the setting changes.
+    titlebars(&mut server, "on");
+    c.roundtrip(&mut server);
+    assert_eq!(modes(&mut c), [CLIENT_SIDE]);
+    wants(&mut c, SERVER_SIDE);
+    c.roundtrip(&mut server);
+    assert_eq!(modes(&mut c), [SERVER_SIDE]);
+    titlebars(&mut server, "off");
+    c.roundtrip(&mut server);
+    assert_eq!(modes(&mut c), [], "it leaves them to us");
+}
+
+/// GTK's never make that object: they draw their own.
+#[test]
+fn only_a_window_that_leaves_its_titlebar_to_xic_gets_one() {
+    let (mut server, mut c, s) = setup();
+    let (key, value) = ("titlebars".into(), "on".into());
+    server.input(Input::Set { key, value });
+    let (bare, left) = (c.unmapped(s), c.unmapped(s));
+    let decoration = c.decorated(s, left);
+    for window in [bare, left] {
+        c.map(&mut server, s, window);
+        c.roundtrip(&mut server);
+    }
+    let high = |c: &TestClient, window| c.told(window).0.1;
+    let whole = high(&c, bare);
+    assert_eq!(high(&c, left), whole - config::TITLEBAR);
+    let set = |c: &mut TestClient, mode| {
+        c.send(|out| zxdg_toplevel_decoration_v1::req::set_mode(out, decoration, mode));
+    };
+    set(&mut c, mode::CLIENT_SIDE);
+    c.roundtrip(&mut server);
+    assert_eq!(high(&c, left), whole, "it draws its own from now on");
+    // As a window that closes does first: not drawn otherwise as it goes.
+    c.send(|out| zxdg_toplevel_decoration_v1::req::destroy(out, decoration));
+    c.roundtrip(&mut server);
+    assert_eq!(high(&c, left), whole);
 }
 
 #[test]
@@ -109,7 +138,7 @@ fn a_toplevel_outlives_its_decoration() {
     let order = |decoration_first: bool| {
         move |c: &mut TestClient, s: Shell| {
             let window = c.unmapped(s);
-            let decoration = decorated(c, s, window);
+            let decoration = c.decorated(s, window);
             if decoration_first {
                 c.send(|out| zxdg_toplevel_decoration_v1::req::destroy(out, decoration));
             }
@@ -126,7 +155,7 @@ fn a_toplevel_has_one_decoration() {
         move |c: &mut TestClient, s: Shell| {
             let window = c.unmapped(s);
             (0..count).for_each(|_| {
-                decorated(c, s, window);
+                c.decorated(s, window);
             });
         }
     };

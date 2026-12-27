@@ -12,6 +12,9 @@ pub use switch::{Switch, switching};
 
 pub mod key {
     //! The evdev codes we bind.
+    pub const LEFT_ALT: u32 = 56;
+    pub const LEFT_META: u32 = 125;
+    pub const RIGHT_META: u32 = 126;
     pub const DIGIT_1: u32 = 2;
     pub const DIGIT_0: u32 = 11;
     pub const MINUS: u32 = 12;

@@ -2,7 +2,8 @@
 # Windows as they are handled by the mouse: the xiq of these sources under this
 # xic, nested in a headless KWin as e2e.sh has it. Gives windows titlebars,
 # drags them by those, to the monitor's edges too, minimizes, maximizes and
-# closes them, and has new ones float. Nothing appears on the current desktop.
+# closes them, resizes them by their borders, has new ones float, places those
+# with the arrows and tiles them again. Nothing appears on the current desktop.
 # Takes about half a minute after the build.
 #   windows.sh
 # Needs e2e.sh's tools. Screenshots and logs stay in $XIC_E2E_DIR (default

@@ -155,8 +155,7 @@ fn a_tiles_client_draws_what_the_bar_leaves_of_its_place() {
         let (_, at, _) = desk.desktop.client_windows().next().unwrap();
         assert_eq!(at, beneath(rect, high));
         assert_eq!(at.bottom(), rect.bottom());
-        let new = desk.desktop.clients.bars.new_tile(rect.size);
-        assert_eq!(new.h, rect.size.h - high);
+        assert_eq!(desk.desktop.new_window_sizes().titlebars, bars);
     }
 }
 
@@ -204,6 +203,45 @@ fn a_rule_leaves_a_window_without_one() {
         assert_eq!(desk.rect(window).size.h, 300 + high, "{rule:?}");
         let at = desk.rect(window).loc;
         assert_eq!(desk.desktop.on_bar(at), high > 0, "{rule:?}");
+    }
+}
+
+/// One that draws its own has no second one, unless a rule says so.
+#[test]
+fn a_window_with_a_titlebar_of_its_own_gets_none_of_ours() {
+    for (titlebar, high) in [(None, 0), (Some(false), 0), (Some(true), TITLEBAR)] {
+        let mut desk = Desk::new(true);
+        let wish = Wish::Mapped {
+            window: client(1),
+            fullscreen: false,
+            settle: false,
+            about: About {
+                size: (400, 300),
+                own_bar: true,
+                set: Set { titlebar, ..FLOAT },
+                ..About::default()
+            },
+        };
+        desk.desktop.wish(wish, desk.now);
+        let window = desk.desktop.clients.window(client(1)).unwrap();
+        assert_eq!(desk.rect(window).size.h, 300 + high, "{titlebar:?}");
+        assert_eq!(desk.desktop.on_bar(desk.rect(window).loc), high > 0);
+    }
+}
+
+#[test]
+fn an_open_window_that_draws_its_own_from_now_on_loses_ours_and_gets_it_back() {
+    let mut desk = Desk::new(true);
+    let (tile, float) = (desk.open(1, Set::NONE), desk.open(2, FLOAT));
+    let (place, size) = (desk.rect(tile), desk.rect(float).size);
+    desk.orders();
+    for (own, high) in [(true, 0), (false, TITLEBAR)] {
+        for window in [client(1), client(2)] {
+            desk.desktop.wish(Wish::OwnBar { window, own }, desk.now);
+        }
+        assert_eq!(desk.told(1), Some((place.size.w, place.size.h - high)));
+        assert_eq!(desk.rect(tile), place);
+        assert_eq!(desk.rect(float).size.h, size.h - TITLEBAR + high);
     }
 }
 
@@ -345,6 +383,41 @@ fn a_button_lights_up_with_a_picture_and_goes_dark_with_one() {
         let over = desk.desktop.clients.bars.pointer.over;
         assert_eq!(over, on.map(|b| (window, b)));
         assert!(desk.desktop.dirty, "{on:?}");
+    }
+}
+
+/// By a rule, or by the setting for those that no rule speaks of.
+#[test]
+fn a_bar_is_as_faint_as_its_window() {
+    for (own, set, seen) in [
+        (Some(0.5), 1.0, 0.5),
+        (None, 0.7, 0.7),
+        (Some(1.0), 0.7, 1.0),
+    ] {
+        let mut desk = Desk::new(true);
+        let window = desk.open(1, Set::NONE);
+        desk.desktop.change(Change::ActiveOpacity(set));
+        desk.settle();
+        let bar = desk.bar(window);
+        let mut scene = Scene::default();
+        let written = |plane, out: &mut Vec<Element>| {
+            if let Plane::Piece(_) = plane {
+                out.push(Element::new(Content::Fill, Rect::new(0, 0, 9, 9), 7));
+            }
+        };
+        let own = scene::Own {
+            opacity: own,
+            ..scene::Own::default()
+        };
+        let number = super::super::OWN;
+        let (none, kept) = (|_, _, _, _: &mut _| {}, |_, _, _: &mut _| {});
+        desk.desktop
+            .compose_with(number, &mut scene, none, written, |_| own, kept);
+        let ground = scene.elements.iter().find(|e| e.rect == bar);
+        assert_eq!(ground.map(|e| e.opacity), Some(seen));
+        let on_it = scene.elements.iter().filter(|e| e.colour == 7);
+        let on_it: Vec<_> = on_it.map(|e| e.opacity).collect();
+        assert_eq!(on_it, [seen; 4], "the title and three buttons");
     }
 }
 

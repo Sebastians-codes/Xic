@@ -48,6 +48,32 @@ pub(super) fn client_part(target: &Target, edges: u32) -> Option<Part> {
     (side.is_some() || edge.is_some()).then_some(Part::Tile(side, edge))
 }
 
+/// The `wp_cursor_shape_device_v1` shape for what is dragged.
+pub(super) fn shape(part: Part) -> u32 {
+    use Horizontal::{Left, Right};
+    use Vertical::{Down, Up};
+    let (Part::Tile(side, edge) | Part::Float(side, edge)) = part else {
+        return 17;
+    };
+    match (side, edge) {
+        (Some(Left), None) => 25,
+        (Some(Right), None) => 18,
+        (None, Some(Up)) => 19,
+        (None, Some(Down)) => 22,
+        (Some(Left), Some(Up)) => 21,
+        (Some(Right), Some(Up)) => 20,
+        (Some(Left), Some(Down)) => 24,
+        (Some(Right), Some(Down)) => 23,
+        (None, None) => 17,
+    }
+}
+
+/// The same for these edges of a window; `None` if none of them can be moved.
+pub fn shape_of(target: &Target, edges: u32) -> Option<u32> {
+    let part = client_part(target, edges).filter(|_| edges != 0)?;
+    Some(shape(part))
+}
+
 /// The sides of a float the pointer is by: by thirds, and the nearest corner
 /// from the middle.
 pub(super) fn float_sides(rect: Rect, at: Point) -> Part {

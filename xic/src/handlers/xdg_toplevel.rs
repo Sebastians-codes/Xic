@@ -6,6 +6,7 @@ use std::mem::take;
 use wire::proto::xdg_toplevel::{Request, error};
 use wire::proto::zxdg_toplevel_decoration_v1;
 
+use crate::config;
 use crate::rules::{Facts, Matched};
 use crate::server::{About, Cx, Data, Fault, Object, WindowRef, Wish, app_hash};
 use crate::shell::{Above, Kind, Parent, Shape, Toplevel, XdgId};
@@ -149,11 +150,15 @@ pub(super) fn expect_shape(cx: &mut Cx<'_>, xdg: XdgId) {
         let wants = set.fullscreen.unwrap_or(t.wants_fullscreen);
         let fullscreen = wants && new.fullscreen != (0, 0);
         let floating = !fullscreen && set.floats(t.is_dialog() || new.float);
+        let bar = new.titlebars && set.titlebar.unwrap_or(t.leaves_bar);
         t.shape = Shape {
             size: match (fullscreen, floating) {
                 (true, _) => new.fullscreen,
                 // A dialog knows its own size, unless a rule does.
                 (false, true) => set.size.unwrap_or((0, 0)),
+                (false, false) if bar && new.tiled != (0, 0) => {
+                    (new.tiled.0, (new.tiled.1 - config::TITLEBAR).max(1))
+                }
                 (false, false) => new.tiled,
             },
             fullscreen,
@@ -199,6 +204,7 @@ pub(super) fn about(cx: &mut Cx<'_>, xdg: XdgId) -> About {
     t.committed = size;
     t.ruled = ruled;
     t.missing = (t.app_id.is_empty(), t.title.is_empty());
+    let own_bar = !t.leaves_bar;
     About {
         size,
         min: t.limits.min,
@@ -206,6 +212,7 @@ pub(super) fn about(cx: &mut Cx<'_>, xdg: XdgId) -> About {
         dialog: t.is_dialog(),
         parent,
         set: ruled.set,
+        own_bar,
         app: app_hash(&t.app_id),
         start,
         x11,
