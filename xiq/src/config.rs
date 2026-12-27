@@ -796,7 +796,8 @@ pub fn menu_bg() -> Rgba {
 
 /// xiq draws the wallpaper under niri (Hyprland keeps hyprpaper).
 pub const WALLPAPER: bool = true;
-/// Where wallpapers are looked for (relative to $HOME), first with images wins.
+/// Where wallpapers are looked for (relative to $HOME) to begin with: the first
+/// with images. Another folder is chosen in the settings.
 pub const WALLPAPER_DIRS: [&str; 3] = [".config/fedup/dotfiles/hypr/wallpapers", "Pictures/Wallpapers", "Pictures"];
 
 /// xiq's own things the launcher finds by name (ranked with your apps).

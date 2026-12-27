@@ -501,6 +501,11 @@ thumbnail is: once it is about to come to rest the worker is asked for it at
 1280 by 720 (`Job::Sharp`), and that comes up over the thumbnail. At a side of
 the screen each look but the grid is the same drum.
 
+The wallpapers are the pictures in one folder (not in those inside it), chosen
+under Settings → Launcher & pickers (`app/settings/walls.rs`) and kept in
+`wallpaper.json`; to begin with it is the first of `config::WALLPAPER_DIRS` that
+has any. One without pictures is not taken: there would be nothing to pick or rotate.
+
 A new wallpaper comes in one of the ways of `services/arrival.rs`. Many are only
 the moment at which each point of the screen changes (`Field`): the worker works
 it out once, and a frame looks up how far each point is, for the rows that move.

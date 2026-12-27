@@ -194,6 +194,16 @@ pub enum Act {
     /// The one tried stays, or goes back.
     ScreenKeep,
     ScreenBack,
+    // ---- the folder of the wallpapers (129–134) ----
+    /// Look for another one, or no longer.
+    FolderChange,
+    /// The field its path is typed in.
+    FolderField,
+    /// Go to the one around it, to the usual one, into the `k`th listed.
+    FolderUp,
+    FolderUsual,
+    FolderInto(u8),
+    FolderUse,
     // ---- Autostart page (kind bytes 50–59) ----
     /// Select entry `k` in the list.
     AsSelect(u8),
@@ -320,6 +330,12 @@ impl Act {
             Act::ScreenRate(k) => (125, k, 0),
             Act::ScreenKeep => (126, 0, 0),
             Act::ScreenBack => (127, 0, 0),
+            Act::FolderChange => (129, 0, 0),
+            Act::FolderField => (130, 0, 0),
+            Act::FolderUp => (131, 0, 0),
+            Act::FolderUsual => (132, 0, 0),
+            Act::FolderInto(k) => (133, k, 0),
+            Act::FolderUse => (134, 0, 0),
             Act::AsSelect(k) => (50, k, 0),
             Act::AsAdd => (51, 0, 0),
             Act::AsEdit => (52, 0, 0),
@@ -443,6 +459,12 @@ impl Act {
             126 => Act::ScreenKeep,
             127 => Act::ScreenBack,
             128 => Act::DockLook(a),
+            129 => Act::FolderChange,
+            130 => Act::FolderField,
+            131 => Act::FolderUp,
+            132 => Act::FolderUsual,
+            133 => Act::FolderInto(a),
+            134 => Act::FolderUse,
             _ => return None,
         })
     }

@@ -58,7 +58,7 @@ fn state_file() -> Option<PathBuf> {
 
 impl WallSettings {
     /// The default folder: the first of `config::WALLPAPER_DIRS` that has images.
-    fn default_dir() -> PathBuf {
+    pub(super) fn default_dir() -> PathBuf {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         N::WALLPAPER_DIRS
             .iter()
@@ -244,6 +244,22 @@ impl AppState {
             }
         }
         self.dirty_carousel();
+    }
+
+    /// Wallpapers come from `dir` from now on, if it has any. Where one from
+    /// elsewhere shows, one of them does at once.
+    pub(super) fn wallpapers_from(&mut self, dir: PathBuf) -> bool {
+        let there = list(&dir);
+        if there.is_empty() {
+            return false;
+        }
+        self.wall.dir = dir;
+        self.wall.save();
+        let from_there = |o: &Out| self.wall.current_for(&o.name).is_some_and(|p| there.contains(&p));
+        if self.wallpaper_enabled() && !self.outs.iter().all(from_there) {
+            self.step_wallpaper(1, None);
+        }
+        true
     }
 
     /// The next / previous wallpaper (`xiq wallpaper next|prev`, rotation):

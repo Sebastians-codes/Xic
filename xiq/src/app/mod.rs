@@ -309,6 +309,8 @@ pub struct AppState {
     settings_monitors: settings::monitors::State,
     /// The Screens page's.
     settings_screens: settings::screens::State,
+    /// The folder of the wallpapers, and the one looked for.
+    settings_walls: settings::walls::State,
     /// A screen's size and rate that somebody has yet to say they can see.
     screen_trial: Option<settings::screens::trial::Trial>,
     /// Says where outputs lie among all.

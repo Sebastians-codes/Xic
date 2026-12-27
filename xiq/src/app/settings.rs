@@ -42,6 +42,7 @@ pub(super) mod screens;
 mod shell;
 mod theme;
 pub(super) mod tiles;
+pub(super) mod walls;
 mod xic;
 
 /// The sidebar and the page beside it.
@@ -199,6 +200,8 @@ pub struct View {
     pub carry: Option<arrange::Carry>,
     pub missing: Vec<crate::bar::parts::Part>,
     pub panels: super::stand::Panels,
+    /// Where the wallpapers come from.
+    pub walls: walls::State,
     /// xic's setting whose key is being recorded.
     pub recording: Option<String>,
     pub idle: super::idle::IdlePrefs,
@@ -504,6 +507,7 @@ impl AppState {
                 none.into_iter().filter(|(_, none)| *none).map(|(part, _)| part).collect()
             },
             panels: self.panels,
+            walls: self.settings_walls.clone(),
             recording: self.settings_capture.and_then(|_| self.settings_key_for.clone()),
             idle: self.idle_prefs,
             night: self.night.as_ref().map(|n| (**n).clone()).unwrap_or_default(),
@@ -566,6 +570,8 @@ impl AppState {
             monitors::refresh(self);
         } else if p == PAGE_SCREENS {
             screens::opened(self);
+        } else if p == PAGE_PANELS {
+            walls::refresh(self);
         } else if p == PAGE_AUTOSTART {
             autostart::refresh(self);
         } else if p == PAGE_INPUT {
@@ -629,6 +635,7 @@ impl AppState {
         self.settings_anim.closing = false;
         self.settings_capture = None;
         self.settings_screens = Default::default();
+        self.settings_walls = Default::default();
         (self.settings_drag, self.settings_carry) = (None, None);
         if let Some(i) = self.settings.take() {
             if let Some(o) = self.outs.get_mut(i) {
