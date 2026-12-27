@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """The driver of scripts/windows.sh; run through e2e.sh in its place."""
 
-import json
 import os
 import struct
 import subprocess
@@ -18,14 +17,6 @@ FIRST, SECOND = e2e.COLOURS["foot"], (0x20, 0x70, 0x40)
 SCREEN = (320, 154, 1600, 954)
 # The titlebar's height, and how far from its end the middle of each button is.
 BAR, CLOSE, MAXIMIZE, MINIMIZE = 32, 22, 54, 86
-
-
-def prepare(home):
-    """A dock that is always there, with nothing pinned to it."""
-    path = f"{home}/.local/state/xiq/dock.json"
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as out:
-        json.dump({"enabled": True, "mode": "always", "reserve": True, "pinned": []}, out)
 
 
 def found(shot, colour):
@@ -89,9 +80,23 @@ class User(xlip.Xlip):
         self.other = subprocess.Popen(shell, env=self.env, stderr=subprocess.DEVNULL)
         e2e.until("the second terminal", lambda: found(e2e.screenshot(), SECOND))
 
+    def usual(self):
+        """What xiq is like where nothing was chosen yet: the bar and the dock
+        keep windows clear of them, the launcher is in the middle."""
+        self.second()
+        _, top, _, bottom = self.there(SECOND)
+        self.shot("usual")
+        above, below = top - SCREEN[1], SCREEN[3] - bottom
+        self.expect(f"windows begin {above} below the top and end {below} above the bottom", above > 30 and below > 60)
+        self.ask("launcher", "open")
+        time.sleep(0.8)
+        self.shot("launcher")
+        self.keys.tap(xlip.ESCAPE)
+        time.sleep(0.5)
+        self.session.done("windows are clear of the bar and the dock")
+
     def titlebars(self):
         """They come over open windows, which are that much lower."""
-        self.second()
         _, was, *_ = self.there(SECOND)
         # A border one can see, which goes around the bar as well.
         self.set("client-ring-width", "3")
@@ -221,5 +226,5 @@ class User(xlip.Xlip):
 
 
 if __name__ == "__main__":
-    parts = ["titlebars", "maximized", "fullscreen", "minimized", "dragged", "floating", "docked", "closed"]
-    xlip.drive("windows", User, parts, prepare)
+    parts = ["usual", "titlebars", "maximized", "fullscreen", "minimized", "dragged", "floating", "docked", "closed"]
+    xlip.drive("windows", User, parts, lambda home: None)

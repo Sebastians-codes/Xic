@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn geometry_matches_the_bar_and_hugs_results() {
-        let g = Geom::for_screen(SCREEN, &Panels::default());
+        let g = Geom::for_screen(SCREEN, &chosen(Place::Bottom, Apps::List, Panels::default().rows));
         assert_eq!((g.stand.w, g.stand.h), (1050, 14 * 2 + 40 + 6 + 18 + 6 + 12 * 36));
         let h = |n: usize| g.body_h(&launcher(n));
         assert!(h(3) < h(12) && h(40) == h(12), "grows with results, capped");

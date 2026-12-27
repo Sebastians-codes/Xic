@@ -845,6 +845,7 @@ pub(super) mod tests {
         }
         // (Straight into the map: `edit` would save to the real bar.json.)
         app.bar_prefs.monitors.insert("A".into(), super::super::scale::BarMon { style, clock_mode: mode, ..Default::default() });
+        app.bar_prefs.fallback.style = STYLE_NOTCH;
         app
     }
 
@@ -896,6 +897,7 @@ pub(super) mod tests {
         (app.outs[0].geom_w, app.outs[0].geom_h) = (1920, 1080);
         app.dock.enabled = true;
         app.dock.mode = crate::app::dock::Mode::Dodge;
+        app.dock.look = crate::app::dock::DockLook::Droplet;
         app.model.comp.workspaces.push(Workspace { id: 1, idx: 1, name: String::new(), output: "A".into(), active: true, urgent: false });
         app.model.comp.windows.push(Window { ws_id: Some(1), app_id: "foot".into(), floating: true, ..Default::default() });
         let at = |app: &mut AppState, bottom: i32| {
@@ -912,6 +914,7 @@ pub(super) mod tests {
         // The launcher takes the dock's edge for a while: a float near it,
         // which never reached it, does not keep it away afterwards.
         assert_eq!(at(&mut app, top - 4), Some(1.0));
+        app.panels.spots[crate::app::stand::Which::Launcher as usize] = crate::app::stand::Place::Bottom.into();
         (app.l_out, app.launcher.open) = (Some(0), true);
         assert_eq!(at(&mut app, top - 4), Some(0.0), "the launcher's");
         app.launcher.open = false;

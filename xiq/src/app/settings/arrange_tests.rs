@@ -5,9 +5,11 @@ use super::*;
 /// Past the pictures of the styles.
 const SCROLL: u32 = bar::ABOVE - 60;
 
-/// The Bar page of the only monitor, as laid out, scrolled to the parts.
+/// The Bar page of the only monitor, which has the notch, as laid out, scrolled
+/// to the parts.
 fn open() -> AppState {
     let mut app = one_monitor();
+    app.bar_prefs.monitors.insert("A".into(), crate::app::scale::BarMon { style: STYLE_NOTCH, ..Default::default() });
     app.settings_scroll = SCROLL;
     app.settings = Some(0);
     app.settings_page = PAGE_BAR;

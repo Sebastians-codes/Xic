@@ -12,6 +12,7 @@
 use ab_glyph_rasterizer::{point, Rasterizer};
 
 use super::fb::{premul, Buf, Rect};
+use crate::ui::scene::ScreenEdge;
 
 /// One point of the outline.
 type P = (f32, f32);
@@ -281,14 +282,30 @@ pub fn fill_side_drop(buf: &mut Buf, edge: f32, top: f32, h: f32, ext: f32, fil:
     }
 }
 
-/// A bar whose lower corners curve down into the sides `r` ends at.
-pub fn fill_curved(buf: &mut Buf, r: Rect, drop: f32, color: [u8; 4]) {
-    let (x0, x1, y0, y) = (r.x as f32, r.right() as f32, r.y as f32, r.bottom() as f32);
-    let d = drop.clamp(0.0, r.w as f32 / 2.0);
-    let mut o: Vec<P> = vec![(x0, y0), (x1, y0), (x1, y + d)];
-    arc(&mut o, (x1 - d, y + d), (x1, y + d), (x1 - d, y), 10);
-    o.push((x0 + d, y));
-    arc(&mut o, (x0 + d, y + d), (x0 + d, y), (x0, y + d), 10);
+/// A bar at an edge of the screen whose corners away from it curve on into the
+/// sides `r` ends at, `drop` px along them. It goes on beyond its edge and its
+/// ends for `past` px.
+pub fn fill_curved(buf: &mut Buf, r: Rect, at: ScreenEdge, (drop, past): (f32, f32), color: [u8; 4]) {
+    let upright = matches!(at, ScreenEdge::Left | ScreenEdge::Right);
+    let (long, thick) = if upright { (r.h as f32, r.w as f32) } else { (r.w as f32, r.h as f32) };
+    let d = drop.clamp(0.0, long / 2.0);
+    // Along the edge, and away from it.
+    let end = thick + d;
+    let mut o: Vec<P> = vec![(-past, -past), (long + past, -past), (long + past, end), (long, end)];
+    arc(&mut o, (long - d, end), (long, end), (long - d, thick), 10);
+    o.push((d, thick));
+    arc(&mut o, (d, end), (d, thick), (0.0, end), 10);
+    o.push((-past, end));
+    let (x0, y0, x1, y1) = (r.x as f32, r.y as f32, r.right() as f32, r.bottom() as f32);
+    for p in &mut o {
+        let (u, v) = *p;
+        *p = match at {
+            ScreenEdge::Top => (x0 + u, y0 + v),
+            ScreenEdge::Bottom => (x0 + u, y1 - v),
+            ScreenEdge::Left => (x0 + v, y0 + u),
+            ScreenEdge::Right => (x1 - v, y0 + u),
+        };
+    }
     fill_outline(buf, &o, color);
 }
 

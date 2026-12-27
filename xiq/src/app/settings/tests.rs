@@ -91,7 +91,7 @@ pub(super) fn view(n: usize) -> View {
                 look: 0,
                 size: (1920, 1080),
                 scale: 1.0,
-                bar: super::super::scale::BarMon { clock: k == 0, ..Default::default() },
+                bar: super::super::scale::BarMon { clock: k == 0, style: crate::app::STYLE_NOTCH, ..Default::default() },
                 dock_on: k == 0,
                 dock_look: <DockLook as crate::config::Look>::ALL[std::env::var("XIQ_LOOK").ok().and_then(|l| l.parse().ok()).unwrap_or(0)],
                 dock_edge: Edge::ALL[std::env::var("XIQ_EDGE").ok().and_then(|e| e.parse().ok()).unwrap_or(0)],

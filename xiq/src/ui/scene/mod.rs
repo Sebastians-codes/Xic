@@ -8,7 +8,7 @@
 pub mod node;
 pub mod style;
 
-pub use node::{Column, Ctx, Item, Node, Notch, Pad, Panel, Row, Stack, Text};
+pub use node::{Column, Ctx, Item, Node, Notch, Pad, Panel, Row, ScreenEdge, Stack, Text};
 pub use style::{Align, HAlign, Style};
 
 use crate::ui::render::fb::{premul, Buf, Rect};
@@ -51,7 +51,13 @@ pub fn item_bounds(item: &Item, fonts: &FontSet) -> Rect {
         }
         Item::Droplet { x, y, w, ext, fillet, .. } => rect_f(x - fillet, *y, x + w + fillet, y + ext),
         Item::Card { x, y, w, h, fillet, .. } => rect_f(x - fillet, *y, x + w + fillet, y + h),
-        Item::Curved { rect, drop, .. } => Rect::new(rect.x, rect.y, rect.w, rect.h + drop.ceil() as u32),
+        Item::Curved { rect, at, drop, past, .. } => {
+            let [x0, y0, x1, y1] = [rect.x, rect.y, rect.right(), rect.bottom()].map(|v| v as f32);
+            let of = |edge| if *at == edge { *past } else { *drop };
+            let along = matches!(at, ScreenEdge::Top | ScreenEdge::Bottom);
+            let (h, v) = if along { ([*past; 2], [of(ScreenEdge::Top), of(ScreenEdge::Bottom)]) } else { ([of(ScreenEdge::Left), of(ScreenEdge::Right)], [*past; 2]) };
+            rect_f(x0 - h[0], y0 - v[0], x1 + h[1], y1 + v[1])
+        }
         Item::Quad { at, within, .. } => {
             let ends = |of: fn(&(f32, f32)) -> f32| at.iter().map(of).fold((f32::MAX, f32::MIN), |(l, m), v| (l.min(v), m.max(v)));
             let ((x0, x1), (y0, y1)) = (ends(|p| p.0), ends(|p| p.1));
@@ -221,7 +227,7 @@ impl<'a> CpuRenderer<'a> {
                     let clip = clip.then_some(*rect);
                     self.text(buf, *rect, text, *color, *size, *family, *tracking, *halign, *valign, clip)
                 }
-                Item::Curved { rect, drop, color } => crate::ui::render::path::fill_curved(buf, *rect, *drop, *color),
+                Item::Curved { rect, at, drop, past, color } => crate::ui::render::path::fill_curved(buf, *rect, *at, (*drop, *past), *color),
                 Item::Disc { cx, cy, r, angle, size, px, alpha } => buf.blit_disc(*cx, *cy, *r, *angle, px, *size, *alpha),
                 Item::Rays { cx, cy, r0, width, lens, color } => {
                     crate::ui::render::path::fill_rays(buf, *cx, *cy, *r0, *width, lens, *color)
@@ -432,9 +438,10 @@ pub fn scale_items(items: &mut [Item], s: f32) {
                 *radius *= s;
                 rim.0 *= s;
             }
-            Item::Curved { rect, drop, .. } => {
+            Item::Curved { rect, drop, past, .. } => {
                 r(rect);
                 *drop *= s;
+                *past *= s;
             }
             Item::Graph { rect, step, shift, .. } => {
                 r(rect);

@@ -141,14 +141,22 @@ impl DockSettings {
         Self::read(&state_file().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
     }
 
-    /// (A look that is a number was kept before there were any: it was
-    /// nothing's.)
+    /// The dock where nothing was chosen: always there, with windows clear of it.
+    fn usual() -> Self {
+        Self { enabled: true, mode: Mode::Always, reserve: true, ..Default::default() }
+    }
+
+    /// (What a file says nothing of is as it was before that could be chosen. A
+    /// look that is a number was kept before there were any: it was nothing's.)
     fn read(v: &serde_json::Value) -> Self {
+        if v.is_null() {
+            return Self::usual();
+        }
         Self {
             enabled: v["enabled"].as_bool().unwrap_or(true),
             edge: Edge::ALL.into_iter().find(|e| v["edge"].as_str() == Some(e.key())).unwrap_or_default(),
             mode: Mode::ALL.into_iter().find(|m| v["mode"].as_str() == Some(m.key())).unwrap_or_default(),
-            look: DockLook::read(&v["look"]),
+            look: if v["look"].is_string() { DockLook::read(&v["look"]) } else { DockLook::Droplet },
             reserve: v["reserve"].as_bool().unwrap_or(false),
             pinned: v["pinned"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect(),
             monitors: v["monitors"]
@@ -494,7 +502,7 @@ impl AppState {
     pub(super) fn dock_above(&self, i: usize) -> u32 {
         let o = &self.outs[i];
         let stays = self.bar_style(i) != STYLE_NOTCH && self.bar_prefs.of(&o.name).clock_mode == 0;
-        if stays && self.dock_look(i) == DockLook::Full && self.dock_edge(i).vertical() { o.hang_y() } else { 0 }
+        if stays && self.dock_look(i).stretches() && self.dock_edge(i).vertical() { o.hang_y() } else { 0 }
     }
 
     /// The dock on output `i`, with `n` icons.
@@ -994,12 +1002,22 @@ mod tests {
     }
 
     #[test]
+    fn where_nothing_was_chosen_it_is_curved_and_windows_stay_clear_of_it() {
+        let s = DockSettings::read(&serde_json::Value::Null);
+        assert_eq!((s.on("A"), s.edge_of("A"), s.look_of("A")), (true, Edge::Bottom, DockLook::Curved));
+        assert_eq!((s.mode_of("A"), s.reserve_of("A")), (Mode::Always, true));
+        // One that was there before stays as it was.
+        let had = DockSettings::read(&serde_json::json!({ "pinned": ["foot.desktop"] }));
+        assert_eq!((had.look_of("A"), had.mode_of("A"), had.reserve_of("A")), (DockLook::Droplet, Mode::Dodge, false));
+    }
+
+    #[test]
     fn per_monitor_overrides_the_defaults() {
         let mut s = DockSettings { enabled: true, edge: Edge::Bottom, ..Default::default() };
         s.set_edge("OUT-A", Edge::Right);
         s.set_on("OUT-B", false);
         s.set_look("OUT-B", DockLook::Full);
-        assert_eq!((s.on("OUT-A"), s.edge_of("OUT-A"), s.look_of("OUT-A")), (true, Edge::Right, DockLook::Droplet));
+        assert_eq!((s.on("OUT-A"), s.edge_of("OUT-A"), s.look_of("OUT-A")), (true, Edge::Right, DockLook::Curved));
         assert_eq!((s.on("OUT-B"), s.edge_of("OUT-B"), s.look_of("OUT-B")), (false, Edge::Bottom, DockLook::Full));
         assert_eq!((s.on("OUT-C"), s.edge_of("OUT-C")), (true, Edge::Bottom));
     }
@@ -1019,7 +1037,7 @@ mod tests {
         app.set_dock_look(0, DockLook::Shelf);
         app.step_dock(0.0);
         assert_eq!((app.dock_look(0), to(&app)), (DockLook::Shelf, Some(1.0)));
-        assert_eq!(app.dock_look(1), DockLook::Droplet, "the other monitor's is its own");
+        assert_eq!(app.dock_look(1), DockLook::Curved, "the other monitor's is its own");
     }
 
     #[test]

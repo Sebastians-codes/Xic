@@ -17,7 +17,7 @@ use crate::config as N;
 use crate::model::{BarModel, Target};
 use crate::ui::render::fb::Rect;
 use crate::ui::render::font::{Family, FontSet};
-use crate::ui::scene::{Align, HAlign, Item, Style};
+use crate::ui::scene::{Align, HAlign, Item, ScreenEdge, Style};
 
 /// The floating bar lines up with the windows: inset from the screen's
 /// sides and top by the compositor's gaps, its corners as round as theirs
@@ -309,7 +309,7 @@ pub fn layout(v: &Show, parts: &Parts, middle: Middle, w: u32) -> Laid {
         };
         (there.iter().zip(&pieces).map(shape).collect(), there)
     } else if v.style == STYLE_CURVED {
-        (vec![Item::Curved { rect: bar, drop: CURVE as f32, color: bg }], vec![bar])
+        (vec![Item::Curved { rect: bar, at: ScreenEdge::Top, drop: CURVE as f32, past: 0.0, color: bg }], vec![bar])
     } else {
         (vec![panel(bar, Some(bg), radius, None)], vec![bar])
     };

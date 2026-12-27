@@ -5,27 +5,30 @@
 //! which edge it is at.
 
 use super::{Edge, ICON, SMALL, TRIGGER};
+use crate::bar::full::CURVE;
 use crate::config::{self as N, Look};
 use crate::ui::render::deco::{Open, PAST};
 use crate::ui::render::fb::Rect;
-use crate::ui::scene::{Item, Style};
+use crate::ui::scene::{Item, ScreenEdge, Style};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DockLook {
-    #[default]
     Droplet,
     Floating,
     Islands,
     Tabs,
     Shelf,
     Full,
+    /// As the bar is that one has at first.
+    #[default]
+    Curved,
 }
 
 impl Look for DockLook {
-    const ALL: &'static [Self] = &[DockLook::Droplet, DockLook::Floating, DockLook::Islands, DockLook::Tabs, DockLook::Shelf, DockLook::Full];
+    const ALL: &'static [Self] = &[DockLook::Droplet, DockLook::Floating, DockLook::Islands, DockLook::Tabs, DockLook::Shelf, DockLook::Full, DockLook::Curved];
 
     fn name(self) -> &'static str {
-        ["Droplet", "Floating", "Islands", "Tabs", "Shelf", "Full"][self as usize]
+        ["Droplet", "Floating", "Islands", "Tabs", "Shelf", "Full", "Curved"][self as usize]
     }
 }
 
@@ -58,6 +61,7 @@ impl DockLook {
             DockLook::Tabs => "each app grows out of the edge by itself",
             DockLook::Shelf => "a low board that the icons stand on",
             DockLook::Full => "as long as the screen's edge",
+            DockLook::Curved => "as long as the edge, its ends curving into the screen's sides",
         }
     }
 
@@ -70,13 +74,24 @@ impl DockLook {
             // (The flares of two beside each other meet at the edge.)
             DockLook::Tabs => Measures { thick: 64, cell: ICON + 28, pad: 6, flare: 8, round: 16.0, mark: 5.0, ..droplet },
             DockLook::Shelf => Measures { thick: 24, pad: 16, flare: 10, round: 10.0, mark: 6.0, ..droplet },
-            DockLook::Full => Measures { thick: 60, lift: 9, flare: 0, round: 0.0, mark: 3.0, ..droplet },
+            DockLook::Full | DockLook::Curved => Measures { thick: 60, lift: 9, flare: 0, round: 0.0, mark: 3.0, ..droplet },
         }
     }
 
     /// From one icon to the next.
     pub fn cell(self) -> u32 {
         self.measures().cell
+    }
+
+    /// It is as long as its edge, whatever is on it.
+    pub fn stretches(self) -> bool {
+        matches!(self, DockLook::Full | DockLook::Curved)
+    }
+
+    /// How far its ends run on along the screen's sides: as far as those of the
+    /// bar that is curved.
+    fn curve(self) -> u32 {
+        if self == DockLook::Curved { CURVE } else { 0 }
     }
 
     /// Whether each app has a piece of its own.
@@ -149,7 +164,7 @@ impl Plan {
 
     /// It is as long as its edge, whatever is on it.
     pub fn stretches(&self) -> bool {
-        self.look == DockLook::Full
+        self.look.stretches()
     }
 
     /// From the first icon's start to the last one's end.
@@ -202,7 +217,7 @@ impl Plan {
         (flare, self.long - 2 * flare)
     }
 
-    /// How far it reaches into the screen.
+    /// How far it reaches into the screen, but for the ends of a curved one.
     pub fn deep(&self) -> u32 {
         let m = self.look.measures();
         // (What stands on a shelf is higher than it, and lit a little beyond.)
@@ -216,7 +231,7 @@ impl Plan {
 
     /// Its surface, with the room for its shadow.
     pub fn surface(&self) -> (u32, u32) {
-        let (long, deep) = (self.long + 2 * self.beside(), self.deep() + self.room);
+        let (long, deep) = (self.long + 2 * self.beside(), self.deep() + self.look.curve() + self.room);
         if self.edge.vertical() { (deep, long) } else { (long, deep) }
     }
 
@@ -251,14 +266,20 @@ impl Plan {
 
     /// What is uncovered of it then.
     pub fn seen(&self, ext: f32) -> Rect {
-        self.at(0, 0, self.long, self.out(ext))
+        self.at(0, 0, self.long, self.out(ext) + self.curved(ext))
+    }
+
+    /// How far its ends run on then: they come and go with it.
+    fn curved(&self, ext: f32) -> u32 {
+        (self.look.curve() as f32 * ext.clamp(0.0, 1.0)).round() as u32
     }
 
     /// Where it takes the pointer: what's uncovered of it, down to the screen's
-    /// edge, or hidden, a thin strip there to call it back.
+    /// edge, or hidden, a thin strip there to call it back. (Between a curved
+    /// one's ends is what lies behind it.)
     pub fn input(&self, ext: f32) -> [i32; 4] {
         let (from, long) = self.body();
-        let r = if ext > 0.05 { self.seen(ext) } else { self.at(from, 0, long, TRIGGER) };
+        let r = if ext > 0.05 { self.at(0, 0, self.long, self.out(ext)) } else { self.at(from, 0, long, TRIGGER) };
         [r.x as i32, r.y as i32, r.w as i32, r.h as i32]
     }
 
@@ -275,6 +296,7 @@ impl Plan {
             DockLook::Floating => vec![self.card(from + self.beside(), long, ext, color)],
             DockLook::Islands => (0..self.icons).map(|k| self.card(tile(k) + self.beside(), ICON + 2 * m.pad, ext, color)).collect(),
             DockLook::Full => vec![self.strip(self.out(ext) as f32, color)],
+            DockLook::Curved => vec![self.bent(ext, color)],
         }
     }
 
@@ -316,6 +338,18 @@ impl Plan {
             Edge::Right => (w as f32 - ext, 0.0, ext + PAST, long),
         };
         Item::Card { x, y, w, h, fillet: 0.0, top_radius: 0.0, radius: 0.0, color }
+    }
+
+    /// The same with its ends curving on into the screen's sides.
+    fn bent(&self, ext: f32, color: N::Rgba) -> Item {
+        let at = match self.edge {
+            Edge::Bottom => ScreenEdge::Bottom,
+            Edge::Top => ScreenEdge::Top,
+            Edge::Left => ScreenEdge::Left,
+            Edge::Right => ScreenEdge::Right,
+        };
+        let rect = self.at(0, 0, self.long, self.out(ext));
+        Item::Curved { rect, at, drop: self.curved(ext) as f32, past: PAST, color }
     }
 
     /// Which of its sides go on beyond the screen, and have no outline. (One
@@ -405,7 +439,7 @@ impl Plan {
     pub fn flat(&self) -> Option<u32> {
         match self.look {
             DockLook::Droplet | DockLook::Floating => Some(self.look.measures().round as u32),
-            DockLook::Full => Some(0),
+            DockLook::Full | DockLook::Curved => Some(self.look.curve()),
             DockLook::Islands | DockLook::Tabs | DockLook::Shelf => None,
         }
     }

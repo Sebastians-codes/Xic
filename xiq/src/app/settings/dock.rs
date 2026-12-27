@@ -39,7 +39,7 @@ fn layout(c: &mut Ctx, v: &View, m: &Mon) {
     c.group("Dock");
     c.toggle("Show the dock", "your apps at an edge of this screen", m.dock_on, Act::DockOn);
     c.label(c.y, "Look", m.dock_look.about());
-    c.also("dock style shape floating islands tabs shelf full droplet");
+    c.also("dock style shape floating islands tabs shelf full curved droplet");
     c.y += ROW_I;
     let looks: Vec<_> = DockLook::ALL
         .iter()

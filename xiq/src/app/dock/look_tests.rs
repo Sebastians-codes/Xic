@@ -199,6 +199,7 @@ fn the_sides_beyond_the_screen_have_no_line() {
     assert_eq!(open(DockLook::Islands, Edge::Left, 0.5), left);
     assert_eq!(open(DockLook::Full, Edge::Left, 1.0), Open { top: true, bottom: true, ..left });
     assert_eq!(open(DockLook::Full, Edge::Top, 1.0), Open { left: true, right: true, ..Open::TOP });
+    assert_eq!(open(DockLook::Curved, Edge::Left, 1.0), Open { top: true, bottom: true, ..left });
 }
 
 #[test]
@@ -209,6 +210,32 @@ fn one_as_long_as_its_edge_has_the_icons_in_the_middle() {
     assert_eq!((p.icon(0).x + p.icon(2 * p.cell()).right()) / 2, 960);
     let side = Plan::new(DockLook::Full, Edge::Right, 3, 1040, 28);
     assert_eq!((side.on_screen(SCREEN, 40), side.origin(SCREEN, 40).1), (Rect::new(1860, 40, 60, 1040), 40));
+}
+
+/// As the bar that is curved, and alike at both its ends.
+#[test]
+fn the_ends_of_a_curved_one_run_on_into_the_screens_sides() {
+    let fonts = fonts();
+    for edge in Edge::ALL {
+        let (p, full) = (plan(DockLook::Curved, edge, 3, 28), plan(DockLook::Full, edge, 3, 28));
+        assert_eq!((p.deep(), p.on_screen(SCREEN, 0)), (full.deep(), full.on_screen(SCREEN, 0)), "windows keep as clear of it");
+        let on = covered(&p, 1.0, &fonts);
+        let long = if edge.vertical() { SCREEN.1 } else { SCREEN.0 };
+        // How deep it is there, along its edge.
+        let deep = |along: u32| {
+            let from_edge = |deep| p.at(along, deep, 1, 1);
+            (0..p.deep() + CURVE).take_while(|d| { let r = from_edge(*d); on(r.x, r.y) }).count() as u32
+        };
+        for along in [0, 1, 4, 9, CURVE, long / 2] {
+            assert!(deep(along).abs_diff(deep(long - 1 - along)) <= 1, "{edge:?}: {} and {}", deep(along), deep(long - 1 - along));
+        }
+        assert!(deep(0) > p.deep() + CURVE / 2 && deep(4) > p.deep() && deep(0) > deep(4), "{edge:?}: {}", deep(0));
+        assert_eq!(deep(long / 2), p.deep(), "{edge:?}");
+        let ends = p.at(0, p.deep(), long, 1);
+        let [x, y, w, h] = p.input(1.0).map(|v| v as u32);
+        assert_eq!(Rect::intersect(ends, Rect::new(x, y, w, h)).w.min(1) * Rect::intersect(ends, Rect::new(x, y, w, h)).h, 0, "{edge:?}: what is between them is not the dock's");
+        assert!(inside(ends, p.seen(1.0)), "{edge:?}");
+    }
 }
 
 #[test]
@@ -222,7 +249,7 @@ fn a_window_more_is_a_mark_more_up_to_three() {
 
 #[test]
 fn length_grows_with_icons() {
-    for &look in DockLook::ALL.iter().filter(|l| **l != DockLook::Full) {
+    for &look in DockLook::ALL.iter().filter(|l| !l.stretches()) {
         let long = |n| plan(look, Edge::Bottom, n, 0).surface().0;
         assert_eq!(long(3) - long(2), look.cell());
         assert_eq!(long(0), long(1), "never nothing");

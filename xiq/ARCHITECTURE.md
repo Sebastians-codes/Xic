@@ -228,6 +228,11 @@ surface is set up for; everything that hangs from the bar's lower edge goes by
 `Out::bar_h`. Settings → Bar changes them (`app/settings/bar.rs`; the parts are
 dragged about in `arrange.rs`). Tests neither read nor write that file.
 
+Where nothing was chosen the bar and the dock are the curved ones, always there
+and with their space reserved, and the launcher is in the middle
+(`BarMon::default`, `DockSettings::usual`, `Panels::default`). A file from before
+the bar's or the dock's could be chosen is read as what there was then.
+
 ## Settings
 
 One panel (`app/settings.rs`), whose pages are the rows of one table: `PAGES`,
