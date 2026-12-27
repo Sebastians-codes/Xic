@@ -20,6 +20,15 @@ impl Layout {
         }
     }
 
+    /// The focused window alone: out of a stack it becomes a column of its own
+    /// on that side; one that is its whole column moves as that does.
+    pub(super) fn move_aside(&mut self, to: Horizontal) {
+        match self.strip_mut().focused_column().map(|c| c.windows.len()) {
+            Some(2..) => self.expel(to),
+            _ => self.move_column(to, true),
+        }
+    }
+
     /// The column enters the neighbouring monitor from the side it came from.
     fn move_column_across(&mut self, to: Horizontal) {
         let Some(monitor) = self.neighbour_monitor(to.into()) else {

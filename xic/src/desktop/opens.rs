@@ -1,6 +1,6 @@
 //! What windows open as where no rule says it, tiles of the strip or floats:
 //! on every workspace, and on those the user gave something of their own. A
-//! workspace that turns from floats to tiles has its floats tiled.
+//! workspace that turns from one to the other takes its windows along.
 
 use layout::{Action, Dest, Fill, WindowId, WorkspaceId};
 
@@ -20,9 +20,9 @@ pub(super) struct Opens {
     pub own: Own,
     /// What each workspace was when last looked at.
     was: [bool; WORKSPACES.len()],
-    /// The windows that float whatever the workspace is: dialogs, those of a
-    /// fixed size, and those a rule floats.
-    by_themselves: Vec<WindowRef>,
+    /// The windows that are one whatever the workspace is, and whether they
+    /// float: dialogs, those of a fixed size, and those a rule says it of.
+    by_themselves: Vec<(WindowRef, bool)>,
 }
 
 impl Opens {
@@ -31,15 +31,14 @@ impl Opens {
         own.unwrap_or(self.float)
     }
 
-    pub fn by_itself(&mut self, window: WindowRef, floats: bool) {
-        self.by_themselves.retain(|&w| w != window);
-        if floats {
-            self.by_themselves.push(window);
-        }
+    pub fn by_itself(&mut self, window: WindowRef, floats: Option<bool>) {
+        self.by_themselves.retain(|w| w.0 != window);
+        let floats = floats.map(|floats| (window, floats));
+        self.by_themselves.extend(floats);
     }
 
     pub fn closed(&mut self, window: WindowRef) {
-        self.by_itself(window, false);
+        self.by_itself(window, None);
     }
 }
 
@@ -98,35 +97,27 @@ impl Desktop {
         places.then_some(Command::Layout(Action::FillFloating { window, to }))
     }
 
-    /// Tiles the floats of the workspaces whose windows have come to be
-    /// tiles. Once a turn: what every workspace is and what one is of its own
-    /// may be said one after the other, and between them that one would seem
-    /// to turn.
-    pub fn tile_turned(&mut self) {
+    /// Has the windows float, or tiles them, of the workspaces that have come
+    /// to be that, but for those that are the other by themselves. Once a
+    /// turn: what every workspace is and what one is of its own may be said
+    /// one after the other, and between them that one would seem to turn.
+    pub fn turn_windows(&mut self) {
         for at in 0..WORKSPACES.len() {
-            let on = WorkspaceId(at);
-            let floats = self.clients.opens.floats(on);
-            if std::mem::replace(&mut self.clients.opens.was[at], floats) && !floats {
-                self.tile_floats(on);
+            let workspace = WorkspaceId(at);
+            let opens = &mut self.clients.opens;
+            let float = opens.floats(workspace);
+            if std::mem::replace(&mut opens.was[at], float) == float {
+                continue;
             }
-        }
-    }
-
-    /// Not those that float by themselves, nor the scratchpad's.
-    fn tile_floats(&mut self, on: WorkspaceId) {
-        self.cancel_drag();
-        let floating = self.layout.workspace(on).map_or(&[][..], |w| w.floating());
-        let opens = &self.clients.opens;
-        let stays = |w: WindowId| {
-            let client = self.clients.of(w);
-            let own = client.is_some_and(|c| opens.by_themselves.contains(&c));
-            own || self.layout.is_scratched(w)
-        };
-        // Each goes right of the focused column: the last opened first has
-        // them in their order.
-        let turned = floating.iter().rev().copied().filter(|&w| !stays(w));
-        for window in turned.collect::<Vec<_>>() {
-            self.apply(Action::SetFloating { window, on: false });
+            self.cancel_drag();
+            let others = self.clients.opens.by_themselves.iter();
+            let others = others.filter(|(_, floats)| *floats != float);
+            let but = others.filter_map(|(w, _)| self.clients.window(*w));
+            self.apply(Action::Turn {
+                workspace,
+                float,
+                but: but.collect(),
+            });
         }
     }
 }

@@ -1,5 +1,5 @@
 //! Mod pressed and let go of with nothing done in between: a tap, which opens
-//! the launcher where the user has chosen so.
+//! the launcher unless the user has chosen that it doesn't.
 
 use std::time::Duration;
 
@@ -13,11 +13,20 @@ use crate::server::Order;
 /// Held longer it was reached for, and thought better of.
 const TAP: Duration = Duration::from_millis(500);
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Tap {
     pub on: bool,
     /// The key that is down, and since when, while nothing else was done.
     down: Option<(u32, Duration)>,
+}
+
+impl Default for Tap {
+    fn default() -> Self {
+        Tap {
+            on: true,
+            down: None,
+        }
+    }
 }
 
 /// Whether a key is Mod. Of the two Alts the right one is AltGr on many

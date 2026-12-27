@@ -74,10 +74,10 @@ impl Workspace {
         self.view.offset
     }
 
-    /// Exactly one tiled window: it is shown full width unless the user chose
-    /// a width.
+    /// All tiled windows are in one column: it is shown full width unless the
+    /// user chose a width.
     pub(crate) fn is_alone(&self) -> bool {
-        matches!(self.columns.as_slice(), [only] if only.windows.len() == 1)
+        self.columns.len() == 1
     }
 
     /// Puts the column right of the focused one and focuses it; left of it

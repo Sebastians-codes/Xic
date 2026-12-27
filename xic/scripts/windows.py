@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import e2e  # noqa: E402
 import xlip  # noqa: E402
 
-ALT, TAB, F = 56, 15, 33
+ALT, TAB, F, L = 56, 15, 33, 38
 UP, LEFT, RIGHT, DOWN = 103, 105, 106, 108
 FIRST, SECOND = e2e.COLOURS["foot"], (0x20, 0x70, 0x40)
 # xic's window on KWin's screen: left, top, right, bottom.
@@ -244,15 +244,16 @@ class User(xlip.Xlip):
         self.session.done("the arrows placed it")
 
     def resized(self):
-        """By the border at its right, which is just beside it."""
+        """By the border at its left, which is just beside it: at its right is
+        the other one, which floats too by now."""
         left, top, right, bottom = self.there(SECOND)
-        at = (right + 5, (top + bottom) // 2)
+        at = (left - 5, (top + bottom) // 2)
         self.point(*at)
         self.shot("border")
-        self.drag(at, (at[0] + 80, at[1]), hold=0)
+        self.drag(at, (at[0] - 80, at[1]), hold=0)
         time.sleep(0.4)
         now = self.there(SECOND)
-        self.expect(f"it went from {(left, right)} to {(now[0], now[2])}", now[0] == left and abs(now[2] - right - 80) <= 12)
+        self.expect(f"it went from {(left, right)} to {(now[0], now[2])}", abs(now[2] - right) <= 12 and abs(now[0] - left + 80) <= 12)
         self.session.done("a window was resized by its border")
 
     def tiled(self):
@@ -264,9 +265,55 @@ class User(xlip.Xlip):
         self.shot("tiled-again")
         self.session.done("a workspace turned to tiles had its floats tiled")
 
+    def stacked(self):
+        """A stack with nothing beside it has all of the width; Super+Shift+L
+        takes only the window with the focus out of it."""
+        with_alt = lambda: (self.keys.key(ALT, 1), self.keys.bind(e2e.H), self.keys.key(ALT, 0))
+        with_alt()
+        time.sleep(0.6)
+        self.shot("stacked")
+        first, second = self.there(FIRST), self.there(SECOND)
+        self.expect(f"they are at {first} and {second}, no stack", first[0] == second[0] and first[2] == second[2] and first[1] != second[1])
+        wide = second[2] - second[0]
+        self.expect(f"the stack is {wide} wide", wide > (SCREEN[2] - SCREEN[0]) * 9 // 10)
+        self.session.done("a stack alone was as wide as the screen")
+        self.keys.key(e2e.SHIFT, 1)
+        self.keys.bind(L)
+        self.keys.key(e2e.SHIFT, 0)
+        time.sleep(0.6)
+        self.shot("moved-aside")
+        first, second = self.there(FIRST), self.there(SECOND)
+        self.expect(f"they are at {first} and {second}, not beside each other", first[2] < second[0] and first[1] == second[1])
+        self.session.done("only the focused window was moved out of it")
+
+    def turned(self):
+        """The workspace turns to floats: its tiles stay where they are, as
+        large but for what a floating terminal takes off to have whole letters,
+        and can be resized by their borders."""
+        was = [self.there(colour) for colour in (FIRST, SECOND)]
+        self.set("new-windows", "float")
+        time.sleep(0.6)
+        self.shot("turned")
+        now = [self.there(colour) for colour in (FIRST, SECOND)]
+        for (left, top, right, bottom), at in zip(was, now):
+            letters = 0 <= right - at[2] < 16 and 0 <= bottom - at[3] < 32
+            self.expect(f"they went from {was} to {now}", at[:2] == (left, top) and letters)
+        left, top, right, bottom = now[1]
+        at = ((left + right) // 2, bottom + 5)
+        self.drag(at, (at[0], at[1] - 120), hold=0)
+        time.sleep(0.4)
+        second = self.there(SECOND)
+        self.expect(f"it went from {now[1]} to {second}", second[:2] == (left, top) and abs(bottom - 120 - second[3]) <= 32)
+        # (But for the shadow that falls on its edge.)
+        first = self.there(FIRST)
+        self.expect(f"the other one went from {now[0]} to {first}", all(abs(a - b) <= 8 for a, b in zip(first, now[0])))
+        self.shot("turned-resized")
+        self.set("new-windows", "tile")
+        time.sleep(0.6)
+        self.session.done("tiles floated where they were, and were resized by the border")
+
     def launched(self):
-        """Super alone, once that was chosen, and xic's mark on the bar."""
-        self.set("super-launcher", "on")
+        """Super alone, as it is from the start, and xic's mark on the bar."""
         before = e2e.screenshot()
         self.keys.tap(e2e.LOGO)
         time.sleep(0.8)
@@ -291,5 +338,5 @@ class User(xlip.Xlip):
 
 
 if __name__ == "__main__":
-    parts = ["usual", "titlebars", "maximized", "fullscreen", "minimized", "dragged", "floating", "placed", "resized", "docked", "tiled", "launched", "closed"]
+    parts = ["usual", "titlebars", "maximized", "fullscreen", "minimized", "dragged", "floating", "placed", "resized", "docked", "tiled", "stacked", "turned", "launched", "closed"]
     xlip.drive("windows", User, parts, lambda home: None)

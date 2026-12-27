@@ -14,7 +14,7 @@ pub struct Shortcut {
 
 /// Keys by the names a settings page gives them. The letters and digits are
 /// those of a US keyboard's places.
-const NAMES: [(&str, u32); 92] = [
+pub(super) const NAMES: [(&str, u32); 92] = [
     ("A", 30),
     ("B", 48),
     ("C", 46),

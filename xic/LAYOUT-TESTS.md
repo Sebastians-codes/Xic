@@ -47,6 +47,7 @@ the passed-in clock, never real time.
 - `autofull_back_to_full_when_alone`: closing the other window makes the remaining auto-full window full again.
 - `autofull_user_width_not_grown_when_alone` (must not): a user-set ⅔ window left alone stays ⅔.
 - `autofull_per_workspace`: a lone window on 2 stays full while 1 has three columns.
+- `autofull_a_lone_stack_is_full`: windows stacked in the only column are full width; ½ once another column comes.
 - `autofull_floating_ignored`: a floating window doesn't count as a second window.
 
 ## Pin full width (Mod+F)
@@ -80,6 +81,8 @@ the passed-in clock, never real time.
 - `move_column_crosses_monitor_at_end`: Shift+L on the last column moves it to B's active workspace.
 - `move_column_no_cross_with_period` (must not): Shift+. on the last column does nothing.
 - `move_window_in_column`: Shift+J/K reorders inside a column.
+- `move_aside_takes_the_focused_window_out_of_its_stack`: Shift+H/L on a stacked window gives it a column of its own on that side, the others staying.
+- `move_aside_moves_a_lone_window_past_a_stack_and_to_the_next_monitor`: alone in its column it goes as the column does.
 - `consume_into_left`: Alt+H puts the focused window into the left column (stacked).
 - `expel_from_column`: Alt+H/L on a window in a multi-window column pops it into its own column.
 - `consume_last_window_removes_column`: consuming a lone window removes its old column (no empty column).

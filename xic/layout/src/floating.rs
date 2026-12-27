@@ -8,7 +8,7 @@ use crate::model::WindowId;
 use crate::workspace::Workspace;
 
 /// How much of a float stays on its work area, so it can be taken hold of.
-const REACH: Logical = 64;
+pub(crate) const REACH: Logical = 64;
 /// A window floated for the first time takes at most this share of the work
 /// area, keeping the size it had if that is smaller.
 const FIRST: (f64, f64) = (0.6, 0.7);
@@ -158,14 +158,23 @@ pub(crate) fn first_size(had: Size, work: Rect) -> Size {
 }
 
 /// Where a floated window came from in the strip.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Home {
     /// A window it shared its column with, and its row there.
     stacked: Option<(WindowId, usize)>,
-    left: Option<WindowId>,
+    pub(crate) left: Option<WindowId>,
     right: Option<WindowId>,
+    /// Its column and its row then, to tell the order of several.
+    pub(crate) at: (usize, usize),
     pub(crate) width: Width,
     pub(crate) pinned: bool,
+}
+
+impl Home {
+    /// Whether it was all of the work area that it had there.
+    pub(crate) fn fills(&self) -> bool {
+        self.pinned && self.stacked.is_none()
+    }
 }
 
 impl Workspace {
@@ -175,26 +184,33 @@ impl Workspace {
             .position(|c| c.windows.contains(&window))
     }
 
-    /// Lifts a tiled window out of the strip onto the floats. Had it the
-    /// focus, it keeps it.
-    pub(crate) fn lift(&mut self, window: WindowId) -> Option<Home> {
+    /// Where a tiled window is in the strip, to find back there.
+    pub(crate) fn home_of(&self, window: WindowId) -> Option<Home> {
         let c = self.column_of(window)?;
-        let focused = self.focused_window() == Some(window);
         let beside = |at: Option<usize>| at.and_then(|at| self.columns.get(at)?.focused());
         let column = &self.columns[c];
         let row = column.windows.iter().position(|&w| w == window)?;
         let sibling = column.windows.iter().find(|&&w| w != window);
-        let home = Home {
+        Some(Home {
             stacked: sibling.map(|&w| (w, row)),
             left: beside(c.checked_sub(1)),
             right: beside(Some(c + 1)),
+            at: (c, row),
             width: column.width,
             pinned: column.pinned,
-        };
+        })
+    }
+
+    /// Lifts a tiled window out of the strip onto the floats. Had it the
+    /// focus, it keeps it.
+    pub(crate) fn lift(&mut self, window: WindowId) -> Option<Home> {
+        let home = self.home_of(window)?;
+        let c = self.column_of(window)?;
+        let focused = self.focused_window() == Some(window);
         if c == self.focus {
             self.view.follow();
         }
-        if self.columns[c].remove(row) {
+        if self.columns[c].remove(home.at.1) {
             self.take(c);
         }
         self.floating.push(window);
@@ -242,6 +258,12 @@ impl Workspace {
     pub(crate) fn column_for(&self, home: Home) -> Option<usize> {
         let after = home.left.and_then(|w| Some(self.column_of(w)? + 1));
         after.or_else(|| self.column_of(home.right?))
+    }
+
+    /// Whether anything of what was around it there is still here.
+    pub(crate) fn has_place_for(&self, home: &Home) -> bool {
+        let stacked = home.stacked.and_then(|(w, _)| self.column_of(w));
+        stacked.is_some() || self.column_for(*home).is_some()
     }
 
     /// A column of its own for a docked window; focus stays where it is.

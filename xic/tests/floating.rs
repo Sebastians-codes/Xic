@@ -157,7 +157,10 @@ fn float_all(server: &mut EventLoop, on: bool) {
 fn accepts_new_windows_floating_at_their_own_size_until_told_to_tile() {
     let (mut server, mut c, s) = setup();
     let tiled = open(&mut server, &mut c, s);
+    let was = c.told(tiled).0;
     float_all(&mut server, true);
+    c.roundtrip(&mut server);
+    assert!(!is_tiled(&c, tiled) && c.told(tiled).0 == was);
     // It hears before it draws that it may choose its size.
     let window = c.unmapped(s);
     c.commit(window.surface);
@@ -165,12 +168,14 @@ fn accepts_new_windows_floating_at_their_own_size_until_told_to_tile() {
     assert_eq!(c.told(window).0, (0, 0));
     assert!(!is_tiled(&c, window));
     open_as(&mut server, &mut c, s, (400, 300), |_, _| {});
-    let size = floats(&server)[0].size;
-    assert_eq!((size.w, size.h), (400, 300));
-    assert!(is_tiled(&c, tiled), "one that was open stays what it is");
+    let sizes: Vec<_> = floats(&server)
+        .iter()
+        .map(|f| (f.size.w, f.size.h))
+        .collect();
+    assert_eq!(sizes, [was, (400, 300)]);
     float_all(&mut server, false);
     let window = open(&mut server, &mut c, s);
-    assert!(is_tiled(&c, window));
+    assert!(is_tiled(&c, window) && is_tiled(&c, tiled));
     assert!(floats(&server).is_empty(), "those that floated are tiled");
 }
 

@@ -8,7 +8,7 @@ pub const FULL: f64 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Width {
-    /// The default width, or full while its window is alone on the workspace.
+    /// The default width, or full while it is the only one on the workspace.
     #[default]
     Auto,
     /// Set by the user; auto-full leaves it alone.
@@ -85,8 +85,8 @@ impl Column {
         self.fullscreen
     }
 
-    /// The share of the work area it takes; `alone` when its window is the only
-    /// tiled one on the workspace.
+    /// The share of the work area it takes; `alone` when it is the only one
+    /// on the workspace.
     pub(crate) fn proportion(&self, alone: bool, config: &Config) -> f64 {
         match self.width {
             _ if self.pinned => FULL,

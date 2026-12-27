@@ -14,6 +14,7 @@ mod reopen;
 mod scratch;
 mod sizing;
 mod snap;
+mod turn;
 mod windows;
 mod workspaces;
 
@@ -100,6 +101,13 @@ pub enum Action {
     SetFloating {
         window: WindowId,
         on: bool,
+    },
+    /// Every window of a workspace comes to float where it lies, or goes back
+    /// into the strip; but for these.
+    Turn {
+        workspace: WorkspaceId,
+        float: bool,
+        but: Vec<WindowId>,
     },
     /// Floats it, if it isn't, at this place among the monitors: on the one
     /// its middle is over, kept in reach and within the client's limits.
@@ -190,6 +198,9 @@ pub enum Action {
         cross: bool,
     },
     MoveWindow(Vertical),
+    /// The focused window goes that way and leaves the others of its stack
+    /// behind; alone in its column it goes as with `MoveColumn` and `cross`.
+    MoveAside(Horizontal),
     /// A lone window joins the neighbouring column; a stacked one leaves for a
     /// column of its own on that side.
     ConsumeOrExpel(Horizontal),
@@ -304,6 +315,7 @@ impl Layout {
             Action::FocusWindow(to) => self.focus_window(to),
             Action::MoveColumn { to, cross } => self.move_column(to, cross),
             Action::MoveWindow(to) => self.move_window(to),
+            Action::MoveAside(to) => self.move_aside(to),
             Action::ConsumeOrExpel(to) => self.consume_or_expel(to),
             Action::CyclePresetWidth => self.cycle_preset_width(),
             Action::GrowWidth => self.step_width(self.config.width_step),
@@ -355,6 +367,11 @@ impl Layout {
             Action::Change { window, to } => self.change(window, &to),
             Action::ToggleFloating => self.toggle_floating(),
             Action::SetFloating { window, on } => self.set_floating(window, on),
+            Action::Turn {
+                workspace,
+                float,
+                but,
+            } => self.turn(workspace, float, &but),
             Action::PlaceFloating { window, rect } => self.place_floating(window, rect, None),
             Action::DragFloating { window, rect, at } => self.drag_float(window, rect, at),
             Action::DropFloating { window, rect, at } => self.drop_dragged(window, rect, at),

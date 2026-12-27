@@ -1,0 +1,64 @@
+# Windows
+Focus left, right | Super+H/L
+Focus down, up | Super+J/K
+Move left, right | Super+Shift+H/L
+Move down, up | Super+Shift+J/K
+In or out of a stack | Super+Alt+H/L
+Move the whole column | Super+Shift+,/.
+Next width | Super+R
+Narrower, wider | Super+-/=
+Maximize | Super+F
+Fullscreen | Super+Shift+F
+Close | Super+Q
+A small live picture that stays | Super+P
+
+# Finding a window
+All windows and workspaces | Super+Tab
+Switch window | Alt+Tab
+The other way | Alt+Shift+Tab
+Of the same app | Alt+`
+
+# Floating
+Float, or tile again | Super+V
+Focus them, and back | Super+Shift+V
+Maximize, its own size again | Super+↑/↓
+Left half, right half | Super+←/→
+Put away out of sight | Super+Shift+S
+Bring it here, or away again | Super+S
+
+# Workspaces
+Go to one | Super+1–0
+Move the column to one | Super+Shift+1–0
+Next, previous | Super+Wheel
+
+# Mouse
+Move a window | Super+Left drag
+Resize it | Super+Right drag
+Its usual size | Super+Right double click
+Resize by its border | Left drag
+
+# Programs
+Launcher | Super | super-launcher
+Launcher | Super+Backspace
+Terminal | Super+Enter
+Next wallpaper | Super+W
+Pick a wallpaper | Super+Shift+W
+
+# Screenshots and recording
+Screenshot of what you pick | Print
+Screenshot of the monitor | Shift+Print
+Record, and stop | {record-key}
+Save a game's last seconds | {clip-key} | clips
+Save the last seconds of sound | {sound-key} | sound-clips
+
+# System
+Lock | Super+Ctrl+L
+Log out, restart, shut down | Super+Esc
+Next keyboard language | Super+Space
+Volume, music, brightness | Media keys
+
+# When something is wrong
+Leave xic at once | Ctrl+Alt+Backspace
+A text terminal | Ctrl+Alt+F1–F12
+How fast xic draws | Super+Shift+O
+Direct scanout of games | Super+Shift+D

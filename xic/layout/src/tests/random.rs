@@ -210,7 +210,8 @@ impl Run {
     }
 
     fn arrange(&mut self) -> Action {
-        match self.rng.below(12) {
+        match self.rng.below(13) {
+            12 => Action::MoveAside(self.side()),
             11 => self.size_float(),
             9 => self.resize(),
             10 => match self.window() {
@@ -350,7 +351,12 @@ impl Run {
             return Action::OpenFloating { parent: None, size };
         };
         let rect = self.rect();
-        match self.rng.below(23) {
+        match self.rng.below(24) {
+            22 => Action::Turn {
+                workspace: WorkspaceId(self.rng.below(10)),
+                float: self.rng.below(2) == 0,
+                but: Vec::from_iter((self.rng.below(3) == 0).then_some(window)),
+            },
             0 if self.windows.len() < WINDOWS => Action::OpenFloating {
                 parent: self.window().filter(|_| self.rng.below(2) == 0),
                 size,

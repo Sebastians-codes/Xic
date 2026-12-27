@@ -340,8 +340,9 @@ impl Layout {
                     self.cross_to(to.into());
                 }
             }
-            Action::MoveColumn { to, cross } => {
-                if !self.nudge(window, side(to)) && cross {
+            Action::MoveAside(to) | Action::MoveColumn { to, .. } => {
+                let stays = matches!(action, Action::MoveColumn { cross: false, .. });
+                if !self.nudge(window, side(to)) && !stays {
                     self.float_across(window, to.into());
                 }
             }

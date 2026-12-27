@@ -325,6 +325,7 @@ pub fn repeats(action: &Action) -> bool {
         Action::FocusColumn(_)
             | Action::FocusWindow(_)
             | Action::MoveColumn { .. }
+            | Action::MoveAside(_)
             | Action::MoveWindow(_)
             | Action::ConsumeOrExpel(_)
             | Action::CyclePresetWidth
@@ -391,7 +392,7 @@ fn plain(code: u32) -> Option<Action> {
 
 fn shifted(code: u32) -> Option<Action> {
     if let Some(to) = sideways(code) {
-        return Some(Action::MoveColumn { to, cross: true });
+        return Some(Action::MoveAside(to));
     }
     if let Some(to) = upright(code) {
         return Some(Action::MoveWindow(to));
@@ -415,5 +416,7 @@ fn with_alt(code: u32) -> Option<Action> {
     }
 }
 
+#[cfg(test)]
+mod listed;
 #[cfg(test)]
 mod tests;

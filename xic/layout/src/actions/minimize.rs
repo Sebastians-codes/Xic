@@ -17,6 +17,16 @@ pub(crate) struct Minimized {
     tiled: bool,
 }
 
+impl Minimized {
+    pub fn is_tiled(&self) -> bool {
+        self.tiled
+    }
+
+    pub fn set_tiled(&mut self, tiled: bool) {
+        self.tiled = tiled;
+    }
+}
+
 impl Layout {
     /// Those minimized, and the workspace of each, the one longest so first.
     pub fn minimized(&self) -> impl Iterator<Item = (WindowId, WorkspaceId)> {

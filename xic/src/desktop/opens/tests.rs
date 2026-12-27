@@ -39,7 +39,7 @@ fn set(desktop: &mut Desktop, all: &[(&str, &str)]) {
         let change = desktop.read_setting(name, value).expect(value);
         desktop.change(change);
     }
-    desktop.tile_turned();
+    desktop.turn_windows();
 }
 
 fn open(desktop: &mut Desktop, n: u32, about: About) -> WindowId {
@@ -128,9 +128,62 @@ fn a_workspace_turned_to_tiles_has_its_floats_tiled_and_no_other_has() {
     // Everywhere else once the setting for all is changed.
     set(&mut desktop, &[("new-windows", "tile")]);
     assert!(!desktop.layout.is_floating(there));
-    // The other way what is open stays.
+}
+
+/// Side by side on the strip, each can then be sized by its border.
+#[test]
+fn a_workspace_turned_to_floats_has_its_tiles_float_where_they_lie() {
+    let mut desktop = desktop();
+    let [left, right] = [1, 2].map(|n| plain(&mut desktop, n));
+    desktop.apply(Action::FocusWorkspace(SECOND));
+    let there = plain(&mut desktop, 3);
+    desktop.apply(Action::FocusWorkspace(FIRST));
+    let lie = |d: &Desktop| [left, right].map(|w| d.layout.placement(w).unwrap().rect);
+    let had = lie(&desktop);
     set(&mut desktop, &[("workspace-windows", "1@float")]);
-    assert_eq!(floating(&desktop, &here), [false; 3]);
+    assert_eq!(
+        floating(&desktop, &[left, right, there]),
+        [true, true, false]
+    );
+    assert_eq!(lie(&desktop), had);
+    let edge = Point {
+        x: had[0].loc.x + 100,
+        y: had[0].bottom() + 2,
+    };
+    pull(&mut desktop, edge, (0, -120));
+    let now = lie(&desktop);
+    assert_eq!(
+        now[0].size.h,
+        had[0].size.h - 120,
+        "a lone tile's foot is fixed"
+    );
+    assert_eq!(now[1], had[1]);
+    set(&mut desktop, &[("workspace-windows", "auto")]);
+    assert_eq!(
+        (floating(&desktop, &[left, right]), lie(&desktop)),
+        (vec![false; 2], had)
+    );
+}
+
+#[test]
+fn a_tile_by_a_rule_stays_one() {
+    let mut desktop = desktop();
+    let tiled = Set {
+        float: Some(false),
+        ..Set::NONE
+    };
+    let about = About {
+        set: tiled,
+        ..About::default()
+    };
+    let (ruled, late) = (open(&mut desktop, 1, about), plain(&mut desktop, 2));
+    let other = plain(&mut desktop, 3);
+    desktop.ruled(client(2), tiled);
+    set(&mut desktop, &[("new-windows", "float")]);
+    assert_eq!(
+        floating(&desktop, &[ruled, late, other]),
+        [false, false, true]
+    );
 }
 
 #[test]
@@ -188,6 +241,21 @@ fn carry(desktop: &mut Desktop, window: WindowId, down: i32) {
     desktop.handle(left(true), now);
     desktop.handle(at(down), now);
     desktop.handle(Event::Frame, now);
+}
+
+/// Drags whatever is at a point, no key held, and lets go of it.
+fn pull(desktop: &mut Desktop, at: Point, by: (i32, i32)) {
+    let now = Duration::from_secs(5);
+    let to = |x, y| Event::Pointer { x, y };
+    desktop.handle(to(at.x, at.y), now);
+    let left = Event::Button {
+        code: LEFT,
+        pressed: true,
+    };
+    desktop.handle(left, now);
+    desktop.handle(to(at.x + by.0, at.y + by.1), now);
+    desktop.handle(Event::Frame, now);
+    let_go(desktop);
 }
 
 fn let_go(desktop: &mut Desktop) {
@@ -253,6 +321,8 @@ fn a_tile_an_arrow_places_where_windows_float_floats() {
     let mut desktop = desktop();
     let window = plain(&mut desktop, 1);
     set(&mut desktop, &[("workspace-windows", "1@float")]);
+    desktop.apply(Action::ToggleFloating);
+    assert!(!desktop.layout.is_floating(window));
     arrow(&mut desktop, key::RIGHT);
     assert_eq!(lies(&desktop, window), (4, false, true));
     assert!(desktop.layout.is_floating(window));
@@ -266,23 +336,27 @@ fn arrows_move_the_focus_among_tiles_and_from_a_fullscreen_window() {
     assert_eq!(desktop.layout.focus(), Some(first));
     assert_eq!(floating(&desktop, &[first, second]), [false; 2]);
     set(&mut desktop, &[("workspace-windows", "1@float")]);
+    desktop.apply(Action::Activate(first));
     desktop.apply(Action::ToggleFullscreen);
     arrow(&mut desktop, key::RIGHT);
-    assert_eq!(floating(&desktop, &[first, second]), [false; 2]);
+    assert_eq!(floating(&desktop, &[first, second]), [false, true]);
 }
 
-/// It was opened as a tile, and maximized: it comes loose and stays where it
-/// is let go of.
+/// Put back into the strip there, and maximized: it comes loose and stays
+/// where it is let go of.
 #[test]
 fn a_tile_dragged_where_windows_float_floats() {
     for (whole, floats) in [(true, true), (false, true), (true, false), (false, false)] {
         let mut desktop = desktop();
-        let window = plain(&mut desktop, 1);
-        if whole {
-            desktop.apply(Action::TogglePinFull);
-        }
         if floats {
             set(&mut desktop, &[("workspace-windows", "1@float")]);
+        }
+        let window = plain(&mut desktop, 1);
+        if floats {
+            desktop.apply(Action::ToggleFloating);
+        }
+        if whole {
+            desktop.apply(Action::TogglePinFull);
         }
         let was = desktop.layout.placement(window).unwrap().rect;
         carry(&mut desktop, window, 150);
@@ -324,7 +398,7 @@ fn the_setting_of_a_closed_window_is_forgotten() {
         ..About::default()
     };
     open(&mut desktop, 1, ruled);
-    assert_eq!(desktop.clients.opens.by_themselves, [client(1)]);
+    assert_eq!(desktop.clients.opens.by_themselves, [(client(1), true)]);
     desktop.wish(Wish::Unmapped(client(1)), Duration::ZERO);
     assert_eq!(desktop.clients.opens.by_themselves, []);
     assert_eq!(
