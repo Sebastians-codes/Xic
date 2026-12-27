@@ -181,6 +181,7 @@ pub fn build(workspaces: &Value, monitors: &Value, active: &Value, clients: &Val
     urgent.retain(|id| !visible.contains(id));
     let mut s = CompState {
         fullscreen: false,
+        floats: None,
         workspaces: workspaces
             .as_array()
             .into_iter()
@@ -238,6 +239,7 @@ fn windows(clients: &Value) -> Vec<super::Window> {
                     // (Global coordinates; the output's offset isn't known
                     // here, so floating windows count as covering.)
                     rect: None,
+                    minimized: false,
                 },
             ))
         })

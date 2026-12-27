@@ -43,6 +43,8 @@ pub struct Set {
     pub game: Option<bool>,
     /// Not opened again after a restart if it says no.
     pub reopen: Option<bool>,
+    /// Without a titlebar if it says no, where windows have them.
+    pub titlebar: Option<bool>,
 }
 
 impl Rule {
@@ -76,6 +78,7 @@ impl Set {
         hidden_from_shares: None,
         game: None,
         reopen: None,
+        titlebar: None,
     };
 
     /// Whether a window that is or is not a `dialog` floats.
@@ -111,6 +114,7 @@ impl Set {
             hidden_from_shares: later.hidden_from_shares.or(self.hidden_from_shares),
             game: later.game.or(self.game),
             reopen: later.reopen.or(self.reopen),
+            titlebar: later.titlebar.or(self.titlebar),
         }
     }
 }

@@ -299,8 +299,21 @@ fn the_pointer_never_scrolls_even_onto_a_window_partly_out_of_view() {
 
 #[test]
 fn the_pointer_on_a_fullscreen_window_partly_in_view_scrolls_to_it_and_keeps_it_focused() {
+    let rect = pointed_into_view(Action::ToggleFullscreen);
+    assert_eq!(rect, layout::Rect::new(0, 0, 1000, 600));
+}
+
+#[test]
+fn the_pointer_on_a_window_of_full_width_partly_in_view_scrolls_to_it_and_keeps_it_focused() {
+    let rect = pointed_into_view(Action::TogglePinFull);
+    assert_eq!(rect, layout::Rect::new(4, 4, 992, 592));
+}
+
+/// Moves the pointer onto a window that `full` made as wide as the monitor
+/// and that sticks out of it, then back: where that window ends up.
+fn pointed_into_view(full: Action) -> layout::Rect {
     let mut desktop = repeating(2);
-    desktop.apply(Action::ToggleFullscreen);
+    desktop.apply(full);
     desktop.apply(Action::FocusColumn(layout::Horizontal::Left));
     desktop.handle(Event::Frame, at(5000));
     assert_eq!(focused(&desktop), 0);
@@ -314,8 +327,7 @@ fn the_pointer_on_a_fullscreen_window_partly_in_view_scrolls_to_it_and_keeps_it_
     desktop.handle(Event::Frame, at(9000));
     assert!(!desktop.animating());
     let full = desktop.layout().focus().unwrap();
-    let rect = desktop.layout().placement(full).unwrap().rect;
-    assert_eq!(rect, layout::Rect::new(0, 0, 1000, 600));
+    desktop.layout().placement(full).unwrap().rect
 }
 
 #[test]

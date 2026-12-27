@@ -10,6 +10,7 @@ use layout::{Action, Config, Tune, ViewMode};
 
 use super::Desktop;
 use crate::game as game_mode;
+use crate::input::layouts::Chosen;
 use crate::input::shortcut::Shortcut;
 use crate::night::Night;
 use crate::render::scale;
@@ -18,6 +19,7 @@ use crate::render::scene::Look;
 mod change;
 mod clips;
 mod game;
+pub(super) mod keyboard;
 mod night;
 mod reopen;
 mod scales;
@@ -25,6 +27,7 @@ mod screens;
 mod shadow;
 mod shell;
 mod told;
+mod windows;
 
 pub use change::Change;
 
@@ -67,9 +70,12 @@ struct Now<'a> {
     fades: &'a super::fades::Fades,
     night: &'a Night,
     reopens: bool,
+    floats: bool,
+    titlebars: bool,
     game: &'a game_mode::Settings,
     clips: super::clips::Settings,
     shell_keys: &'a [Shortcut],
+    keymap: &'a Chosen,
 }
 
 const FRACTION: &str = "a share of the work area, above 0 and at most 1";
@@ -88,6 +94,8 @@ fn keys() -> impl Iterator<Item = &'static Key> {
         .chain(game::KEYS.iter())
         .chain(clips::KEYS.iter())
         .chain(shell::KEYS.iter())
+        .chain(windows::KEYS.iter())
+        .chain(keyboard::KEYS.iter())
 }
 
 const KEYS: [Key; 30] = [
@@ -434,6 +442,7 @@ impl Desktop {
             Change::ShadowRadius(radius) => self.look.shadow.radius = radius,
             Change::ShadowOffset(offset) => self.look.shadow.offset = offset,
             Change::ShadowColour(colour) => self.look.shadow.colour = colour,
+            Change::TitlebarColour(colour) => self.look.titlebar = colour,
             Change::ShadowStrength(strength) => self.look.shadow.strength = strength,
             Change::ShadowInactive(strength) => self.look.shadow.inactive = strength,
             Change::FocusRingWidth(width) => self.look.focus_ring_width = width,
@@ -471,9 +480,13 @@ impl Desktop {
             // No picture shows it: the displays do.
             Change::Night(tune) => return self.night.tune(tune),
             Change::Reopen(on) => return self.reopens = on,
+            Change::NewWindowsFloat(on) => return self.clients.float = on,
+            Change::Titlebars(on) => return self.set_titlebars(on),
             Change::Game(tune) => return self.game.tune(tune),
             Change::Clips(tune) => return self.clips.tune(tune),
             Change::ShellKeys(all) => return self.shell_keys.set(all),
+            Change::KeyboardLayouts(layouts) => return self.choose_layouts(layouts),
+            Change::CapsLock(caps) => return self.choose_caps(caps),
         }
         self.recoloured(&before, &shown);
         self.dirty = true;

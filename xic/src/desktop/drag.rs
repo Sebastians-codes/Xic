@@ -51,6 +51,7 @@ impl Desktop {
             window,
             rect: placed.rect,
             floating: placed.floating,
+            loose: self.layout.loose_size(window),
             zoomed: false,
             row,
             rows,

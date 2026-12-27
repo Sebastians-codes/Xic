@@ -70,7 +70,8 @@ impl BarMon {
         self.parts.unwrap_or_else(|| Parts::usual(self.style))
     }
 
-    /// What the file says of a monitor, on top of what holds for all.
+    /// What the file says of a monitor, on top of what holds for all. (One that
+    /// says nothing of a style is from before there were others than the notch.)
     fn read(m: &serde_json::Value, fallback: &BarMon) -> Self {
         let style = m["style"].as_u64().map_or(STYLE_NOTCH, |s| s.min(BAR_STYLES.len() as u64 - 1) as u8);
         Self {
@@ -116,9 +117,10 @@ pub const STYLE_TABS: u8 = 4;
 pub const STYLE_CURVED: u8 = 5;
 pub const STYLE_COMPACT: u8 = 6;
 
+/// The curved bar, which windows stay clear of.
 impl Default for BarMon {
     fn default() -> Self {
-        Self { np: true, ws_drop: false, clock: true, clock_mode: 0, reserve: false, look: None, style: STYLE_NOTCH, date: true, parts: None, size: Size::default() }
+        Self { np: true, ws_drop: false, clock: true, clock_mode: 0, reserve: true, look: None, style: STYLE_CURVED, date: true, parts: None, size: Size::default() }
     }
 }
 
@@ -140,24 +142,27 @@ impl BarPrefs {
         if cfg!(test) {
             return Self::default();
         }
-        let v: serde_json::Value =
-            Self::file().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        Self::read(&Self::file().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default())
+    }
+
+    fn read(v: &serde_json::Value) -> Self {
         // (Older files: a flat map, or shared clock_mode / reserve.)
-        let fallback = BarMon {
+        let shared = BarMon {
             clock_mode: v["clock_mode"].as_u64().unwrap_or(0).min(2) as u8,
             reserve: v["reserve"].as_bool().unwrap_or(false),
             ..Default::default()
         };
-        let mons = if v["monitors"].is_object() { &v["monitors"] } else { &v };
+        let mons = if v["monitors"].is_object() { &v["monitors"] } else { v };
         Self {
             monitors: mons
                 .as_object()
                 .into_iter()
                 .flatten()
                 .filter(|(_, m)| m.is_object())
-                .map(|(k, m)| (k.clone(), BarMon::read(m, &fallback)))
+                .map(|(k, m)| (k.clone(), BarMon::read(m, &shared)))
                 .collect(),
-            fallback,
+            // (What was shared was for the notch, which lies over windows.)
+            fallback: BarMon { clock_mode: shared.clock_mode, ..Default::default() },
         }
     }
     pub fn save(&self) {
@@ -377,6 +382,20 @@ mod tests {
         let old = BarMon::read(&serde_json::json!({"style": 1, "clock_mode": 2}), &BarMon::default());
         assert_eq!(old, BarMon { style: STYLE_FULL, clock_mode: 2, ..Default::default() });
         assert_eq!(old.arranged(), Parts::usual(STYLE_FULL));
+    }
+
+    /// A bar that was there before stays as it was.
+    #[test]
+    fn the_bar_is_curved_and_has_its_space_where_nothing_was_chosen() {
+        let bar = |v: serde_json::Value| { let b = BarPrefs::read(&v).of("A"); (b.style, b.reserve, b.clock_mode) };
+        assert_eq!(bar(serde_json::Value::Null), (STYLE_CURVED, true, 0));
+        let other = |shared: serde_json::Value| { let mut v = shared; v["monitors"] = serde_json::json!({"B": {"style": 0}}); bar(v) };
+        assert_eq!(other(serde_json::json!({"clock_mode": 2, "reserve": false})), (STYLE_CURVED, true, 2));
+        let had = |a: serde_json::Value| bar(serde_json::json!({"clock_mode": 0, "reserve": false, "monitors": {"A": a}}));
+        assert_eq!(had(serde_json::json!({"clock": true})), (STYLE_NOTCH, false, 0), "from before there were styles");
+        assert_eq!(had(serde_json::json!({"style": 0, "reserve": false, "clock_mode": 1})), (STYLE_NOTCH, false, 1));
+        let all = BarPrefs::read(&serde_json::Value::Null);
+        assert_eq!(all, BarPrefs::default());
     }
 
     #[test]

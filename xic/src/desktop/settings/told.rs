@@ -38,9 +38,12 @@ impl Desktop {
             fades: &self.fades,
             night: &self.night,
             reopens: self.reopens,
+            floats: self.clients.float,
+            titlebars: self.clients.bars.on,
             game: &self.game.set,
             clips: self.clips.set,
             shell_keys: self.shell_keys.all(),
+            keymap: self.keymap(),
         }
     }
 

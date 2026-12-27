@@ -106,12 +106,13 @@ impl Desktop {
             x: p.x - origin.x,
             y: p.y - origin.y,
         });
+        let caps = self.keymap().caps;
         let choice = self.picking.open.as_mut()?.choice.as_mut()?;
         let answer = match event {
             Event::Key {
                 code,
                 pressed: true,
-            } => choice.key(code),
+            } => choice.key(caps.stands_for(code)),
             Event::Pointer { .. } => choice.moved(at?),
             Event::Button { code, pressed } => choice.button(code == LEFT_BUTTON, at, pressed),
             _ => return None,

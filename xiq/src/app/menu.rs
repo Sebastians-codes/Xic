@@ -545,7 +545,7 @@ impl AppState {
         }
         self.dock_menu_key = key.as_ref().map(|(k, _)| k.clone());
         let dm = self.dock_menu(out);
-        let icons = self.dock_entries().len();
+        let icons = self.dock_count();
         let (sw, sh) = self.outs[out].screen();
         let (mw, mh) = size(&Content::Dock(&dm), self.fonts.as_ref().unwrap());
         use super::dock::Edge;
@@ -554,14 +554,14 @@ impl AppState {
         let ((ox, oy), (dw, dh)) = (plan.origin((sw, sh), self.dock_above(out)), plan.surface());
         let (sw, sh) = (sw as i32, sh as i32);
         let (mut x, mut y) = (ox + px as i32 - NUDGE, oy + py as i32 - NUDGE);
-        // Open away from the dock's edge — from the dock itself, not its
-        // surface's shadow room.
-        let room = super::dock::dock_room() as i32;
+        // Open away from the dock's edge — from the dock itself, not from what
+        // its surface has around it.
+        let deep = plan.deep() as i32;
         match plan.edge {
-            Edge::Bottom => y = oy + room - mh as i32 - 6,
-            Edge::Top => y = oy + dh as i32 - room + 6,
-            Edge::Left => x = ox + dw as i32 - room + 6,
-            Edge::Right => x = ox + room - mw as i32 - 6,
+            Edge::Bottom => y = oy + dh as i32 - deep - mh as i32 - 6,
+            Edge::Top => y = oy + deep + 6,
+            Edge::Left => x = ox + deep + 6,
+            Edge::Right => x = ox + dw as i32 - deep - mw as i32 - 6,
         }
         let x = x.clamp(0, (sw - mw as i32).max(0));
         let y = y.clamp(0, (sh - mh as i32).max(0));
@@ -605,7 +605,7 @@ impl AppState {
             actions,
             more: self.dock_more.clone(),
             tall: self.outs.get(out).map_or(u32::MAX, |o| o.screen().1).max(400),
-            pin: key.as_ref().filter(|k| !k.starts_with("win:")).map(|k| self.dock.pinned.contains(k)),
+            pin: key.as_ref().filter(|k| super::dock::of_app(k)).map(|k| self.dock.pinned.contains(k)),
             look: self.dock_look(out),
             edge: self.dock_edge(out),
             mode: self.dock_mode(out),

@@ -3,7 +3,7 @@
 
 use crate::arrange::{Placement, each_window, visible};
 use crate::geom::Size;
-use crate::model::{Layout, WindowId, WorkspaceId};
+use crate::model::{Layout, Window, WindowId, WorkspaceId};
 use crate::monitor::MonitorKey;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,9 +52,11 @@ fn show(reported: &mut Reported, window: WindowId, visible: bool, out: &mut Vec<
 }
 
 /// Says what of a window's placement changed since it was last told.
-fn tell(reported: &mut Reported, window: WindowId, placement: Placement, out: &mut Vec<Effect>) {
+/// A float put against an edge is told what a tile is: its size is not its own.
+fn tell(state: &mut Window, window: WindowId, placement: Placement, out: &mut Vec<Effect>) {
     let (size, fullscreen) = (placement.rect.size, placement.fullscreen);
-    let floating = placement.floating;
+    let floating = placement.floating && state.fill.is_none();
+    let reported = &mut state.reported;
     if reported.configure != Some((size, fullscreen, floating)) {
         reported.configure = Some((size, fullscreen, floating));
         out.push(Effect::Configure {
@@ -81,7 +83,7 @@ impl Layout {
         for index in 0..self.workspaces.len() {
             self.report_workspace(WorkspaceId(index), out);
         }
-        self.report_scratchpad(out);
+        self.report_hidden(out);
         for index in 0..self.monitors.len() {
             if self.moving_on(index) {
                 let key = self.monitors[index].key;
@@ -112,7 +114,7 @@ impl Layout {
         let windows = &mut self.windows;
         let shown = |window, placement: Placement, out: &mut Vec<Effect>| {
             if let Some(state) = windows.get_mut(window) {
-                tell(&mut state.reported, window, placement, out);
+                tell(state, window, placement, out);
             }
         };
         let mut shown = shown;
@@ -152,7 +154,7 @@ impl Layout {
                     && !self.float_hidden(ws, window),
             };
             if let Some(state) = self.windows.get_mut(window) {
-                tell(&mut state.reported, window, placement, out);
+                tell(state, window, placement, out);
             }
         }
     }

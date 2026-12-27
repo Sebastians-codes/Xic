@@ -78,6 +78,25 @@ fn back_at_the_default_it_is_forgotten() {
 }
 
 #[test]
+fn what_new_windows_are_is_chosen_from_the_bar_and_saved() {
+    let store = Store::new("new-windows");
+    let mut fake = store.start();
+    let told = |value: &str| setting("new-windows", value, "choice tile float");
+    let default = default_of("new-windows", "tile");
+    // Nobody has told what they are: there is nothing to change.
+    fake.app.toggle_new_windows();
+    assert_eq!(fake.app.model.comp.floats, None);
+    fake.tell(&[told("tile"), default, done()]);
+    assert_eq!(fake.app.model.comp.floats, Some(false));
+    fake.app.toggle_new_windows();
+    assert_eq!(store.held(), r#"{"new-windows":"float"}"#);
+    fake.tell(&[told("float"), done()]);
+    assert_eq!(fake.app.model.comp.floats, Some(true));
+    fake.app.toggle_new_windows();
+    assert_eq!(store.held(), "{}", "tiled is the default");
+}
+
+#[test]
 fn a_default_stays_as_the_value_is_told_anew() {
     let mut fake = Fake::start();
     tells_gaps(&mut fake, "8");

@@ -15,6 +15,7 @@ const WS_FOCUSED: u32 = 2;
 const FOCUSED: u32 = 1;
 const FULLSCREEN: u32 = 2;
 const FLOATING: u32 = 4;
+const MINIMIZED: u32 = 8;
 
 impl Desktop {
     /// Whether the layout may have changed since this was last asked.
@@ -62,9 +63,19 @@ impl Desktop {
                     workspace: at as u32 + 1,
                     state: state | if focused { FOCUSED } else { 0 },
                     place: (state == FLOATING).then(|| self.place_of(window)).flatten(),
+                    titlebar: self.title_room(window).unwrap_or_default(),
                     ..WindowInfo::default()
                 });
             }
+        }
+        for (window, WorkspaceId(at)) in layout.minimized() {
+            into.windows.push(WindowInfo {
+                number: self.number_of(window),
+                client: self.clients.of(window),
+                workspace: at as u32 + 1,
+                state: MINIMIZED,
+                ..WindowInfo::default()
+            });
         }
         into.windows.sort_unstable_by_key(|w| w.number);
         into.focused_output.clear();
@@ -91,7 +102,7 @@ impl Desktop {
         found.map_or(0, |n| n.1)
     }
 
-    fn numbered(&self, number: u32) -> Option<WindowId> {
+    pub(super) fn numbered(&self, number: u32) -> Option<WindowId> {
         let found = self.numbers.iter().find(|n| n.1 == number);
         found.map(|n| n.0)
     }
@@ -104,12 +115,17 @@ impl Desktop {
 
     /// Does what the shell asked to have set; `Err` says why it means
     /// nothing. A locked session is left as it is, but for the sizes and rates
-    /// of its displays: one that shows nothing in what was just chosen has to
-    /// go back also behind the lock, and what was chosen for good is set as
-    /// the session starts, which is locked, and not as it is unlocked.
+    /// of its displays and the keyboard: a display that shows nothing in what
+    /// was just chosen has to go back also behind the lock, and what was chosen
+    /// for good is set as the session starts, which is locked, and not as it is
+    /// unlocked: the password is typed on that keyboard.
     pub fn shell_set(&mut self, name: &str, value: &str) -> Result<(), String> {
         let change = self.read_setting(name, value)?;
-        if !self.locked || matches!(change, Change::Modes(_)) {
+        let always = matches!(
+            change,
+            Change::Modes(_) | Change::KeyboardLayouts(_) | Change::CapsLock(_)
+        );
+        if !self.locked || always {
             self.change(change);
         }
         Ok(())
@@ -171,3 +187,6 @@ impl Desktop {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

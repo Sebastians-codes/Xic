@@ -31,6 +31,7 @@ pub(super) mod effects;
 pub(super) mod find;
 pub(super) mod input;
 pub(super) mod keybinds;
+pub(super) mod keyboard;
 mod known;
 pub(super) mod layout;
 mod lock;
@@ -42,6 +43,7 @@ pub(super) mod screens;
 mod shell;
 mod theme;
 pub(super) mod tiles;
+pub(super) mod walls;
 mod xic;
 
 /// The sidebar and the page beside it.
@@ -104,11 +106,12 @@ const PAGE_KEYBINDS: u8 = 13;
 const PAGE_INPUT: u8 = 14;
 const PAGE_AUTOSTART: u8 = 15;
 const PAGE_SCREENS: u8 = 16;
+const PAGE_KEYBOARD: u8 = 17;
 /// What is found, in a page's place.
 const PAGE_FOUND: u8 = u8::MAX;
 
 /// The sidebar's order.
-const ORDER: [u8; 17] = [
+const ORDER: [u8; 18] = [
     PAGE_THEME,
     PAGE_BAR,
     PAGE_DOCK,
@@ -120,6 +123,7 @@ const ORDER: [u8; 17] = [
     PAGE_WINDOWS,
     PAGE_LOOKS,
     PAGE_GAMES,
+    PAGE_KEYBOARD,
     PAGE_XIC,
     PAGE_LAYOUT,
     PAGE_EFFECTS,
@@ -157,6 +161,7 @@ const PAGES: [Sheet; ORDER.len()] = {
         niri(Icon::Mouse, "Mouse & keyboard", input::PAGE, "input touchpad cursor pointer"),
         niri(Icon::Play, "Autostart", autostart::PAGE, "startup programs"),
         Sheet { on: Some("xic"), ..sheet("Screens", Icon::Screen, "Screens", screens::PAGE, "monitors display arrange primary resolution") },
+        Sheet { mods: keyboard::PAGE, ..xic(Icon::Keys, "Keyboard", "language layout input keys") },
     ]
 };
 
@@ -199,6 +204,10 @@ pub struct View {
     pub carry: Option<arrange::Carry>,
     pub missing: Vec<crate::bar::parts::Part>,
     pub panels: super::stand::Panels,
+    /// Where the wallpapers come from.
+    pub walls: walls::State,
+    /// The Keyboard page's.
+    pub keyboard: keyboard::State,
     /// xic's setting whose key is being recorded.
     pub recording: Option<String>,
     pub idle: super::idle::IdlePrefs,
@@ -500,10 +509,12 @@ impl AppState {
             carry: self.settings_carry,
             missing: {
                 use crate::bar::parts::Part;
-                let none = [(Part::Battery, self.sys_stats.battery.is_none()), (Part::Brightness, !self.model.has_backlight)];
+                let none = [(Part::NewWindows, self.model.comp.floats.is_none()), (Part::Battery, self.sys_stats.battery.is_none()), (Part::Brightness, !self.model.has_backlight)];
                 none.into_iter().filter(|(_, none)| *none).map(|(part, _)| part).collect()
             },
             panels: self.panels,
+            walls: self.settings_walls.clone(),
+            keyboard: self.settings_keyboard.clone(),
             recording: self.settings_capture.and_then(|_| self.settings_key_for.clone()),
             idle: self.idle_prefs,
             night: self.night.as_ref().map(|n| (**n).clone()).unwrap_or_default(),
@@ -566,6 +577,8 @@ impl AppState {
             monitors::refresh(self);
         } else if p == PAGE_SCREENS {
             screens::opened(self);
+        } else if p == PAGE_PANELS {
+            walls::refresh(self);
         } else if p == PAGE_AUTOSTART {
             autostart::refresh(self);
         } else if p == PAGE_INPUT {
@@ -619,6 +632,7 @@ impl AppState {
         self.settings_scroll = 0;
         self.settings_capture = None;
         (self.settings_drag, self.settings_carry) = (None, None);
+        keyboard::opened(self);
         let p = self.settings_page_now();
         self.settings_page_opened(p);
         self.outs[i].drop_mut(Kind::Settings).surf.change = Change::Full;
@@ -629,6 +643,8 @@ impl AppState {
         self.settings_anim.closing = false;
         self.settings_capture = None;
         self.settings_screens = Default::default();
+        self.settings_walls = Default::default();
+        self.settings_keyboard = Default::default();
         (self.settings_drag, self.settings_carry) = (None, None);
         if let Some(i) = self.settings.take() {
             if let Some(o) = self.outs.get_mut(i) {

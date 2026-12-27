@@ -104,7 +104,7 @@ fn value(server: &EventLoop, name: &str) -> String {
 }
 
 #[test]
-fn accepts_a_mode_while_locked_and_rejects_every_other_setting() {
+fn accepts_a_mode_and_the_keyboard_while_locked_and_rejects_other_settings() {
     let mut server = screen();
     display(&mut server, false);
     let (mut c, id) = bar(&mut server, 14);
@@ -112,8 +112,12 @@ fn accepts_a_mode_while_locked_and_rejects_every_other_setting() {
     c.roundtrip(&mut server);
     let gaps = value(&server, "gaps");
     c.send(|out| req::set(out, id, "modes", "DP-1@1920x1080:143.981"));
+    c.send(|out| req::set(out, id, "keyboard-layouts", "de,us"));
+    c.send(|out| req::set(out, id, "caps-lock", "ctrl"));
     c.send(|out| req::set(out, id, "gaps", "99"));
     c.roundtrip(&mut server);
     assert_eq!(value(&server, "modes"), "DP-1@1920x1080:143.981");
+    assert_eq!(value(&server, "keyboard-layouts"), "de,us");
+    assert_eq!(value(&server, "caps-lock"), "ctrl");
     assert_eq!(value(&server, "gaps"), gaps);
 }

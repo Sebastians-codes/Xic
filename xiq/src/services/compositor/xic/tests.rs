@@ -189,6 +189,17 @@ fn two_windows() -> Fake {
 }
 
 #[test]
+fn a_minimized_window_is_on_no_workspace() {
+    const MINIMIZED: u32 = 8;
+    let mut fake = two_windows();
+    let of = |fake: &Fake, id: &str| fake.app.model.comp.windows.iter().find(|w| w.id == id).map(|w| (w.ws_id, w.minimized));
+    fake.tell(&[window(1, 1, MINIMIZED, "foot", "one"), done()]);
+    assert_eq!((of(&fake, "1"), of(&fake, "2")), (Some((None, true)), Some((Some(1), false))));
+    fake.tell(&[window(1, 1, 1, "foot", "one"), window(2, 1, 0, "brave", "two"), done()]);
+    assert_eq!(of(&fake, "1"), Some((Some(1), false)));
+}
+
+#[test]
 fn the_bar_shows_xics_workspaces_and_windows() {
     let fake = two_windows();
     assert_eq!(fake.app.backend.as_ref().map(|b| b.name()), Some("xic"));
@@ -353,7 +364,7 @@ impl Drop for Store {
 }
 
 /// The length of each name the theme sets, its NUL counted.
-const THEMED: [(u16, Option<u32>); 8] = [(9, Some(15)), (9, Some(11)), (9, Some(15)), (9, Some(17)), (9, Some(19)), (9, Some(12)), (9, Some(18)), (9, Some(14))];
+const THEMED: [(u16, Option<u32>); 9] = [(9, Some(15)), (9, Some(11)), (9, Some(15)), (9, Some(17)), (9, Some(19)), (9, Some(12)), (9, Some(18)), (9, Some(14)), (9, Some(16))];
 
 const TURNS: Duration = Duration::from_millis(350);
 
@@ -407,6 +418,25 @@ fn alt_tabs_cards_have_their_windows_titles_until_they_go() {
     fake.tell(&[cards("", 0), done()]);
     assert_eq!(titles(&fake), []);
     assert_eq!(fake.app.backend.as_ref().unwrap().cards().output, "");
+}
+
+fn titlebar(number: u32, wide: u32, high: u32) -> Vec<u8> {
+    message(SHELL, 20, &[Uint(number), Uint(wide), Uint(high)])
+}
+
+#[test]
+fn windows_with_titlebars_are_told_apart_and_by_their_monitor() {
+    let mut fake = two_windows();
+    let titles = |fake: &Fake| fake.app.backend.as_ref().unwrap().bar_titles().to_vec();
+    assert_eq!(titles(&fake), []);
+    fake.tell(&[titlebar(2, 300, 32), done()]);
+    let has = BarTitle { window: 2, title: "two".into(), app_id: titles(&fake)[0].app_id.clone(), output: "nested".into(), room: (300, 32) };
+    assert_eq!(titles(&fake), [has]);
+    // A new title leaves it its bar.
+    fake.tell(&[window(2, 1, 0, "foot", "new"), done()]);
+    assert_eq!((&*titles(&fake)[0].title, titles(&fake)[0].room), ("new", (300, 32)));
+    fake.tell(&[titlebar(2, 0, 0), titlebar(9, 300, 32), done()]);
+    assert_eq!(titles(&fake), []);
 }
 
 mod keeping;

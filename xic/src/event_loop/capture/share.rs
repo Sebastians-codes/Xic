@@ -57,7 +57,7 @@ impl EventLoop {
             }
             Shared::Window(window) => Picked::Window {
                 window,
-                size: self.desktop.layout().placement(window)?.rect.size,
+                size: self.desktop.content_size(window)?,
                 pixels: pixels(&self.desktop, window)?,
             },
         })

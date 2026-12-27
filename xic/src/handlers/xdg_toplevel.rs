@@ -148,7 +148,7 @@ pub(super) fn expect_shape(cx: &mut Cx<'_>, xdg: XdgId) {
     if let Some(t) = toplevel(cx, xdg) {
         let wants = set.fullscreen.unwrap_or(t.wants_fullscreen);
         let fullscreen = wants && new.fullscreen != (0, 0);
-        let floating = !fullscreen && set.floats(t.is_dialog());
+        let floating = !fullscreen && set.floats(t.is_dialog() || new.float);
         t.shape = Shape {
             size: match (fullscreen, floating) {
                 (true, _) => new.fullscreen,

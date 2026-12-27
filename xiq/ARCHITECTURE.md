@@ -49,6 +49,8 @@ app/          orchestration
   dock/       look.rs: its looks, and where everything is in each (pure);
               more.rs: what an app itself offers in its menu (its tray menu,
               Steam's games)
+  previews.rs an app's windows, small beside its icon in the dock: when they
+              come and go; previews/plan.rs: where everything is (pure)
   stand.rs    where the launcher, the picker and xlip (and the soundboard, as
               xlip) stand, and their looks
   wallpaper.rs  each monitor's wallpaper, and how the next one comes
@@ -226,6 +228,11 @@ surface is set up for; everything that hangs from the bar's lower edge goes by
 `Out::bar_h`. Settings → Bar changes them (`app/settings/bar.rs`; the parts are
 dragged about in `arrange.rs`). Tests neither read nor write that file.
 
+Where nothing was chosen the bar and the dock are the curved ones, always there
+and with their space reserved, and the launcher is in the middle
+(`BarMon::default`, `DockSettings::usual`, `Panels::default`). A file from before
+the bar's or the dock's could be chosen is read as what there was then.
+
 ## Settings
 
 One panel (`app/settings.rs`), whose pages are the rows of one table: `PAGES`,
@@ -241,6 +248,12 @@ xic's settings are xic's own list. `settings/known.rs` has what each is called
 for a person, on which page and under which heading; one that is missing there is
 on the Advanced page under xic's name, so a newer xic loses nothing. The control
 comes from the shape that xic tells.
+
+The Keyboard page (`settings/keyboard.rs`) has xic's `keyboard-layouts` as a
+list of languages by the names people know, from xkeyboard-config's `evdev.lst`,
+which is read as the panel opens and let go of as it closes. xic makes the
+keymap and says so itself if none comes of it. In a nested xic the page says
+that it changes nothing: the keys are then the host's.
 
 The Screens page on xic (`settings/screens.rs`) shows the screens where
 `xdg-output` says they lie. A screen that is let go stands beside the nearest
@@ -449,6 +462,11 @@ that are not critical are held (`app/notifs/quiet.rs`); afterwards one card
 says how many there are and shows them. They are held in memory only: xiq
 ending loses them.
 
+Windows' titlebars are xic's, but for their titles and the marks on their
+buttons (`app/titlebars.rs`). Those are drawn on a surface for each monitor that
+is never shown: xic takes each bar's pieces from it (`titlebar_surface`).
+`xic/scripts/windows.sh` handles windows by them, with the mouse, nested.
+
 ## Configuration
 
 User configuration is Rust (`config.rs`, builder DSL + theme): type-checked,
@@ -500,6 +518,11 @@ down go from one to the next. They show the chosen picture larger than its
 thumbnail is: once it is about to come to rest the worker is asked for it at
 1280 by 720 (`Job::Sharp`), and that comes up over the thumbnail. At a side of
 the screen each look but the grid is the same drum.
+
+The wallpapers are the pictures in one folder (not in those inside it), chosen
+under Settings → Launcher & pickers (`app/settings/walls.rs`) and kept in
+`wallpaper.json`; to begin with it is the first of `config::WALLPAPER_DIRS` that
+has any. One without pictures is not taken: there would be nothing to pick or rotate.
 
 A new wallpaper comes in one of the ways of `services/arrival.rs`. Many are only
 the moment at which each point of the screen changes (`Field`): the worker works

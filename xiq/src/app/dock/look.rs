@@ -4,28 +4,31 @@
 //! end, and *deep* into the screen from that edge, so that no look has to know
 //! which edge it is at.
 
-use super::{Edge, ICON, TRIGGER};
+use super::{Edge, ICON, SMALL, TRIGGER};
+use crate::bar::full::CURVE;
 use crate::config::{self as N, Look};
 use crate::ui::render::deco::{Open, PAST};
 use crate::ui::render::fb::Rect;
-use crate::ui::scene::{Item, Style};
+use crate::ui::scene::{Item, ScreenEdge, Style};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DockLook {
-    #[default]
     Droplet,
     Floating,
     Islands,
     Tabs,
     Shelf,
     Full,
+    /// As the bar is that one has at first.
+    #[default]
+    Curved,
 }
 
 impl Look for DockLook {
-    const ALL: &'static [Self] = &[DockLook::Droplet, DockLook::Floating, DockLook::Islands, DockLook::Tabs, DockLook::Shelf, DockLook::Full];
+    const ALL: &'static [Self] = &[DockLook::Droplet, DockLook::Floating, DockLook::Islands, DockLook::Tabs, DockLook::Shelf, DockLook::Full, DockLook::Curved];
 
     fn name(self) -> &'static str {
-        ["Droplet", "Floating", "Islands", "Tabs", "Shelf", "Full"][self as usize]
+        ["Droplet", "Floating", "Islands", "Tabs", "Shelf", "Full", "Curved"][self as usize]
     }
 }
 
@@ -58,6 +61,7 @@ impl DockLook {
             DockLook::Tabs => "each app grows out of the edge by itself",
             DockLook::Shelf => "a low board that the icons stand on",
             DockLook::Full => "as long as the screen's edge",
+            DockLook::Curved => "as long as the edge, its ends curving into the screen's sides",
         }
     }
 
@@ -70,7 +74,7 @@ impl DockLook {
             // (The flares of two beside each other meet at the edge.)
             DockLook::Tabs => Measures { thick: 64, cell: ICON + 28, pad: 6, flare: 8, round: 16.0, mark: 5.0, ..droplet },
             DockLook::Shelf => Measures { thick: 24, pad: 16, flare: 10, round: 10.0, mark: 6.0, ..droplet },
-            DockLook::Full => Measures { thick: 60, lift: 9, flare: 0, round: 0.0, mark: 3.0, ..droplet },
+            DockLook::Full | DockLook::Curved => Measures { thick: 60, lift: 9, flare: 0, round: 0.0, mark: 3.0, ..droplet },
         }
     }
 
@@ -79,9 +83,56 @@ impl DockLook {
         self.measures().cell
     }
 
+    /// It is as long as its edge, whatever is on it.
+    pub fn stretches(self) -> bool {
+        matches!(self, DockLook::Full | DockLook::Curved)
+    }
+
+    /// How far its ends run on along the screen's sides: as far as those of the
+    /// bar that is curved.
+    fn curve(self) -> u32 {
+        if self == DockLook::Curved { CURVE } else { 0 }
+    }
+
     /// Whether each app has a piece of its own.
     fn in_pieces(self) -> bool {
         matches!(self, DockLook::Islands | DockLook::Tabs)
+    }
+}
+
+/// How many icons a dock has: of pinned apps, and after them of what else is
+/// open, which is a part of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Icons {
+    pub pinned: usize,
+    pub open: usize,
+}
+
+impl Icons {
+    pub fn all(self) -> usize {
+        self.pinned + self.open
+    }
+
+    /// Which of the pinned an icon would be that is let go of `along` px after
+    /// where the first one begins, `k` being its place now; `None` if it stays
+    /// what is only open.
+    pub fn slot(self, look: DockLook, k: usize, along: f64) -> Option<usize> {
+        let slot = (along / look.cell() as f64).round().max(0.0) as usize;
+        if k < self.pinned {
+            return Some(slot.min(self.pinned - 1));
+        }
+        // Half way between the two parts, or before all there is.
+        let line = match self.pinned as f64 * look.cell() as f64 {
+            0.0 => -(ICON as f64) / 2.0,
+            next => next + (PART as f64 - (look.cell() - ICON) as f64) / 2.0 - ICON as f64 / 2.0,
+        };
+        (along < line).then_some(slot.min(self.pinned))
+    }
+}
+
+impl From<usize> for Icons {
+    fn from(pinned: usize) -> Self {
+        Icons { pinned, open: 0 }
     }
 }
 
@@ -91,6 +142,8 @@ pub struct Plan {
     pub look: DockLook,
     pub edge: Edge,
     icons: u32,
+    /// The icon that begins a part of its own, a little off the one before.
+    parted: Option<u32>,
     /// The dock along its edge, flares and all.
     long: u32,
     /// Its surface has this much more around it for the shadow.
@@ -99,8 +152,10 @@ pub struct Plan {
 
 impl Plan {
     /// `whole`: how long the edge is, for a dock that takes all of it.
-    pub fn new(look: DockLook, edge: Edge, icons: usize, whole: u32, room: u32) -> Self {
-        let mut plan = Plan { look, edge, icons: icons.max(1) as u32, long: whole, room };
+    pub fn new(look: DockLook, edge: Edge, icons: impl Into<Icons>, whole: u32, room: u32) -> Self {
+        let icons = icons.into();
+        let parted = (icons.pinned > 0 && icons.open > 0).then_some(icons.pinned as u32);
+        let mut plan = Plan { look, edge, icons: icons.all().max(1) as u32, parted, long: whole, room };
         if !plan.stretches() {
             plan.long = plan.row() + 2 * (look.measures().pad + look.measures().flare);
         }
@@ -109,12 +164,42 @@ impl Plan {
 
     /// It is as long as its edge, whatever is on it.
     pub fn stretches(&self) -> bool {
-        self.look == DockLook::Full
+        self.look.stretches()
     }
 
     /// From the first icon's start to the last one's end.
     fn row(&self) -> u32 {
-        (self.icons - 1) * self.cell() + ICON
+        self.start(self.icons - 1) + ICON
+    }
+
+    /// How far icon `k` begins after the first one does.
+    pub fn start(&self, k: u32) -> u32 {
+        k * self.cell() + if self.parted.is_some_and(|p| k >= p) { PART } else { 0 }
+    }
+
+    /// The line between its two parts, if it has two and is in one piece.
+    pub fn line(&self) -> Option<Item> {
+        let style = Style::default().bg(crate::widgets::with_alpha(N::fg(), 0.22)).radius(1.0);
+        Some(Item::Panel { rect: self.divider()?, style, tag: None })
+    }
+
+    /// Where a minimized window's own icon goes, on the `tile` at its place.
+    pub fn small(tile: Rect) -> Rect {
+        let off = (ICON - SMALL) / 2;
+        Rect::new(tile.x + off, tile.y + off, SMALL, SMALL)
+    }
+
+    /// What is under it.
+    pub fn tile(rect: Rect) -> Item {
+        Item::Panel { rect, style: Style::default().bg(N::sel_tint()).radius(10.0), tag: None }
+    }
+
+    fn divider(&self) -> Option<Rect> {
+        let k = self.parted.filter(|_| !self.look.in_pieces())?;
+        let m = self.look.measures();
+        // Half way between the icons beside it.
+        let along = self.first() + (self.start(k - 1) + ICON + self.start(k)) / 2;
+        Some(self.at(along.saturating_sub(1), m.lift + (ICON - LINE) / 2, 2, LINE))
     }
 
     pub fn cell(&self) -> u32 {
@@ -132,7 +217,7 @@ impl Plan {
         (flare, self.long - 2 * flare)
     }
 
-    /// How far it reaches into the screen.
+    /// How far it reaches into the screen, but for the ends of a curved one.
     pub fn deep(&self) -> u32 {
         let m = self.look.measures();
         // (What stands on a shelf is higher than it, and lit a little beyond.)
@@ -146,7 +231,7 @@ impl Plan {
 
     /// Its surface, with the room for its shadow.
     pub fn surface(&self) -> (u32, u32) {
-        let (long, deep) = (self.long + 2 * self.beside(), self.deep() + self.room);
+        let (long, deep) = (self.long + 2 * self.beside(), self.deep() + self.look.curve() + self.room);
         if self.edge.vertical() { (deep, long) } else { (long, deep) }
     }
 
@@ -171,7 +256,7 @@ impl Plan {
     pub fn takes(&self, k: usize) -> Rect {
         let m = self.look.measures();
         let more = if self.look.in_pieces() { m.pad } else { BESIDE };
-        self.at((self.first() + k as u32 * m.cell).saturating_sub(more), 0, ICON + 2 * more, m.lift + ICON + BESIDE)
+        self.at((self.first() + self.start(k as u32)).saturating_sub(more), 0, ICON + 2 * more, m.lift + ICON + BESIDE)
     }
 
     /// How much of it is out, in whole px, when it is `ext` of the way (0 to 1).
@@ -181,14 +266,20 @@ impl Plan {
 
     /// What is uncovered of it then.
     pub fn seen(&self, ext: f32) -> Rect {
-        self.at(0, 0, self.long, self.out(ext))
+        self.at(0, 0, self.long, self.out(ext) + self.curved(ext))
+    }
+
+    /// How far its ends run on then: they come and go with it.
+    fn curved(&self, ext: f32) -> u32 {
+        (self.look.curve() as f32 * ext.clamp(0.0, 1.0)).round() as u32
     }
 
     /// Where it takes the pointer: what's uncovered of it, down to the screen's
-    /// edge, or hidden, a thin strip there to call it back.
+    /// edge, or hidden, a thin strip there to call it back. (Between a curved
+    /// one's ends is what lies behind it.)
     pub fn input(&self, ext: f32) -> [i32; 4] {
         let (from, long) = self.body();
-        let r = if ext > 0.05 { self.seen(ext) } else { self.at(from, 0, long, TRIGGER) };
+        let r = if ext > 0.05 { self.at(0, 0, self.long, self.out(ext)) } else { self.at(from, 0, long, TRIGGER) };
         [r.x as i32, r.y as i32, r.w as i32, r.h as i32]
     }
 
@@ -197,7 +288,7 @@ impl Plan {
     pub fn shapes(&self, ext: f32, color: N::Rgba) -> Vec<Item> {
         let m = self.look.measures();
         let (from, long) = self.body();
-        let tile = |k: u32| self.first() + k * m.cell - m.pad;
+        let tile = |k: u32| self.first() + self.start(k) - m.pad;
         match self.look {
             DockLook::Droplet => vec![self.grown(from, long, self.out(ext) as f32, color)],
             DockLook::Shelf => vec![self.grown(from, long, (m.thick as f32 * ext).round(), color)],
@@ -205,6 +296,7 @@ impl Plan {
             DockLook::Floating => vec![self.card(from + self.beside(), long, ext, color)],
             DockLook::Islands => (0..self.icons).map(|k| self.card(tile(k) + self.beside(), ICON + 2 * m.pad, ext, color)).collect(),
             DockLook::Full => vec![self.strip(self.out(ext) as f32, color)],
+            DockLook::Curved => vec![self.bent(ext, color)],
         }
     }
 
@@ -246,6 +338,18 @@ impl Plan {
             Edge::Right => (w as f32 - ext, 0.0, ext + PAST, long),
         };
         Item::Card { x, y, w, h, fillet: 0.0, top_radius: 0.0, radius: 0.0, color }
+    }
+
+    /// The same with its ends curving on into the screen's sides.
+    fn bent(&self, ext: f32, color: N::Rgba) -> Item {
+        let at = match self.edge {
+            Edge::Bottom => ScreenEdge::Bottom,
+            Edge::Top => ScreenEdge::Top,
+            Edge::Left => ScreenEdge::Left,
+            Edge::Right => ScreenEdge::Right,
+        };
+        let rect = self.at(0, 0, self.long, self.out(ext));
+        Item::Curved { rect, at, drop: self.curved(ext) as f32, past: PAST, color }
     }
 
     /// Which of its sides go on beyond the screen, and have no outline. (One
@@ -335,7 +439,7 @@ impl Plan {
     pub fn flat(&self) -> Option<u32> {
         match self.look {
             DockLook::Droplet | DockLook::Floating => Some(self.look.measures().round as u32),
-            DockLook::Full => Some(0),
+            DockLook::Full | DockLook::Curved => Some(self.look.curve()),
             DockLook::Islands | DockLook::Tabs | DockLook::Shelf => None,
         }
     }
@@ -343,6 +447,10 @@ impl Plan {
 
 /// How far around an icon it is lit and takes the pointer.
 const BESIDE: u32 = 5;
+/// How much further apart its two parts are than its icons, and how long the
+/// line between them.
+const PART: u32 = 14;
+const LINE: u32 = 28;
 
 #[cfg(test)]
 #[path = "look_tests.rs"]

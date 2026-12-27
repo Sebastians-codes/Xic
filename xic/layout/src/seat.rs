@@ -5,6 +5,7 @@
 //! What is given back may be old or damaged, so every number is brought
 //! within bounds here.
 
+use crate::actions::Fill;
 use crate::column::{FULL, Width};
 use crate::floating::{Spot, bounded};
 use crate::geom::{Point, Size};
@@ -34,6 +35,8 @@ pub enum Stand {
         /// How many floats of its workspace lay beneath it.
         rank: usize,
         lying: Lying,
+        /// What it took of the screen, put against an edge.
+        fill: Option<Fill>,
         /// It is of the scratchpad, in sight.
         scratched: bool,
     },
@@ -52,7 +55,7 @@ pub struct Seat {
 }
 
 impl Lying {
-    fn of(spot: &Spot) -> Self {
+    pub(crate) fn of(spot: &Spot) -> Self {
         Lying {
             at: spot.at,
             size: spot.size,
@@ -85,7 +88,8 @@ pub(crate) fn sound_share(share: f64) -> Option<f64> {
 }
 
 impl Layout {
-    /// The place of every window, by workspace, those of the scratchpad last.
+    /// The place of every window, by workspace; then what those minimized come
+    /// back to, and those of the scratchpad last.
     pub fn seats(&self) -> impl Iterator<Item = (WindowId, Seat)> {
         let strips = self.workspaces.iter().enumerate();
         let placed = strips.flat_map(move |(at, strip)| {
@@ -119,7 +123,16 @@ impl Layout {
             };
             Some((w, seat))
         });
-        placed.chain(hidden)
+        let minimized = self.minimized.iter().filter_map(|m| {
+            let seat = Seat {
+                workspace: m.workspace,
+                stand: self.minimized_stand(m)?,
+                fullscreen: false,
+                focused: false,
+            };
+            Some((m.window, seat))
+        });
+        placed.chain(minimized).chain(hidden)
     }
 
     /// A window that floated until it went fullscreen is a float.
@@ -147,6 +160,7 @@ impl Layout {
         Some(Stand::Floating {
             rank,
             lying: Lying::of(state.spot.as_ref()?),
+            fill: state.fill,
             scratched: state.scratched,
         })
     }

@@ -331,7 +331,10 @@ pub const ROWS: [usize; 4] = [6, 8, 10, 12];
 
 impl Default for Panels {
     fn default() -> Self {
-        Self { spots: Default::default(), apps: Apps::List, rows: crate::launcher::MAX_ROWS, walls: Walls::Slices, arrival: Arrival::Surprise, clips: Clips::Pictures, mirrored: false }
+        // (The launcher in the middle, the others from below.)
+        let mut spots = [Spot::default(); 4];
+        spots[Which::Launcher as usize] = Place::Middle.into();
+        Self { spots, apps: Apps::List, rows: crate::launcher::MAX_ROWS, walls: Walls::Slices, arrival: Arrival::Surprise, clips: Clips::Pictures, mirrored: false }
     }
 }
 
@@ -347,8 +350,8 @@ impl Panels {
     fn read(v: &serde_json::Value) -> Self {
         let usual = Self::default();
         let spot = |which: Which| {
-            let (at, key) = (&v[which.key()], |p: &Place| p.key());
-            Spot { place: Place::ALL.into_iter().find(|p| at["place"] == key(p)).unwrap_or_default(), off: at["off"].as_bool().unwrap_or(false) }
+            let (at, usual) = (&v[which.key()], usual.spot(which));
+            Spot { place: Place::ALL.into_iter().find(|p| at["place"] == p.key()).unwrap_or(usual.place), off: at["off"].as_bool().unwrap_or(usual.off) }
         };
         Self {
             spots: Which::ALL.map(spot),
@@ -525,5 +528,7 @@ mod tests {
         assert_eq!(Panels::read(&serde_json::Value::Null), Panels::default());
         let odd = serde_json::json!({"launcher": "left", "picker": {"place": 3}, "rows": 4000, "apps": 3, "walls": "Tapestry"});
         assert_eq!(Panels::read(&odd), Panels::default());
+        let places = Which::ALL.map(|w| Panels::default().place(w));
+        assert_eq!(places, [Place::Middle, Place::Bottom, Place::Bottom, Place::Bottom]);
     }
 }

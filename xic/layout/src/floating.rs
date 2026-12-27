@@ -165,7 +165,7 @@ pub(crate) struct Home {
     left: Option<WindowId>,
     right: Option<WindowId>,
     pub(crate) width: Width,
-    pinned: bool,
+    pub(crate) pinned: bool,
 }
 
 impl Workspace {
@@ -237,12 +237,17 @@ impl Workspace {
         self.view.follow();
     }
 
+    /// Where a column of its own goes that was lifted from `home`, if that is
+    /// still here.
+    pub(crate) fn column_for(&self, home: Home) -> Option<usize> {
+        let after = home.left.and_then(|w| Some(self.column_of(w)? + 1));
+        after.or_else(|| self.column_of(home.right?))
+    }
+
     /// A column of its own for a docked window; focus stays where it is.
     fn dock_column(&mut self, window: WindowId, home: Option<Home>, fullscreen: bool) -> usize {
-        let after = home.and_then(|h| self.column_of(h.left?).map(|c| c + 1));
-        let before = home.and_then(|h| self.column_of(h.right?));
         let next = (self.focus + 1).min(self.columns.len());
-        let at = after.or(before).unwrap_or(next);
+        let at = home.and_then(|h| self.column_for(h)).unwrap_or(next);
         let mut column = Column::new(window);
         column.fullscreen = fullscreen;
         if let Some(home) = home {

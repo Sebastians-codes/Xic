@@ -101,10 +101,10 @@ impl Desktop {
             return;
         };
         let again = self.pin.on.is_some_and(|p| p.window == window);
-        let Some(placed) = self.layout.placement(window) else {
+        let Some((_, rect)) = self.content_at(window) else {
             return;
         };
-        let size = placed.rect.size;
+        let size = rect.size;
         self.pin.on = (!again).then_some(Pinned {
             window,
             monitor,
@@ -147,7 +147,7 @@ impl Desktop {
         let at = place(
             size,
             room.unwrap_or(whole),
-            placed.map_or(had, |p| p.rect.size),
+            self.content_at(window).map_or(had, |(_, rect)| rect.size),
             self.pin.corner,
         );
         Some(self.pin.pointer.carried(monitor.number(), at))
@@ -166,10 +166,9 @@ impl Desktop {
     /// it is for the picture and the shell. For after anything that may have
     /// changed either.
     pub fn follow_pin(&mut self) {
-        if let Some(pinned) = &mut self.pin.on
-            && let Some(placed) = self.layout.placement(pinned.window)
-        {
-            pinned.size = placed.rect.size;
+        let size = self.pin.on.and_then(|p| self.content_at(p.window));
+        if let Some((pinned, (_, rect))) = self.pin.on.as_mut().zip(size) {
+            pinned.size = rect.size;
         }
         let drawn = self.pin_rect();
         let window = drawn

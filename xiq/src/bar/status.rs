@@ -136,6 +136,7 @@ impl Show<'_> {
         let from = out.len();
         let w = match slot.part {
             Part::Workspaces => self.workspaces(out, x, at),
+            Part::NewWindows => self.new_windows(out, x, at, slot.text),
             Part::Title => self.title(out, x, at, title),
             Part::Tray => self.tray(out, x, at),
             Part::Volume => {
@@ -207,6 +208,15 @@ impl Show<'_> {
             whole += if ws.active { N::WS_ACTIVE } else { N::WS_DOT } + N::WS_GAP;
         }
         whole.saturating_sub(N::WS_GAP)
+    }
+
+    /// What new windows are, where that can be chosen.
+    fn new_windows(&self, out: &mut Vec<Item>, x: u32, at: Place, text: bool) -> u32 {
+        let Some(floats) = self.model.comp.floats else { return 0 };
+        let (icon, color, says) = if floats { (Icon::Floating, N::accent(), "floating") } else { (Icon::Columns, N::fg(), "tiling") };
+        let w = self.told(out, x, at, icon, color, text.then(|| says.into()));
+        out.push(panel(Rect::new(x, at.y + at.h / 2 - 3, w, 6), None, 0.0, Some(Target::NewWindows)));
+        w
     }
 
     fn title(&self, out: &mut Vec<Item>, x: u32, at: Place, room: u32) -> u32 {

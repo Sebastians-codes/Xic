@@ -85,6 +85,11 @@ pub fn parse(opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
             window,
             at: (x, y, width, height),
         },
+        Event::Titlebar {
+            window,
+            width,
+            height,
+        } => Seen::Titlebar(window, (width, height)),
         Event::Card {
             window,
             x,

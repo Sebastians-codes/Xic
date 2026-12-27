@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use layout::{Action, Effect, Point, Rect, Size, WindowId};
 
-use self::places::{Place, Places};
+use self::places::Places;
 use super::Desktop;
+use super::bars::Bars;
 use super::settling::Settling;
 use crate::server::{ClientId, NewSizes, Order, WindowRef, Wish};
 
@@ -37,6 +38,9 @@ pub(super) struct Clients {
     windows: Vec<(WindowId, WindowRef, u64)>,
     /// The window being opened for a client right now.
     pub(super) arriving: Option<(WindowRef, u64)>,
+    /// Windows open as floats where no rule says what they are to be.
+    pub(super) float: bool,
+    pub(super) bars: Bars,
     /// Nobody is to have the keyboard: Alt+Tab is choosing.
     held_back: bool,
     pub(super) settling: Settling,
@@ -50,6 +54,11 @@ impl Clients {
     pub fn of(&self, window: WindowId) -> Option<WindowRef> {
         let found = self.windows.iter().find(|w| w.0 == window);
         found.map(|w| w.1)
+    }
+
+    /// Every client window the layout has.
+    pub(super) fn every(&self) -> Vec<WindowId> {
+        self.windows.iter().map(|w| w.0).collect()
     }
 
     pub(super) fn window(&self, client: WindowRef) -> Option<WindowId> {
@@ -71,11 +80,18 @@ impl Clients {
                 fullscreen,
                 floating,
             } => {
-                let order = self.of(window).map(|window| Order::Configure {
-                    window,
-                    size: (size.w, size.h),
-                    fullscreen,
-                    floating,
+                let order = self.of(window).map(|window| {
+                    let rect = Rect {
+                        size,
+                        ..Rect::default()
+                    };
+                    let size = self.bars.content(window, rect, fullscreen).size;
+                    Order::Configure {
+                        window,
+                        size: (size.w, size.h),
+                        fullscreen,
+                        floating,
+                    }
                 });
                 self.orders.extend(order);
             }
@@ -204,6 +220,7 @@ impl Desktop {
                         w: size.0,
                         h: size.1,
                     };
+                    let size = self.with_bar(window, size);
                     self.apply(Action::ClientResized {
                         window,
                         size,
@@ -217,6 +234,7 @@ impl Desktop {
                         w: size.0,
                         h: size.1,
                     };
+                    let size = self.with_bar(window, size);
                     if self.layout.drew_off(window, size) {
                         self.apply(Action::ClientDrew { window, size });
                     }
@@ -332,15 +350,16 @@ impl Desktop {
     }
 
     /// The clients' windows that are in sight, the one on top first: the
-    /// floats before the tiles under them. With each, where it is among the
-    /// monitors and the monitor it is on: nothing of it shows or is hit
-    /// outside that.
+    /// floats before the tiles under them. With each, where what the client
+    /// draws of it is among the monitors, and the monitor it is on: nothing of
+    /// it shows or is hit outside that.
     pub fn client_windows(&self) -> impl Iterator<Item = (WindowRef, Rect, Rect)> {
         self.find_places();
         let windows = self.clients.windows.iter();
         let tiles = windows.filter_map(|&(window, ..)| self.clients.places.at(window));
+        let bars = &self.clients.bars;
         self.found_floats()
-            .chain(tiles.filter(|p| !p.floating).filter_map(Place::listed))
+            .chain(tiles.filter(|p| !p.floating).filter_map(|p| p.listed(bars)))
     }
 
     /// The floating ones of those.
@@ -354,7 +373,7 @@ impl Desktop {
 
     fn found_floats(&self) -> impl Iterator<Item = (WindowRef, Rect, Rect)> {
         let floats = self.shown_floats();
-        floats.filter_map(|w| self.clients.places.at(w)?.listed())
+        floats.filter_map(|w| self.clients.places.at(w)?.listed(&self.clients.bars))
     }
 
     /// The floats of the shown workspaces, the topmost of each first.
@@ -379,9 +398,11 @@ impl Desktop {
     /// The size a window opened now would get, tiled and fullscreen.
     pub fn new_window_sizes(&self) -> NewSizes {
         let said = |size: Option<Size>| size.map_or((0, 0), |s| (s.w, s.h));
+        let tiled = self.layout.new_window_size();
         NewSizes {
-            tiled: said(self.layout.new_window_size()),
+            tiled: said(tiled.map(|size| self.clients.bars.new_tile(size))),
             fullscreen: said(self.layout.new_fullscreen_size()),
+            float: self.clients.float,
         }
     }
 }

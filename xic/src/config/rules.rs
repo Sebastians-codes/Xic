@@ -13,6 +13,7 @@ const CORNER: Set = Set {
     place: Some((100, 100)),
     focus: Some(false),
     reopen: Some(false),
+    titlebar: Some(false),
     ..FLOAT
 };
 
@@ -20,6 +21,12 @@ const CORNER: Set = Set {
 const PICKER: Set = Set {
     reopen: Some(false),
     ..FLOAT
+};
+
+/// Not to be seen at all.
+const UNSEEN: Set = Set {
+    titlebar: Some(false),
+    ..PICKER
 };
 
 const GAME: Set = Set {
@@ -54,7 +61,7 @@ pub const RULES: &[Rule] = &[
     // `wl-copy` and `wl-paste` are not offered the clipboard without a window,
     // so they open one, a clear pixel, until it has the focus. What is marked
     // in a terminal is often copied so: the others are not to move for it.
-    app("io.github.bugaevc.wl-clipboard", PICKER),
+    app("io.github.bugaevc.wl-clipboard", UNSEEN),
     app("org.gnome.Calculator", FLOAT),
     app("org.kde.kcalc", FLOAT),
     // Games by their name alone: few say what they show. Proton's games are

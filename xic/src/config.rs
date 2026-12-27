@@ -1,6 +1,7 @@
 //! All settings, as Rust: change and recompile. Features are switched by the
 //! `const` bools here.
 
+mod around;
 mod pictures;
 mod rules;
 mod variables;
@@ -11,6 +12,7 @@ use std::time::Duration;
 
 use layout::{MonitorId, Point};
 
+pub use around::*;
 pub use pictures::{
     CAPTURER, CLIP, CLIP_MEGABITS, CLIP_MICROPHONE, CLIP_RATE, CLIP_RATES, CLIP_SECONDS,
     CLIP_SOUND, CLIP_TELLER, CLIP_TRACKS, CLIPS, ClipSound, NAMELESS, POINTER_AREA, POINTER_POINT,
@@ -205,17 +207,6 @@ pub const RING_ANGLE: i32 = 135;
 pub const RING_OPACITY: f32 = 1.0;
 /// How long a ring and a shadow take to move to the newly focused window.
 pub const FOCUS_FADE_MS: u64 = 150;
-/// The soft shadow around windows: how far its edge is spread, how far it
-/// hangs below them, and how dark it is under the focused window and others.
-pub const SHADOW: bool = false;
-pub const SHADOW_RADIUS: i32 = 24;
-pub const SHADOW_OFFSET: i32 = 6;
-pub const SHADOW_COLOUR: u32 = 0x00_0000;
-pub const SHADOW_STRENGTH: f32 = 0.45;
-pub const SHADOW_INACTIVE: f32 = 0.25;
-/// How much darker a floating window's shadow is than a tile's: it lies on
-/// other windows, which it has to stand out from.
-pub const SHADOW_FLOAT: f32 = 1.5;
 /// Of a window's corners, its ring following them, and of a layer surface's;
 /// 0 for square ones.
 pub const CORNER_RADIUS: i32 = 0;
@@ -338,7 +329,7 @@ pub const BLUR_OFFSET: i32 = 4;
 /// text on a dark panel over it reads (SPEC.md; xiq's test counts on it).
 pub const BLUR_CEILING: i32 = 42;
 /// Whether windows, and layer surfaces, are seen through to the wallpaper only.
-pub const XRAY: (bool, bool) = (true, false);
+pub const XRAY: (bool, bool) = (true, true);
 /// What the blurred picture's colours are deepened by, and the grain put on
 /// it (SPEC.md).
 pub const BLUR_SATURATION: f32 = 1.2;

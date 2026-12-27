@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use wayland_client::WEnum;
 
 use super::protocol::xic_shell_v1::{Event, LabelKind, ModeState, WindowState, WorkspaceState};
-use crate::services::compositor::{CardTitle, Cards, CompState, ScreenMode, Setting, Style, Window, Workspace};
+use crate::services::compositor::{BarTitle, CardTitle, Cards, CompState, ScreenMode, Setting, Style, Window, Workspace, FLOAT, NEW_WINDOWS};
 
 struct Shown {
     name: String,
@@ -20,8 +20,11 @@ struct Open {
     focused: bool,
     fullscreen: bool,
     floating: bool,
+    minimized: bool,
     /// Where it lies on its monitor, once told; only of one that floats.
     place: Option<[i32; 4]>,
+    /// The room for the title on its titlebar, if it has one.
+    bar: Option<(i32, i32)>,
     app_id: String,
     title: String,
 }
@@ -74,14 +77,21 @@ impl Model {
                 let focused = has(state, WindowState::Focused);
                 let fullscreen = has(state, WindowState::Fullscreen);
                 let floating = has(state, WindowState::Floating);
-                let was = self.windows.get(&window).filter(|_| floating);
-                let place = was.and_then(|w| w.place);
-                let open = Open { workspace, focused, fullscreen, floating, place, app_id, title };
+                let minimized = has(state, WindowState::Minimized);
+                let was = self.windows.get(&window);
+                let place = was.filter(|_| floating).and_then(|w| w.place);
+                let bar = was.and_then(|w| w.bar);
+                let open = Open { workspace, focused, fullscreen, floating, minimized, place, bar, app_id, title };
                 self.windows.insert(window, open);
             }
             Event::Place { window, x, y, width, height } => {
                 if let Some(w) = self.windows.get_mut(&window) {
                     w.place = Some([x, y, width, height]);
+                }
+            }
+            Event::Titlebar { window, width, height } => {
+                if let Some(w) = self.windows.get_mut(&window) {
+                    w.bar = Some((width, height)).filter(|r| r.0 > 0 && r.1 > 0);
                 }
             }
             Event::WindowClosed { window } => {
@@ -144,6 +154,15 @@ impl Model {
         false
     }
 
+    /// What is on the titlebars, the oldest window's first.
+    pub fn bar_titles(&self) -> Vec<BarTitle> {
+        let title = |(&window, w): (&u32, &Open)| {
+            let output = self.workspaces.get(&w.workspace)?.output.clone();
+            Some(BarTitle { window, title: w.title.clone(), app_id: w.app_id.clone(), output, room: w.bar? })
+        };
+        self.windows.iter().filter_map(title).collect()
+    }
+
     /// The cards, with what their windows are called now.
     pub fn cards(&self) -> Cards {
         if !self.choice_on.is_empty() {
@@ -198,10 +217,11 @@ impl Model {
                 title: w.title.clone(),
                 app_id: w.app_id.clone(),
                 workspace: self.workspaces.get(&w.workspace).map_or_else(String::new, |s| s.name.clone()),
-                ws_id: Some(w.workspace.into()),
+                ws_id: (!w.minimized).then_some(w.workspace.into()),
                 focused: w.focused,
                 floating: w.floating,
                 rect: w.place,
+                minimized: w.minimized,
             })
         };
         // Most recently focused first; those never focused after, oldest first.
@@ -213,6 +233,7 @@ impl Model {
             windows: order.filter_map(|&n| window(n)).collect(),
             focused_output: self.focused_output.clone(),
             fullscreen: self.windows.values().any(|w| w.focused && w.fullscreen),
+            floats: self.settings.iter().find(|s| s.name == NEW_WINDOWS).map(|s| s.value == FLOAT),
         };
         state.sort();
         state

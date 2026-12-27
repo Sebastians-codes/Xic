@@ -2,7 +2,7 @@
 //! must answer: the server's side of `xic_shell_v1`.
 
 use layout::{Point, Size};
-use wire::proto::xic_shell_v1::{ev, label_kind, mode_state};
+use wire::proto::xic_shell_v1::{ev, label_kind, mode_state, window_state};
 
 use super::{ClientId, Cx, Data, Fault, Server};
 use crate::shell::Kind;
@@ -36,8 +36,10 @@ const SOUND_SINCE: u32 = 12;
 const KEY_SINCE: u32 = 13;
 /// And of the sizes and rates its outputs offer.
 const MODES_SINCE: u32 = 14;
-/// The `floating` bit of its `window_state`.
-const FLOATING: u32 = 4;
+/// And of minimized windows.
+const MINIMIZED_SINCE: u32 = 15;
+/// And of titlebars.
+const TITLEBAR_SINCE: u32 = 15;
 
 /// Longer titles and app ids are cut.
 const MOST_TEXT: usize = 1024;
@@ -79,6 +81,11 @@ impl Ipc {
 
     pub fn listened(&self) -> bool {
         !self.listeners.is_empty()
+    }
+
+    /// The windows listeners know of.
+    pub(super) fn told_windows(&self) -> impl Iterator<Item = &WindowInfo> {
+        self.told.windows.iter()
     }
 
     /// Whether something here changed since the last look.
@@ -261,10 +268,12 @@ fn tell_windows(
     old: Option<&[WindowInfo]>,
 ) -> Result<bool, Fault> {
     let mut news = false;
-    let known = match version < FLOATING_SINCE {
-        true => !FLOATING,
-        false => !0,
-    };
+    let news_since = [
+        (FLOATING_SINCE, window_state::FLOATING),
+        (MINIMIZED_SINCE, window_state::MINIMIZED),
+    ];
+    let unknown = news_since.iter().filter(|(since, _)| version < *since);
+    let known = unknown.fold(!0, |known, (_, bit)| known & !bit);
     let said = |w: &WindowInfo| (w.client, w.workspace, w.state & known);
     for w in now {
         let before = old.and_then(|o| o.iter().find(|b| b.number == w.number));
@@ -289,6 +298,14 @@ fn tell_windows(
                 ev::place(
                     out, object, w.number, at.loc.x, at.loc.y, at.size.w, at.size.h,
                 )
+            })?;
+        }
+        let had = before.map_or((0, 0), |b| b.titlebar);
+        if had != w.titlebar && version >= TITLEBAR_SINCE {
+            news = true;
+            let (wide, high) = w.titlebar;
+            cx.send(object, |out| {
+                ev::titlebar(out, object, w.number, wide, high)
             })?;
         }
     }

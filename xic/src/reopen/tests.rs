@@ -1,4 +1,4 @@
-use layout::{Lying, Point, Size, Width};
+use layout::{Fill, Horizontal, Lying, Point, Size, Width};
 
 use super::*;
 
@@ -54,7 +54,26 @@ fn session() -> Session {
                 Stand::Floating {
                     rank: 3,
                     lying,
+                    fill: None,
                     scratched: true,
+                },
+            ),
+            window(
+                "filled",
+                Stand::Floating {
+                    rank: 4,
+                    lying,
+                    fill: Some(Fill::Half(Horizontal::Left)),
+                    scratched: true,
+                },
+            ),
+            window(
+                "plain",
+                Stand::Floating {
+                    rank: 5,
+                    lying,
+                    fill: Some(Fill::All),
+                    scratched: false,
                 },
             ),
             window("hidden", Stand::Scratchpad { rank: 0, lying }),
@@ -110,6 +129,8 @@ fn rejects_damaged_lines() {
     let good = "window a 0 web - tiled 0 0 auto - auto";
     let read = |line: &str| parse(&format!("xic-reopen 1\n{line}\nend\n"));
     assert!(read(good).is_ok());
+    // As written before a float could be put against an edge.
+    assert!(read("window a 0 web - floating 0 1 2 3 4 5 6 scratchpad").is_ok());
     for bad in [
         "window",
         "window % 0 web - tiled 0 0 auto - auto",
@@ -119,6 +140,10 @@ fn rejects_damaged_lines() {
         "window a 0 web - tiled 0 0 auto - inf",
         "window a 0 web - tiled 0 0 auto - auto more",
         "window a 0 web - floating 0 1 2 3 4 5 -",
+        "window a 0 web - floating 0 1 2 3 4 5 6 up",
+        "window a 0 web - floating 0 1 2 3 4 5 6 left,right",
+        "window a 0 web - floating 0 1 2 3 4 5 6 full,",
+        "window a 0 web - floating 0 1 2 3 4 5 6 scratchpad,scratchpad",
         "window %f 0 web - tiled 0 0 auto - auto",
         "window %FF 0 web - tiled 0 0 auto - auto",
         "title a",

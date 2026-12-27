@@ -3,7 +3,7 @@
 
 use crate::effects::{Effect, redraw};
 use crate::floating::{Spot, first_size};
-use crate::model::{Layout, WindowId};
+use crate::model::{Layout, WindowId, WorkspaceId};
 
 impl Layout {
     pub(super) fn send_to_scratchpad(&mut self) {
@@ -17,6 +17,16 @@ impl Layout {
         let Some(ws) = self.workspace_of(window) else {
             return;
         };
+        self.take_off(ws, window);
+        self.scratch.push(window);
+        if let Some(state) = self.windows.get_mut(window) {
+            state.scratched = true;
+        }
+    }
+
+    /// Takes a window off its workspace and leaves the focus to another. It
+    /// is a float then, that knows its place in the strip if it had one.
+    pub(super) fn take_off(&mut self, ws: WorkspaceId, window: WindowId) {
         let strip = &self.workspaces[ws.0];
         let (float, focus) = (self.is_floating(window), strip.float_focus);
         // Out of a drag's hand, with the place it had before.
@@ -31,10 +41,6 @@ impl Layout {
             (true, Some(had)) if had == window => strip.floating.last().copied(),
             _ => focus.filter(|&had| had != window),
         };
-        self.scratch.push(window);
-        if let Some(state) = self.windows.get_mut(window) {
-            state.scratched = true;
-        }
     }
 
     /// Sends off the focused window if it is of the scratchpad; else turns to
@@ -70,7 +76,7 @@ impl Layout {
             let had = state
                 .spot
                 .map_or_else(|| first_size(work.size, work), |s| s.size);
-            state.spot = Some(Spot::centred(state.limits.clamp(had), work, work));
+            state.put(Spot::centred(state.limits.clamp(had), work, work));
             state.home = None;
             state.slide = Default::default();
         }
@@ -79,9 +85,11 @@ impl Layout {
         strip.focus_float(window);
     }
 
-    /// The hidden ones are out of sight, wherever they last were.
-    pub(crate) fn report_scratchpad(&mut self, out: &mut Vec<Effect>) {
-        for &window in &self.scratch {
+    /// The hidden ones and the minimized are out of sight, wherever they last
+    /// were.
+    pub(crate) fn report_hidden(&mut self, out: &mut Vec<Effect>) {
+        let minimized = self.minimized.iter().map(|m| m.window);
+        for window in self.scratch.iter().copied().chain(minimized) {
             let Some(state) = self.windows.get_mut(window) else {
                 continue;
             };

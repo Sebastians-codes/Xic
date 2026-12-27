@@ -4,6 +4,7 @@
 use layout::{Point, Rect};
 
 use super::arrange::{self, Item, Wanted};
+use super::pictures;
 use crate::render::scene::{Cover, Element, Plane};
 use crate::server::{ClientId, Hit, Server};
 use crate::shell::Parent;
@@ -20,6 +21,10 @@ pub struct Key {
     made: u64,
     /// It is shown over Alt+Tab's cards alone.
     titles: bool,
+    /// It has what is on the titlebars, and is not shown itself.
+    bars: bool,
+    /// Windows are or were shown small on it.
+    pictured: bool,
     /// The shell's bar or dock.
     pub(super) room: bool,
 }
@@ -35,6 +40,7 @@ pub struct Layers {
     /// Counts the commits of the surfaces that have the titles of Alt+Tab's
     /// cards, and those that went.
     pub titles_changes: u64,
+    pub pictures: pictures::News,
     /// Something changed since they were arranged.
     pub dirty: bool,
     /// Bottom layer first, and within a layer the oldest. Reused.
@@ -85,6 +91,7 @@ impl Layers {
         }
         if self.list.iter().any(|i| i.key.client == client) {
             self.titles_changes += 1;
+            self.pictures.went();
             self.list.retain(|i| i.key.client != client);
             self.dirty = true;
         }
@@ -120,7 +127,7 @@ impl Layers {
             Plane::Overlay => layer == 3,
             // Their popups lie over every plane.
             Plane::Popups => true,
-            Plane::Drag | Plane::Titles => false,
+            Plane::Drag | Plane::Titles | Plane::Piece(_) => false,
         };
         let of = move |i: &Item<Key>| match i.key.titles {
             true => plane == Plane::Titles,
@@ -128,7 +135,12 @@ impl Layers {
         };
         // Nothing of a covered one is drawn or hit, its popups neither.
         let all = self.list.iter();
-        all.filter(move |i| self.in_sight(i) && of(i))
+        all.filter(move |i| !i.key.bars && self.in_sight(i) && of(i))
+    }
+
+    /// Those with what is on the titlebars.
+    pub(super) fn bars(&self) -> impl Iterator<Item = &Item<Key>> {
+        self.list.iter().filter(|i| i.key.bars && i.mapped)
     }
 
     /// Whether it is where the user could see it. What is not is neither
@@ -184,7 +196,7 @@ impl Server {
     /// The titles drawn so far count as old until the shell, which has just
     /// been told of its cards, has drawn them anew.
     pub fn outdate_titles(&mut self) {
-        self.every_client(|cx| cx.fence_all_titles());
+        self.every_client(|cx| cx.fence_all(|l| l.titles));
     }
 
     /// What each monitor, by connector, leaves for its windows, among all
@@ -231,6 +243,8 @@ impl Server {
                         wl_surface: l.wl_surface,
                         made: l.made,
                         titles: l.titles,
+                        bars: l.bars.is_some(),
+                        pictured: l.pictures.had,
                         room: l.room,
                     },
                     wanted: l.current,
@@ -292,11 +306,29 @@ impl Server {
     /// registry name `output`; of popups and what is dragged, all there is,
     /// as they reach across monitors.
     pub fn compose_layers(&self, plane: Plane, output: u32, out: &mut Vec<Element>) {
-        if plane == Plane::Drag {
-            return self.compose_drag_icon(out);
+        self.compose_those(plane, output, |_| true, out);
+    }
+
+    /// The same without the surfaces that windows are shown small on.
+    pub fn compose_unpictured(&self, plane: Plane, output: u32, out: &mut Vec<Element>) {
+        self.compose_those(plane, output, |key| !key.pictured, out);
+    }
+
+    fn compose_those(
+        &self,
+        plane: Plane,
+        output: u32,
+        those: impl Fn(&Key) -> bool,
+        out: &mut Vec<Element>,
+    ) {
+        match plane {
+            Plane::Drag => return self.compose_drag_icon(out),
+            Plane::Piece(piece) => return self.compose_piece(piece, output, out),
+            _ => {}
         }
         let here = |i: &&Item<Key>| plane == Plane::Popups || i.key.output == output;
-        for item in self.shared.layers.on(plane).filter(here) {
+        let on = self.shared.layers.on(plane);
+        for item in on.filter(here).filter(|i| those(&i.key)) {
             let found = self.client(item.key.client).zip(self.layer_origin(item));
             let Some((client, origin)) = found else {
                 continue;

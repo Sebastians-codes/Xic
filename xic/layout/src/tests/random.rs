@@ -1,6 +1,6 @@
 //! Random action sequences with every invariant checked after each step.
 
-use crate::{Change, Dest, Opening, Place};
+use crate::{Change, Dest, Opening, Place, Sight};
 use std::time::SystemTime;
 
 use super::*;
@@ -56,11 +56,17 @@ impl Run {
     fn check_sight(&self, seed: u64, step: usize) {
         let layout = &self.layout;
         let mut once = Vec::new();
-        layout.each_in_sight(|w, rect, screen, floating| once.push((w, rect, screen, floating)));
+        layout.each_in_sight(|s| once.push(s));
         let asked = |&window: &WindowId| {
             let placed = layout.placement(window).filter(|p| p.on_screen)?;
             let screen = layout.monitor_info(placed.monitor).expect("connected").rect;
-            Some((window, placed.rect, screen, placed.floating))
+            Some(Sight {
+                window,
+                rect: placed.rect,
+                screen,
+                floating: placed.floating,
+                fullscreen: placed.fullscreen,
+            })
         };
         let asked: Vec<_> = self.windows.iter().filter_map(asked).collect();
         assert_eq!(once.len(), asked.len(), "seed {seed}, step {step}");
@@ -288,6 +294,17 @@ impl Run {
         Rect::new(at(9000) - 3000, at(4000) - 1000, at(5000), at(3000))
     }
 
+    /// Where the pointer may be: often by an edge of A.
+    fn point(&mut self) -> Point {
+        let Point { x, y } = self.rect().loc;
+        match self.rng.below(6) {
+            0 => Point { x: 1, y: 700 },
+            1 => Point { x: 2558, y: 700 },
+            2 => Point { x: 1200, y: 1 },
+            _ => Point { x, y },
+        }
+    }
+
     fn opening(&mut self, size: Size) -> Opening {
         Opening {
             float: self.rng.below(2) == 0,
@@ -333,7 +350,7 @@ impl Run {
             return Action::OpenFloating { parent: None, size };
         };
         let rect = self.rect();
-        match self.rng.below(20) {
+        match self.rng.below(23) {
             0 if self.windows.len() < WINDOWS => Action::OpenFloating {
                 parent: self.window().filter(|_| self.rng.below(2) == 0),
                 size,
@@ -343,11 +360,13 @@ impl Run {
                 on: self.rng.below(2) == 0,
             },
             2 if self.rng.below(2) == 0 => Action::PlaceFloating { window, rect },
-            2 => Action::DragFloating {
-                window,
-                rect,
-                at: self.rect().loc,
-            },
+            2 => {
+                let at = self.point();
+                match self.rng.below(3) {
+                    0 => Action::DropFloating { window, rect, at },
+                    _ => Action::DragFloating { window, rect, at },
+                }
+            }
             3 => Action::Raise(window),
             4 => Action::ToggleFloatingFocus,
             5 => Action::ClientResized {
@@ -371,7 +390,7 @@ impl Run {
             }
             10 => Action::Drop {
                 window,
-                at: rect.loc,
+                at: self.point(),
             },
             11 => Action::PutBack(window),
             12 => Action::KeepFloating(window),
@@ -384,6 +403,12 @@ impl Run {
             16 => Action::SendToScratchpad,
             17 => Action::ToggleScratchpad,
             18 => Action::ClientDrew { window, size },
+            19 => Action::Minimize(window),
+            21 => Action::Reframe {
+                window,
+                by: [32, -32][self.rng.below(2)],
+            },
+            20 => Action::Activate(window),
             _ => Action::ToggleFloating,
         }
     }

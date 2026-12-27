@@ -70,11 +70,12 @@ impl Layout {
                 seen.push(window);
             }
         }
-        for &window in &self.scratch {
+        let minimized = self.minimized.iter().map(|m| m.window);
+        for window in self.scratch.iter().copied().chain(minimized) {
             ensure(
                 self.contains(window) && !seen.contains(&window),
                 NAME,
-                || format!("{window:?} of the scratchpad is gone or placed"),
+                || format!("{window:?}, which is hidden, is gone or placed"),
             )?;
             seen.push(window);
         }
@@ -200,9 +201,10 @@ impl Layout {
             let visible = column_shows(&screen, ws, fullscreen);
             let arrived = view.motion.is_some() || view.offset == view.target;
             ensure(visible && arrived, "inv_focused_column_visible", detail)?;
-            let most = (screen.strip_width(ws) - screen.work.size.w).max(0);
-            // When all columns fit `most` is 0: all visible, left-aligned.
-            let tight = fullscreen || (0..=most).contains(&view.target);
+            let (least, most) = screen.ends(ws);
+            // When all columns fit these are one: all visible, against a side.
+            let empty = ws.columns.is_empty() && view.target == 0;
+            let tight = fullscreen || empty || (least..=most).contains(&view.target);
             ensure(tight, "inv_no_blank_when_fits", detail)?;
         }
         Ok(())
@@ -210,8 +212,8 @@ impl Layout {
 }
 
 /// The focused column is entirely in the resting view, or as much of it as
-/// fits. Only while the pointer holds the view may it be partly out, and a
-/// fullscreen one never.
+/// fits. Only while the pointer holds the view may it be partly out, and one
+/// that is fullscreen or pinned to full width never.
 fn column_shows(screen: &Screen, ws: &Workspace, fullscreen: bool) -> bool {
     let Some((x, width)) = screen.spans(ws).nth(ws.focus) else {
         return true;
@@ -219,7 +221,7 @@ fn column_shows(screen: &Screen, ws: &Workspace, fullscreen: bool) -> bool {
     let (left, right) = (ws.view.target, ws.view.target + screen.work.size.w);
     if fullscreen {
         left == screen.fullscreen_view(x)
-    } else if ws.view.held {
+    } else if ws.view.held && !ws.focused_column().is_some_and(|c| c.pinned) {
         x < right && left < x + width
     } else {
         let narrow = width + 2 * screen.config.gaps > screen.work.size.w;

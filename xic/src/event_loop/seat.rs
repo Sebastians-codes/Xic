@@ -39,7 +39,7 @@ impl EventLoop {
     /// its window: GTK has its resize handles there, on its shadow. A tile
     /// gets no such room, which is its neighbours' and the gaps'.
     fn float_at(&self, point: Point) -> Option<(Hit, bool)> {
-        if self.desktop.zoomed_at(point) {
+        if self.desktop.zoomed_at(point) || self.desktop.on_bar(point) {
             return None;
         }
         let floats = self.desktop.client_floats();
@@ -73,7 +73,7 @@ impl EventLoop {
         let layer = |plane| self.server.hit_layers(plane, point);
         let window = || {
             // The overview draws them elsewhere: none is under the pointer.
-            if self.desktop.zoomed_at(point) {
+            if self.desktop.zoomed_at(point) || self.desktop.on_bar(point) {
                 return None;
             }
             let shown = self.desktop.client_windows();
@@ -95,10 +95,12 @@ impl EventLoop {
         }
         over.or_else(|| layer(Plane::Top))
             .or_else(window)
-            // What lies beneath the windows is faded out of the overview.
+            // What lies beneath the windows is faded out of the overview,
+            // and covered by a window's bar, which is no client's.
             .or_else(|| {
                 let beneath = || layer(Plane::Beneath).or_else(|| layer(Plane::Wallpaper));
-                (!self.desktop.zoomed_at(point)).then(beneath)?
+                let covered = self.desktop.zoomed_at(point) || self.desktop.on_bar(point);
+                (!covered).then(beneath)?
             })
     }
 

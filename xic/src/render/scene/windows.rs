@@ -187,7 +187,7 @@ pub(super) fn floats(
             continue;
         }
         let strength = stage.look.shadow.floating_at(lit(stage, window));
-        if stage.layout.carried() == Some(window) {
+        if stage.layout.hovering() == Some(window) {
             elements.extend(hint.take().into_iter().flatten());
         }
         let Some(drawn) = stage.layout.float_drawn(workspace.0, window) else {
@@ -225,8 +225,8 @@ pub(super) fn append(
     {
         opacity = own;
     }
-    // What the pointer carries shows where it may land through it.
-    let carried = layout.carried() == Some(window);
+    // What the pointer holds shows where it may land through it.
+    let carried = layout.hovering() == Some(window);
     if carried {
         opacity *= config::CARRIED_OPACITY;
     }

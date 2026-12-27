@@ -43,8 +43,9 @@ the M2 layout spec and the default `config.rs`.
   blank space beside them while columns hide off-screen. Checked as a layout
   invariant.
 - Focus follows the mouse, but **hovering never scrolls the strip** (niri's
-  `max-scroll-amount="0%"`), with one exception: a fullscreen window that gets
-  the focus, also from the mouse, always scrolls wholly into view.
+  `max-scroll-amount="0%"`), with one exception: a window that is fullscreen
+  or pinned to full width (`Mod+F`) scrolls wholly into view whenever it gets the
+  focus, also from the mouse.
 - A panel over the windows that one works beside (a layer surface on the
   overlay layer with the keyboard on demand, as xlip) has the keyboard as it
   opens, or as it becomes one, as a popup of the bar's that is pinned. From then
@@ -72,7 +73,15 @@ the M2 layout spec and the default `config.rs`.
   spot are gone through one by one; where there is none, H/L go to the next
   monitor and J/K to the next workspace), Mod+Shift+H/J/K/L move it (J/K at the
   edge of the screen on to the next workspace, at the same place), Mod+R and
-  Mod+-/= change its width, and Mod+Shift+1..0 take it to a workspace.
+  Mod+-/= change its width, and Mod+Shift+1..0 take it to a workspace. Mod+F has
+  it fill the screen as a column pinned to full width does, and again gives it
+  its own place and size back.
+- The setting `new-windows` says what a window opens as that is none of these
+  and that no rule speaks of: `tile`, or `float`, which has it in the middle
+  of the screen at the size it wants, each a little off the one in that place
+  before it. One that opens fullscreen then floats once it stops. Windows that
+  are open stay what they are. xiq has it on its settings' Windows page and as
+  an icon on the bar; Mod+V changes a single window as ever.
 - A float stays in reach on its monitor; on a monitor of another size it is
   brought wholly inside.
 - Under the fullscreen window that has the focus floats are not seen, its own
@@ -84,7 +93,8 @@ the M2 layout spec and the default `config.rs`.
   text), whether they are dialogs and whether they are X11's. All it names must
   hold. It sets: floating or tiled, a float's size and place, the workspace or
   monitor, fullscreen, opacity, no focus on opening, being kept from screen
-  shares, and not being remembered for the next start. Of two that set the same, the later wins.
+  shares, not being remembered for the next start, and having no titlebar. Of
+  two that set the same, the later wins.
 - Rules are looked up as a window opens, and once more for an app id or title
   that comes only after that. What is done with a window afterwards stands.
 - A float a rule gives no place is in the middle as a dialog is, and stays
@@ -249,6 +259,42 @@ the M2 layout spec and the default `config.rs`.
   With all of them in sight elsewhere, it brings one here.
 - Mod+V on one puts it on the strip, and it is the scratchpad's no more.
 
+## Minimized windows
+
+- A minimized window is on no workspace, unseen and suspended like one of the
+  scratchpad, and what it left goes to its neighbours. A fullscreen one is not
+  minimized.
+- It has a card in Alt+Tab, and xiq's dock has an icon for each at its right
+  end, after the apps that are open and not pinned. Turning to it there, or its asking to be activated, brings it back
+  to its workspace and its place there: a tile beside the neighbours it had
+  and as wide, a float where it lay.
+- After a restart it is open again in that place.
+
+## Titlebars
+
+- Off as shipped (`titlebars`). On, every client's window has a bar over it, 32
+  high, in xiq's colours: its icon and title on the left, and on the right what
+  minimizes, maximizes and closes it. Without the focus they are fainter.
+- The bar is part of the window's place: a tile's client draws that much less,
+  a float is that much higher than what its client draws. The border, the
+  shadow and the round corners are the whole window's, bar and all: the bar
+  lies inside the border and has its corners. Switched while windows are open,
+  it goes for them at once.
+- Dragging the bar carries the window as `Mod` with the left button does, to a
+  monitor's edges too. A double click maximizes, as `Mod+F` has it, and so does
+  the button; on a window that is maximized both give it its size back.
+- A button acts once it is let go of with the pointer still on it. A bar too
+  narrow for all three has the one that closes alone, or none.
+- No bar: a fullscreen window, picture-in-picture, the window of `wl-copy`, and
+  any a rule leaves without. Apps are asked to draw no title bar of their own;
+  one that does all the same, as GTK's do, has both.
+- What shows a window alone is without its bar: Alt+Tab's cards, the pinned
+  preview, a screenshot, share or recording of it. A share of the screen has
+  the bar of a window kept from shares, without its title.
+- xiq draws the titles and the marks on a surface of its own which xic never
+  shows but takes the pieces from (`titlebar_surface`); the rest xic draws.
+  Without xiq the bars are plain and work.
+
 ## Dragging with the mouse
 
 - **Mod+right drag on a tile resizes it:** its column's width by the side
@@ -272,6 +318,15 @@ the M2 layout spec and the default `config.rs`.
   terminal of whole cells does, leaves the far side put too. One that makes
   itself another size meanwhile keeps it, but for a side being dragged, which
   stays the pointer's.
+- **Let go of at an edge of a monitor** a window takes that part of it: at the
+  top all of the work area, as `Mod+F` has it, at the left or right side that
+  half; the hint shows it. A tile becomes a column of its own, full width where
+  it was, or half as wide and scrolled to lie on that side. A strip shorter
+  than the screen is then at its right side, and the next window opens in the
+  blank left of it, until the strip fills the screen again. A float stays one
+  above the strip, is told it is tiled, and keeps that part on whatever monitor
+  it goes to; pulled off again it has its own size, under the pointer. A tile
+  kept at a side still scrolls the strip there every half second.
 - An app's own title bar and borders (`xdg_toplevel.move` and `.resize`) do
   the same while the button they were pressed with is down: a move carries a
   tile or moves a float, a border resizes by that edge. The app loses the
@@ -356,6 +411,32 @@ window in the scratchpad, where a click on it brings the window.
 - A window kept from shares is black in it in every share and screenshot, and
   its title is left out of them.
 
+## Previews beside the dock
+
+A pointer that rests on a dock icon whose app has windows, for 0.35 s, brings
+up a panel beside the dock with a small live picture of each of them, also of a
+single one, and its title over it. A minimized window's own icon has that one.
+
+- xiq draws the panel, the titles and the empty places, and says with the same
+  commit which window goes in which place (`xic_shell_v1` 15; under another
+  compositor there is no panel). xic draws the pictures right over that surface,
+  as faint as it is while it comes and goes: each window in its own shape, with
+  round corners, no larger than it is.
+- The panel stays while the pointer is on the icon or on it, and 0.35 s longer,
+  for the way between them. On another icon for 0.12 s, that one's windows take
+  their place. A press on the dock, its menu, a dock that goes away and the last
+  of the windows closing end it. A dock that hides stays while it is there.
+- A click on a window's place goes to it, and brings a minimized one back. The
+  one under the pointer has a button that closes it.
+- The windows are in the order they were opened, along the dock. The more there
+  are, the smaller they get, down to half; of more than fit then, those used
+  last are there, and how many are not.
+- While it shows, its windows draw as if they were in sight, also those of other
+  workspaces and minimized ones. Without it nothing is drawn or kept for it.
+- A window kept from shares has neither its picture nor its title in them: a
+  share or screenshot is without the whole panel while it has such a window, and
+  until xiq has drawn it anew once it has none.
+
 ## Keybindings (Mod = Super)
 
 | Keys | Action |
@@ -388,7 +469,7 @@ window in the scratchpad, where a click on it brings the window.
 | Mod+Shift+, / . | move column left/right (no monitor crossing) |
 | Mod+R | cycle width preset |
 | Mod+- / Mod+= | width −10% / +10% |
-| Mod+F | pin full width (toggle) |
+| Mod+F | pin full width, or a float to fill the screen (toggle) |
 | Mod+Shift+F | fullscreen |
 | Mod+Shift+D | direct scanout of fullscreen apps off/on (on from the start) |
 | Mod+1..9, Mod+0 | focus workspace 1..10 |
@@ -429,9 +510,18 @@ window in the scratchpad, where a click on it brings the window.
   A quick tap draws nothing. A click on a card goes there; a click beside
   one does nothing, and no client hears either. A window whose card shows
   draws on as if it were on the monitor, and is told of nothing.
-- Keyboard layouts `us,se`, option `caps:escape`, `Mod+Space` switches.
-  One precompiled keymap with **two groups** covers this; switching is a
-  group change, with no runtime xkb compiler. (Answers the keymap question.)
+- Keyboard layouts `us,se`, Caps Lock is Escape, `Mod+Space` switches, which
+  is a group change. The user chooses others (xiq's Keyboard page, or `xic set
+  keyboard-layouts us(dvorak),de`): one to four, each once, the first the one a
+  session starts with. What Caps Lock is they choose too (`xic set caps-lock`):
+  `escape`, `caps` (what the layout has there), `ctrl`, `super`, `backspace` or
+  `none`. The usual choice is a keymap compiled ahead; any other the system's
+  `xkbcli` compiles when it is set, while everything goes on. If that fails or
+  takes over 5 s, the keyboard stays as it was and a notification says so. The
+  layout in use stays in use if it is still among them, else the first is; what
+  is held stays held, and a lock whose key is gone goes off. Both hold behind
+  the lock too, where the password is typed. Nested, clients have the host's
+  keymap, and neither changes anything.
 - Mice are raw: flat, a device count is a logical pixel (`config::Profile`,
   per class), and every report of the device reaches the client. The
   touchpad is accelerated, tap to click.
@@ -453,7 +543,7 @@ window in the scratchpad, where a click on it brings the window.
   show what is seen. It stays while a button is held, something is dragged or a
   screenshot is picked. Over a fullscreen window and with the pointer locked or
   confined nothing is hidden: games keep their own cursor.
-  Caps Lock, Escape here, counts as typing. As a program lets the pointer go
+  Caps Lock counts as typing while it is Escape or Backspace. As a program lets the pointer go
   again, unlocking it or leaving fullscreen, it shows at once and for 3 s.
   A key that moves the focus brings no pointer into sight: where none was
   before it, because of typing or rest, a game's or video player's own, or a
@@ -547,7 +637,7 @@ window in the scratchpad, where a click on it brings the window.
 - Nothing seen through: opacity 1.0 focused and unfocused. Where set below
   that (`xic set`), ghostty, hyq, flow, Edge and Brave stay opaque.
 - Blur behind the surfaces that ask for it, as xiq's frosted bar and panel: 3 passes, offset 4,
-  noise 0.03, saturation 1.2; xiq layers blur what's really behind them.
+  noise 0.03, saturation 1.2; xiq layers blur the wallpaper (`xray-panels`).
   The blurred picture is no brighter than 42% of white (`blur-ceiling`, a
   setting; 100 lifts it): darker than 31% it is as it was, above that the
   way to white is pressed into what's left, so light text on a panel tinted
@@ -560,8 +650,9 @@ window in the scratchpad, where a click on it brings the window.
   through: with blur on, all that shows through it is blurred, the wallpaper
   or what is there. One the pointer carries is left sharp. One that lets
   through by itself alone has blurred only what it asks for.
-  Layer surfaces keep the blur of what's really behind them unless
-  `xray-panels` is on; popups always do: they lie on what they belong to. The
+  Layer surfaces, so the bar, the dock and panels, blur the wallpaper alone as
+  well (`xray-panels`, on), and what's really behind them with that off; popups
+  always do the latter: they lie on what they belong to. The
   blurred wallpaper is one picture for the monitor, made again only when the
   wallpaper changes. A fullscreen window has black behind it, and what lies
   on the bottom layer (applets) is not wallpaper.

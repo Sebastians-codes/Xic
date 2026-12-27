@@ -46,6 +46,11 @@ impl Layout {
         self.carried.map(|c| c.window)
     }
 
+    /// The workspace the carried window was lifted from.
+    pub(super) fn carried_from(&self) -> Option<WorkspaceId> {
+        self.carried.map(|c| c.from)
+    }
+
     /// Whether the pointer carries this window across the overview.
     pub(crate) fn carried_small_is(&self, window: WindowId) -> bool {
         self.carried
@@ -108,10 +113,14 @@ impl Layout {
         if self.carried() != Some(window) {
             return;
         }
+        let float = self.carried.is_some_and(|c| c.float);
+        if !float && self.drop_at_edge(window, at) {
+            return;
+        }
         let Some((to, slot, point)) = self.slot_at(at) else {
             return self.put_back(window);
         };
-        if self.carried.is_some_and(|c| c.float) {
+        if float {
             return self.drop_float(window, to, at, point);
         }
         let Some(from) = self.workspace_of(window) else {
@@ -170,7 +179,9 @@ impl Layout {
         if from != to {
             self.move_float(window, from, to);
         }
-        if let Some(state) = self.windows.get_mut(window) {
+        if let Some(state) = self.windows.get_mut(window)
+            && state.fill.is_none()
+        {
             state.spot = Some(Spot::of(Rect { loc, ..full }, work));
         }
         self.workspaces[to.0].focus_float(window);
@@ -262,10 +273,15 @@ impl Layout {
         Some((ws, Slot::Column(strip.columns.len()), at))
     }
 
-    /// Where the carried window would land, to show it: a bar between two
-    /// columns, or the place it would have in one.
+    /// Where the window the pointer holds would land, to show it: a bar
+    /// between two columns, or the place it would have in one or by an edge.
     pub fn drop_hint(&self) -> Option<Rect> {
-        let carried = self.carried?;
+        let Some(carried) = self.carried else {
+            return self.edge_hint(self.dragged_at_edge()?);
+        };
+        if let Some(edge) = self.edge_hint(carried.at).filter(|_| !carried.float) {
+            return Some(edge);
+        }
         let (ws, slot, _) = self.slot_at(carried.at)?;
         let screen = self.screen_of(ws)?;
         let strip = &self.workspaces[ws.0];

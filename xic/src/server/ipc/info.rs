@@ -28,6 +28,8 @@ pub struct WindowInfo {
     pub title: String,
     /// Where it lies on its output, if it floats.
     pub place: Option<Rect>,
+    /// How much of its titlebar the title may take; nothing without one.
+    pub titlebar: (i32, i32),
 }
 
 /// A setting as the shell is told of it.

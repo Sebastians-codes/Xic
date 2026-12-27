@@ -20,6 +20,9 @@ impl EventLoop {
             let changes = server.shared.layers.titles_changes;
             self.desktop
                 .note_hidden_titles(changes, |window| server.hidden_from_shares(window));
+            let changes = server.shared.layers.pictures.changes;
+            self.desktop
+                .note_hidden_previews(changes, |window| server.hidden_from_shares(window));
             self.desktop.snapshot(&mut self.snapshot);
             self.server.publish(&mut self.snapshot);
         }
@@ -28,6 +31,10 @@ impl EventLoop {
             .titles_outdated(self.server.shared.layers.titles_changes)
         {
             self.server.outdate_titles();
+        }
+        let changes = self.server.shared.layers.pictures.changes;
+        if self.desktop.previews_outdated(changes) {
+            self.server.outdate_pictures();
         }
         for asked in self.server.shared.ipc.take_dumps() {
             let text = self.dump();

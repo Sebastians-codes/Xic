@@ -18,6 +18,15 @@ pub struct Ctx<'a> {
     pub fonts: &'a FontSet,
 }
 
+/// An edge of the screen that a shape lies at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenEdge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
 /// A positioned drawing primitive emitted by layout. Renderers consume a flat
 /// list of these — the scene tree never reaches the pixel code directly.
 #[derive(Clone, Debug, PartialEq)]
@@ -85,9 +94,10 @@ pub enum Item {
     /// bite into the edge above and below, the free end rounds by `radius`.
     /// `left`: attached to a left edge instead, growing rightward.
     SideDrop { edge: f32, top: f32, h: f32, ext: f32, fillet: f32, radius: f32, color: Rgba, left: bool },
-    /// A bar across the screen's top edge, `rect`, whose ends run on down the
-    /// screen's sides for `drop` px, curving away from it.
-    Curved { rect: Rect, drop: f32, color: Rgba },
+    /// A bar along all of the screen's edge `at`, `rect`, whose ends run on
+    /// along the screen's sides for `drop` px, curving away from it. It goes on
+    /// for `past` px beyond the screen.
+    Curved { rect: Rect, at: ScreenEdge, drop: f32, past: f32, color: Rgba },
     /// A picture or a colour on a card turned or tilted in space, whose left
     /// top, right top, right bottom and left bottom corners are at `at`,
     /// rounded by `radius`, a rim so wide in that colour along its inside; what

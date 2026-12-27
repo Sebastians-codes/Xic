@@ -1,9 +1,9 @@
 //! Focus follows the mouse, unless that is switched off, when a click gives
 //! it. Only moving into another window changes focus, so a resting pointer
 //! never takes it back from the keyboard, and the layout scrolls for the
-//! pointer only to a fullscreen window, which it shows whole. While a popup
-//! grab is open it is held: the pointer may wander, and only a click outside
-//! the menu moves the focus.
+//! pointer only to a window that is fullscreen or pinned to full width, which
+//! it shows whole. While a popup grab is open it is held: the pointer may
+//! wander, and only a click outside the menu moves the focus.
 
 use layout::{Action, Point, Rect, WindowId};
 
@@ -33,6 +33,7 @@ impl Desktop {
         (self.pointer, self.over, self.hovered) = (None, None, None);
         self.shown.forget_buttons();
         self.forget_pin_buttons();
+        self.follow_bar();
     }
 
     pub(super) fn pointer_moved(&mut self, x: i32, y: i32) {

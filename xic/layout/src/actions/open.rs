@@ -54,7 +54,7 @@ impl Layout {
     }
 
     /// The spot of a float of `size` on `ws`: at `place`, else one that keeps
-    /// to the middle, which `centre_again` then finds.
+    /// to the middle, which `lay_new` then finds.
     fn spot_on(&self, ws: WorkspaceId, size: Size, place: Option<Place>) -> Spot {
         let centred = place.is_none().then_some(Centred {
             wanted: size,
@@ -104,7 +104,7 @@ impl Layout {
             if how.focus {
                 strip.focus_float(window);
             }
-            self.centre_again(window, Some(how.size));
+            self.lay_new(ws, window, how.size);
         } else {
             let strip = &mut self.workspaces[ws.0];
             match how.focus || strip.columns.is_empty() {
@@ -143,7 +143,7 @@ impl Layout {
         };
         let spot = self.spot_on(ws, size, to.place);
         if let Some(state) = self.windows.get_mut(window) {
-            state.spot = Some(spot);
+            state.put(spot);
         }
         self.centre_again(window, Some(size));
     }

@@ -3,6 +3,7 @@
 //! layout into a scene. It draws nothing and talks to no one.
 
 mod animate;
+mod bars;
 mod clients;
 pub mod clips;
 mod compose;
@@ -47,7 +48,7 @@ use crate::game::Game;
 use crate::input::bindings::{self, Held, Spawn};
 use crate::night::Night;
 use crate::render::overlay::Overlay;
-use crate::render::scene::{self, Cover, Look, Stage};
+use crate::render::scene::{self, Cover, Look};
 use crate::reopen::Returning;
 use crate::server::Order;
 use clients::{Clients, Deed};
@@ -153,6 +154,7 @@ pub struct Desktop {
     game: Game,
     clips: clips::Clips,
     shell_keys: shell_keys::ShellKeys,
+    keymap: settings::keyboard::Keymap,
     /// Clients were told to draw while something moves: the next picture
     /// waits for them until then.
     frame_hold: Option<Duration>,
@@ -230,6 +232,7 @@ impl Desktop {
             game: Game::default(),
             clips: Default::default(),
             shell_keys: Default::default(),
+            keymap: Default::default(),
             frame_hold: None,
             drawn_at: None,
         };
@@ -337,7 +340,10 @@ impl Desktop {
                 code,
                 pressed: false,
             } => self.release(code),
-            Event::Pointer { x, y } => self.pointer_moved(x, y),
+            Event::Pointer { x, y } => {
+                self.pointer_moved(x, y);
+                self.follow_bar();
+            }
             // Leaving one monitor for another is not leaving them all.
             Event::PointerLeft if self.over == Some(number) => self.lose_pointer(),
             Event::PointerLeft => {}
@@ -352,6 +358,7 @@ impl Desktop {
                 if pressed {
                     self.pressed_to_focus();
                 }
+                self.bar_button(code, pressed);
                 self.order(Order::Button { code, pressed });
             }
             // The server hears these for itself.
@@ -418,21 +425,6 @@ impl Desktop {
         })
     }
 
-    /// What monitor `monitor`'s scene is built of now.
-    fn stage<'a>(&'a self, monitor: &'a Monitor) -> Stage<'a> {
-        Stage {
-            layout: &self.layout,
-            monitor: monitor.name(),
-            origin: monitor.origin(),
-            size: monitor.size(),
-            sight: None,
-            look: self.look_on(monitor),
-            fades: &self.fades,
-            now: self.now,
-            wallpaper: 0,
-        }
-    }
-
     fn apply(&mut self, action: Action) {
         // Frames of a motion change nothing anyone is told.
         let action_is_news = !matches!(action, Action::Tick | Action::Drag(_));
@@ -480,6 +472,7 @@ impl Desktop {
         self.drag_checked();
         self.follow_titles();
         self.follow_things();
+        self.follow_bar();
         if self.switcher.active() {
             self.follow_choice();
         }

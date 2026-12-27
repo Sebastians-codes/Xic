@@ -121,7 +121,7 @@ impl Layout {
             far(from.0 == Some(Horizontal::Left), rect.right(), work.loc.x),
             far(from.1 == Some(Vertical::Up), rect.bottom(), work.loc.y),
         );
-        state.spot = Some(spot);
+        state.put(spot);
         // It is that at once: the pointer says each step.
         state.slide = Default::default();
     }
@@ -139,7 +139,7 @@ impl Layout {
             return;
         };
         let size = state.limits.clamp(first_size(work.size, work));
-        state.spot = Some(Spot::of(centred(size, rect), work));
+        state.put(Spot::of(centred(size, rect), work));
     }
 
     pub(super) fn reset_size(&mut self, window: WindowId) {

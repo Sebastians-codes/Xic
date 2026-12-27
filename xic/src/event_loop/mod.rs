@@ -17,6 +17,7 @@ pub mod hardware;
 mod host;
 mod input;
 mod ipc;
+mod keymap;
 mod monitors;
 mod night;
 mod pointer_picture;
@@ -101,6 +102,7 @@ pub struct EventLoop {
     panic_at: Option<Duration>,
     programs: programs::Programs,
     portal: Option<PortalSocket>,
+    keymaps: keymap::Keymaps,
     night: night::Clock,
     reopening: reopen::Reopening,
     gaming: game::Gaming,
@@ -192,6 +194,7 @@ impl EventLoop {
             panic_at: None,
             programs: Default::default(),
             portal: None,
+            keymaps: Default::default(),
             night: Default::default(),
             reopening: Default::default(),
             gaming: Default::default(),

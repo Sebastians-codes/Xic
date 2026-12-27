@@ -10,7 +10,7 @@ use layout::{Point, Rect, Size};
 
 use super::codes::*;
 use super::held::Held;
-use super::keyboard::{Keyboard, Mods, is_modifier};
+use super::keyboard::{Keyboard, Modifiers, Mods};
 use super::pointer::{Mover, Place};
 use super::touchpad::{self, Geometry, Touchpad};
 use crate::backend::Event;
@@ -162,6 +162,17 @@ impl Inputs {
         push_mods(self.keyboard.next_group(), out);
     }
 
+    /// The layout in use, by its place in the keymap.
+    pub fn group(&self) -> u32 {
+        self.keyboard.group()
+    }
+
+    /// Another keymap is in use, in its layout `group`. The modifiers are
+    /// told in any case: a client that takes a keymap forgets them.
+    pub fn use_keys(&mut self, keys: Modifiers, group: u32, out: &mut Vec<Event>) {
+        push_mods(self.keyboard.use_keys(keys, group), out);
+    }
+
     /// One event of a device.
     pub fn feed(&mut self, device: Device, raw: &Raw, out: &mut Vec<Event>) {
         let Some(at) = self.plugged.iter().position(|p| p.device == device) else {
@@ -261,7 +272,7 @@ impl Inputs {
         {
             return;
         }
-        if pressed && is_key(code) && !is_modifier(u32::from(code)) {
+        if pressed && is_key(code) && !self.keyboard.is_modifier(u32::from(code)) {
             self.typed = Some(raw.time);
         }
         self.at(raw.time, out);

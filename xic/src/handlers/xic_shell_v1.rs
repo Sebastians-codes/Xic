@@ -1,9 +1,9 @@
 //! `xic_shell_v1`: xic's own protocol with its shell.
 
-use layout::{Action, Horizontal, Vertical};
+use layout::{Action, Horizontal, Rect, Vertical};
 use wire::proto::xic_shell_v1::{Request, action, error};
 
-use crate::server::{Cx, Data, Fault, Object, ShellWish, Wish};
+use crate::server::{Cx, Data, Fault, Object, Picture, ShellWish, Wish};
 
 pub fn bind(cx: &mut Cx<'_>, id: u32) -> Result<(), Fault> {
     cx.resources.set(id, Data::XicShell);
@@ -68,6 +68,28 @@ pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request) -> Result<
             return Ok(());
         }
         Request::TitlesSurface { surface } => return cx.show_titles_on(id, surface),
+        Request::TitlebarSurface { surface } => return cx.draw_bars_on(id, surface),
+        Request::TitlebarPiece {
+            surface,
+            part,
+            window,
+            x,
+            y,
+            width,
+            height,
+        } => return cx.add_bar_piece(id, surface, (part, window), [x, y, width, height]),
+        Request::Pictures { surface } => return cx.begin_pictures(id, surface),
+        Request::Picture {
+            surface,
+            window,
+            x,
+            y,
+            width,
+            height,
+        } => {
+            let at = Rect::new(x, y, width, height);
+            return cx.add_picture(id, surface, Picture { window, at });
+        }
     };
     cx.shared.wishes.push(Wish::Shell(wish));
     Ok(())

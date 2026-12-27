@@ -144,6 +144,11 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
         c.push("Border of windows", "one with the bar's and the panels'", ("Theme\u{2026}", 90), Act::Page(PAGE_THEME));
         c.also("focus ring frame outline line");
     }
+    rows(c, told, v);
+}
+
+/// Those of the settings that are on this page.
+pub(super) fn rows(c: &mut Ctx, told: &[Setting], v: &View) {
     for (group, rows) in known::on(c.page, told) {
         c.group(group);
         for (i, k) in rows {
@@ -255,7 +260,7 @@ fn colours(c: &mut Ctx, i: u8, s: &Setting, reset: &dyn Fn(&mut Ctx, u32)) {
     }
 }
 
-fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
+pub(super) fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
     let row = match act {
         Act::XicStep(row, _) | Act::XicChoose(row, _) | Act::XicReset(row) | Act::XicColour(row, _) | Act::XicWidth(row, _) | Act::XicKey(row) => row as usize,
         _ => return false,

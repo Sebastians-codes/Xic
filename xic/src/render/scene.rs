@@ -98,6 +98,27 @@ pub enum Plane {
     Drag,
     /// The titles of Alt+Tab's cards, which are over even that.
     Titles,
+    /// No layer: what the shell has drawn for windows' titlebars, a piece at
+    /// a time, from the corner of all.
+    Piece(Piece),
+}
+
+/// What the shell draws of a titlebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Piece {
+    /// The icon and title of this window.
+    Title(WindowRef),
+    Mark(Mark),
+}
+
+/// What is on a titlebar's buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Minimize,
+    Maximize,
+    /// Instead of that, on a window that is maximized.
+    Restore,
+    Close,
 }
 
 /// How a window is to be painted.
@@ -199,7 +220,10 @@ fn append_window(
         }
     }
     for element in &mut elements[from..] {
-        element.corner_radius = radius;
+        // What is cut to a part of the window keeps the corners it has.
+        if element.clip.is_none_or(|clip| clip == rect) {
+            element.corner_radius = radius;
+        }
         // Seen through a faint window, the wallpaper is blurred as strongly.
         if !matches!(element.content, Content::Frosted(_)) {
             element.opacity *= opacity;

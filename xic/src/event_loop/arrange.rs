@@ -213,6 +213,9 @@ impl EventLoop {
             self.desktop.set_pin_room(room);
         }
         self.desktop.follow_pin();
+        if self.server.take_pictured() {
+            self.desktop.show_previews(self.server.pictures());
+        }
         self.desktop.take_orders(&mut self.orders);
         news |= !self.orders.is_empty();
         for order in self.orders.drain(..) {

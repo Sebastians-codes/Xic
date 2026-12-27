@@ -245,7 +245,10 @@ impl Dispatch<ZwlrLayerSurfaceV1, u32> for AppState {
                 let surf = out.surf_mut(kind);
                 surf.awaiting_conf = false;
                 surf.scale = s;
-                if surf.conf_px != Some((w, h)) {
+                // (The same size again asks for the previews to be drawn anew:
+                // xic keeps them out of captures until they are, once a window
+                // that is hidden from those is gone from them.)
+                if surf.conf_px != Some((w, h)) || kind == Kind::Previews {
                     surf.resized(w, h);
                 }
             }

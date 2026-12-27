@@ -286,6 +286,31 @@ impl<'a> Ctx<'a> {
         self.hit(r, t);
     }
 
+    /// Words on a row, and some at its end. (Not a setting's name, which the
+    /// search would find.)
+    pub fn line(&mut self, words: &str, ink: [u8; 4], end: &str) {
+        if let Some(r) = self.vr(self.x0, self.y, 400, ROW_H) {
+            self.text(r, words, ink, 14.0, 0.0, HAlign::Left);
+        }
+        if let Some(r) = self.vr(self.x1 - 200, self.y, 200, ROW_H).filter(|_| !end.is_empty()) {
+            self.text(r, end, N::dim(), 12.0, 0.0, HAlign::Right);
+        }
+        self.y += ROW_I;
+    }
+
+    /// One of a list to press on; `on`: the one that is chosen.
+    pub fn entry(&mut self, words: &str, end: &str, on: bool, act: Act) {
+        let t = act.target();
+        if let Some(rect) = self.vr(X0 - CARD_X + 4, self.y, X1 - X0 + 2 * CARD_X - 8, ROW_H) {
+            if on || self.hover == Some(t) {
+                let bg = if on { N::sel_tint() } else { N::hover_tint() };
+                self.items.push(Item::Panel { rect, style: Style::default().bg(bg).radius(10.0), tag: None });
+            }
+            self.hit(rect, t);
+        }
+        self.line(words, N::fg(), end);
+    }
+
     /// Something from end to end on a row whose top is `y`; `on`: it does
     /// something now.
     pub fn slider(&mut self, (x, w): (u32, u32), y: i32, part: f32, on: bool, t: Target) {

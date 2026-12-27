@@ -1,6 +1,7 @@
 //! The page of the launcher, the wallpaper picker and xlip: where each opens,
 //! how it shows what is in it, and how a new wallpaper comes to the screen
-//! ([`super::super::stand::Panels`]).
+//! ([`super::super::stand::Panels`]). Which folder they come from is
+//! [`super::walls`].
 
 use super::tiles::{Piece, Picture};
 use super::*;
@@ -11,7 +12,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-pub(super) const PAGE: PageMod = PageMod { layout, press, key: super::no_key, drag: super::no_drag, capture: super::no_capture };
+pub(super) const PAGE: PageMod = PageMod { layout, press, key: walls::key, drag: super::no_drag, capture: super::no_capture };
 
 /// The places' pictures, in the order of [`Place::ALL`].
 const PLACES: [(&str, &[Piece]); Place::ALL.len()] = [
@@ -54,6 +55,9 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     let rows = ROWS.map(|n| n.to_string());
     c.choose("Rows at most", "", &rows.each_ref().map(String::as_str), ROWS.iter().position(|r| *r == p.rows), &|k| Act::AppsRows(k as u8));
     c.also("launcher height results");
+
+    c.group("Wallpapers");
+    walls::rows(c, v);
 
     c.group("Wallpaper picker");
     stands(c, v, Which::Picker, "Where the picker opens");
@@ -197,7 +201,7 @@ fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
             }
             return true;
         }
-        _ => return false,
+        act => return walls::press(app, act),
     }
     app.panels.save();
     true

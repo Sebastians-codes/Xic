@@ -1021,7 +1021,7 @@ mod tests {
     #[test]
     fn windows_recent_first_current_last() {
         let mut l = launcher();
-        let w = |id: &str, t: &str, f: bool| Window { id: id.into(), title: t.into(), app_id: "a".into(), workspace: "1".into(), ws_id: None, focused: f, floating: false, rect: None };
+        let w = |id: &str, t: &str, f: bool| Window { id: id.into(), title: t.into(), app_id: "a".into(), workspace: "1".into(), ws_id: None, focused: f, floating: false, rect: None, minimized: false };
         l.windows = vec![w("1", "current", true), w("2", "previous", false), w("3", "older", false)];
         l.mode = Mode::Windows;
         l.rebuild();

@@ -2,6 +2,7 @@
 //! the clients while one chooses, so that the app being left never sees Alt
 //! come up alone, and the going there when Alt is let go.
 
+pub(super) mod previews;
 pub(super) mod shown;
 
 use layout::{Action, WindowId};

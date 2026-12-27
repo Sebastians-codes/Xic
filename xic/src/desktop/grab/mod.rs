@@ -8,7 +8,7 @@ use std::time::Duration;
 mod parts;
 use parts::{client_part, float_sides, tile_edges};
 
-use layout::{Action, Horizontal, Point, Rect, Vertical, WindowId};
+use layout::{Action, Horizontal, Point, Rect, Size, Vertical, WindowId};
 
 /// The pointer's left and right buttons, by evdev code.
 pub const LEFT: u32 = 0x110;
@@ -20,7 +20,7 @@ const THRESHOLD: i32 = 4;
 /// and between one and the next.
 const SCROLL: Duration = Duration::from_millis(500);
 /// Two clicks within this time are a double click.
-const DOUBLE: Duration = Duration::from_millis(400);
+pub(super) const DOUBLE: Duration = Duration::from_millis(400);
 
 /// The window a drag is begun on, as it is then.
 #[derive(Debug, Clone, Copy)]
@@ -28,6 +28,9 @@ pub struct Target {
     pub window: WindowId,
     pub rect: Rect,
     pub floating: bool,
+    /// Of a float put against an edge of the screen: the size it has once it
+    /// is dragged from there.
+    pub loose: Option<Size>,
     /// Drawn small in the overview, `rect` being where: any window is then
     /// carried, and only that.
     pub zoomed: bool,
@@ -93,6 +96,18 @@ fn bit(button: u32) -> u8 {
     }
 }
 
+/// `rect` with another size, `at` staying over the same part of it.
+fn sized_about(rect: Rect, at: Point, size: Size) -> Rect {
+    let along = |at: i32, start: i32, had: i32, has: i32| {
+        let into = i64::from(at) - i64::from(start);
+        let into = into * i64::from(has) / i64::from(had.max(1));
+        at.saturating_sub(into as i32)
+    };
+    let x = along(at.x, rect.loc.x, rect.size.w, size.w);
+    let y = along(at.y, rect.loc.y, rect.size.h, size.h);
+    Rect::new(x, y, size.w, size.h)
+}
+
 impl Held {
     /// The window is at `now`, by its client's doing maybe: that is what the
     /// drag goes on from, but for what the pointer has already dragged.
@@ -122,6 +137,13 @@ impl Held {
         let dy = self.at.y.saturating_sub(self.from.y);
         self.dragged.0 |= dx.saturating_abs() >= THRESHOLD;
         self.dragged.1 |= dy.saturating_abs() >= THRESHOLD;
+        let moving = self.dragged.0 || self.dragged.1;
+        if self.part == Part::Whole
+            && moving
+            && let Some(size) = self.target.loose.take()
+        {
+            self.target.rect = sized_about(self.target.rect, self.from, size);
+        }
         let window = self.target.window;
         let rect = self.target.rect;
         let width = |side| match side {
@@ -136,7 +158,7 @@ impl Held {
             let mut moved = rect;
             moved.loc.x = rect.loc.x.saturating_add(dx);
             moved.loc.y = rect.loc.y.saturating_add(dy);
-            (self.dragged.0 || self.dragged.1).then_some(moved)
+            moving.then_some(moved)
         };
         match self.part {
             Part::Whole => moved.map(|rect| Action::DragFloating {
@@ -319,11 +341,15 @@ impl Grab {
             return (kept, None);
         };
         let mut last = held.change();
-        // A lifted tile lands where the pointer let go.
-        if held.part == Part::Lift && held.asked.is_some() {
-            let (window, at) = (held.target.window, held.at);
-            last = Some(Action::Drop { window, at });
-        }
+        // Where the pointer let go says where a window lands.
+        let (window, at) = (held.target.window, held.at);
+        last = match held.asked {
+            Some(Action::Carry { .. }) => Some(Action::Drop { window, at }),
+            Some(Action::DragFloating { rect, .. }) => {
+                Some(Action::DropFloating { window, rect, at })
+            }
+            _ => last,
+        };
         // Only clicks of ours count towards a double one.
         if kept && button == RIGHT && held.dragged == (false, false) {
             self.clicked = Some((held.target.window, now));
@@ -413,8 +439,12 @@ impl Grab {
     pub fn cancel(&mut self) -> Option<Action> {
         self.clicked = None;
         let held = self.held.take()?;
-        let lifted = held.part == Part::Lift && held.asked.is_some();
-        lifted.then_some(Action::PutBack(held.target.window))
+        let window = held.target.window;
+        match held.asked? {
+            Action::Carry { .. } => Some(Action::PutBack(window)),
+            Action::DragFloating { .. } => Some(Action::KeepFloating(window)),
+            _ => None,
+        }
     }
 
     /// Ends a drag of this window here and now, as a release does, with the

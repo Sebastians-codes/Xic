@@ -54,6 +54,7 @@ impl Layout {
         if self.scratch.contains(&window) {
             return self.unstash(window);
         }
+        self.bring_back(window);
         let Some(ws) = self.workspace_of(window) else {
             return;
         };
@@ -74,7 +75,7 @@ impl Layout {
     }
 
     /// Focuses the window under the pointer without scrolling to it, unless it
-    /// is fullscreen. Ignored unless the window is on a shown workspace and
+    /// is fullscreen or pinned to full width. Ignored unless the window is on a shown workspace and
     /// reaches into the view.
     pub(super) fn pointer_focus(&mut self, window: WindowId) {
         let Some(ws) = self.workspace_of(window) else {

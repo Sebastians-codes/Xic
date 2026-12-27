@@ -255,12 +255,26 @@ fn a_bar_among_the_layers_is_blurred_behind_where_it_asks() {
     ask(&mut p.c, (p.s, effect), &[[0, 0, 100, 30]]);
     p.c.commit(up.surface);
     p.c.roundtrip(&mut server);
-    let found: Vec<_> = server.with_pixels(|scene, _| {
-        let blurred = scene.elements.iter();
-        let blurred = blurred.filter(|e| matches!(e.content, Content::Backdrop(_)));
-        blurred.map(|e| (e.rect.size.w, e.rect.size.h)).collect()
-    });
-    assert_eq!(found, [(100, 30)]);
+    // The wallpaper as shipped, or what really lies there.
+    for (xray, wallpaper) in [(None, true), (Some("off"), false)] {
+        if let Some(value) = xray {
+            server.input(Input::Set {
+                key: "xray-panels".to_owned(),
+                value: value.to_owned(),
+            });
+        }
+        let found: Vec<_> = server.with_pixels(|scene, _| {
+            let blurred = scene.elements.iter().filter_map(|e| match e.content {
+                Content::Frosted(_) => Some((e, true)),
+                Content::Backdrop(_) => Some((e, false)),
+                _ => None,
+            });
+            blurred
+                .map(|(e, wallpaper)| (e.rect.size.w, e.rect.size.h, wallpaper))
+                .collect()
+        });
+        assert_eq!(found, [(100, 30, wallpaper)], "{xray:?}");
+    }
 }
 
 /// Two windows that never ask for blur, the first without the focus and made

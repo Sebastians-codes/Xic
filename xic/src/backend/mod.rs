@@ -59,6 +59,7 @@ pub mod wall;
 #[allow(unsafe_code)]
 pub mod x_display;
 pub mod xcursor;
+pub mod xkbcli;
 
 use std::time::Duration;
 

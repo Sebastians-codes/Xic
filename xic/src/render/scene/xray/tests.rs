@@ -288,7 +288,7 @@ fn what_a_window_has_blurred_is_cut_from_the_wallpaper_s_picture() {
 }
 
 #[test]
-fn panels_are_seen_through_to_it_only_if_asked_and_popups_never() {
+fn panels_are_seen_through_to_it_unless_that_is_off_and_popups_never() {
     let mut case = Case::new(false);
     let blurs = |scene: &Scene| {
         let all = scene.elements.iter();
@@ -297,7 +297,8 @@ fn panels_are_seen_through_to_it_only_if_asked_and_popups_never() {
     };
     let scene = case.of_float();
     assert_eq!((frosted(&scene).len(), blurs(&scene)), (0, 2));
-    case.look.xray.panels = true;
+    case.look.xray = Look::default().xray;
+    assert!(case.look.xray.windows, "as shipped");
     let scene = case.of_float();
     assert_eq!((frosted(&scene).len(), blurs(&scene)), (1, 1));
 }

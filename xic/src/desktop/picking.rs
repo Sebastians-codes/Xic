@@ -196,7 +196,7 @@ impl Desktop {
         scene: &mut Scene,
         contents: impl FnOnce(WindowRef, Rect, &mut Vec<Element>),
     ) -> bool {
-        let Some(placement) = self.layout.placement(window) else {
+        let Some((placement, rect)) = self.content_at(window) else {
             return false;
         };
         let on = self.layout.monitor_info(placement.monitor);
@@ -207,12 +207,12 @@ impl Desktop {
         let (radius, fullscreen) = self.corners(window);
         // In a video there is nothing for them to be round against.
         let how = (if within.is_some() { 0 } else { radius }, fullscreen);
-        scene::alone(scene, placement.rect, painted, how, |out| {
+        scene::alone(scene, rect, painted, how, |out| {
             if let Some(client) = self.clients.of(window) {
-                contents(client, placement.rect, out);
+                contents(client, rect, out);
             }
         });
-        let logical = placement.rect.size;
+        let logical = rect.size;
         let most = |to: i32, of: i32| (i64::from(to) * 120 / i64::from(of.max(1))) as u32;
         let fits = |w: Size| most(w.w, logical.w).min(most(w.h, logical.h)).max(1);
         // Half a pixel that rounding or an even side took is no reason to
@@ -284,7 +284,8 @@ impl Desktop {
                 targets.push(Target {
                     window: windows.len() as u32,
                     monitor: monitor.number(),
-                    rect,
+                    // The picture of a window is without the bar over it.
+                    rect: self.content_in(window, rect),
                 });
                 windows.push(window);
             }

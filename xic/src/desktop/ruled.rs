@@ -25,6 +25,7 @@ impl Desktop {
     pub(super) fn arrive(&mut self, window: WindowRef, fullscreen: bool, about: About) -> bool {
         self.clients.arriving = Some((window, about.app));
         let set = about.set;
+        self.clients.bars.rule(window, set.titlebar);
         let fullscreen = set.fullscreen.unwrap_or(fullscreen);
         let returned = self.come_back(window, &about);
         if !returned {
@@ -41,9 +42,13 @@ impl Desktop {
 
     fn open(&mut self, about: &About, fullscreen: bool) {
         let set = &about.set;
-        let float = !fullscreen && set.floats(about.dialog);
+        // Where all windows float, one that covers the screen as it opens
+        // floats once it stops.
+        let all = self.clients.float;
+        let float = (all || !fullscreen) && set.floats(about.dialog || all);
         let parent = about.parent.and_then(|p| self.clients.window(p));
         let asked = size(set.size.unwrap_or(about.size));
+        let asked = self.opening_with_bar(asked, set.titlebar);
         self.apply(match (set.arranges(), float) {
             (true, _) => Action::Open(Opening {
                 float,
@@ -69,10 +74,12 @@ impl Desktop {
         let Some(window) = self.clients.window(client) else {
             return;
         };
+        self.rule_bar(client, set.titlebar);
         let placed = set.size.is_some() || set.place.is_some();
+        let with_bar = |s| self.opening_with_bar(size(s), self.clients.bars.ruled(client));
         let to = Change {
             float: set.float.or(placed.then_some(true)),
-            size: set.size.map(size),
+            size: set.size.map(with_bar),
             place: set.place,
             on: dest(&set),
         };
@@ -83,7 +90,11 @@ impl Desktop {
     }
 
     pub(super) fn limit(&mut self, window: WindowId, min: (i32, i32), max: (i32, i32)) {
+        let has = self.clients.of(window);
+        let ruled = has.and_then(|w| self.clients.bars.ruled(w));
+        // None stays none.
         let (min, max) = (size(min), size(max));
+        let [min, max] = [min, max].map(|s| self.opening_with_bar(s, ruled));
         self.apply(Action::SetLimits { window, min, max });
     }
 }

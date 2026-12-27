@@ -29,6 +29,8 @@ impl Popup {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Workspaces,
+    /// Whether new windows are tiled or float; a click changes it.
+    NewWindows,
     /// The focused window's title (not on the notch, where the song is).
     Title,
     Tray,
@@ -42,8 +44,9 @@ pub enum Part {
 }
 
 impl Part {
-    pub const ALL: [Part; 10] = [
+    pub const ALL: [Part; 11] = [
         Part::Workspaces,
+        Part::NewWindows,
         Part::Title,
         Part::Tray,
         Part::Sound,
@@ -59,6 +62,7 @@ impl Part {
     pub fn key(self) -> &'static str {
         match self {
             Part::Workspaces => "workspaces",
+            Part::NewWindows => "new-windows",
             Part::Title => "title",
             Part::Tray => "tray",
             Part::Sound => "sound",
@@ -75,6 +79,7 @@ impl Part {
     pub fn name(self) -> &'static str {
         match self {
             Part::Workspaces => "Workspaces",
+            Part::NewWindows => "Tiling or floating",
             Part::Title => "Window title",
             Part::Tray => "Tray",
             Part::Sound => "Sound",
@@ -89,7 +94,7 @@ impl Part {
 
     /// Whether it can have a text beside its icon.
     pub fn has_text(self) -> bool {
-        matches!(self, Part::Sound | Part::Net | Part::Bluetooth | Part::Battery)
+        matches!(self, Part::NewWindows | Part::Sound | Part::Net | Part::Bluetooth | Part::Battery)
     }
 
     /// The popup it opens.
@@ -100,7 +105,7 @@ impl Part {
             Part::Sound => Some(Popup::Sound),
             Part::Battery => Some(Popup::Battery),
             Part::System => Some(Popup::System),
-            Part::Workspaces | Part::Title | Part::Tray | Part::Volume | Part::Brightness => None,
+            Part::Workspaces | Part::NewWindows | Part::Title | Part::Tray | Part::Volume | Part::Brightness => None,
         }
     }
 
@@ -145,7 +150,7 @@ impl Parts {
     pub fn usual(style: u8) -> Self {
         Self(Part::ALL.map(|part| Slot {
             part,
-            side: if matches!(part, Part::Workspaces | Part::Title) { Side::Left } else { Side::Right },
+            side: if matches!(part, Part::Workspaces | Part::NewWindows | Part::Title) { Side::Left } else { Side::Right },
             // (On the notch the tray is in the system popup.)
             shown: part != Part::Tray || style >= STYLE_FULL,
             text: part == Part::Battery,
@@ -190,8 +195,8 @@ impl Parts {
         self.0.iter().map(slot).collect()
     }
 
-    /// What the file says; a part it does not know of yet is where it usually
-    /// is, and what it says twice or of no part of ours counts for nothing.
+    /// What the file says; a part it does not know of yet is after the one it
+    /// usually follows, else at its side's end, and what it says twice or of no part of ours counts for nothing.
     pub fn from_json(kept: &serde_json::Value, style: u8) -> Option<Self> {
         let usual = Self::usual(style);
         let mut slots: Vec<Slot> = Vec::new();
@@ -208,7 +213,14 @@ impl Parts {
                 text: s["text"].as_bool().unwrap_or(of.text),
             });
         }
-        slots.extend(usual.0.into_iter().filter(|u| !slots.iter().any(|s| s.part == u.part)).collect::<Vec<_>>());
+        for (i, new) in usual.0.into_iter().enumerate() {
+            if slots.iter().any(|s| s.part == new.part) {
+                continue;
+            }
+            let after = i.checked_sub(1).map(|i| usual.0[i].part);
+            let at = slots.iter().position(|s| Some(s.part) == after && s.side == new.side);
+            slots.insert(at.map_or(slots.len(), |at| at + 1), new);
+        }
         Some(Self(slots.try_into().ok()?))
     }
 }
@@ -224,10 +236,10 @@ mod tests {
     #[test]
     fn a_part_is_put_before_another_or_at_a_sides_end() {
         let mut p = Parts::usual(STYLE_NOTCH);
-        assert_eq!(on(&p, Side::Left), [Part::Workspaces, Part::Title]);
+        assert_eq!(on(&p, Side::Left), [Part::Workspaces, Part::NewWindows, Part::Title]);
         p.put(Part::Battery, Side::Left, Some(Part::Workspaces));
         p.put(Part::Net, Side::Left, None);
-        assert_eq!(on(&p, Side::Left), [Part::Battery, Part::Workspaces, Part::Title, Part::Net]);
+        assert_eq!(on(&p, Side::Left), [Part::Battery, Part::Workspaces, Part::NewWindows, Part::Title, Part::Net]);
         p.put(Part::System, Side::Right, Some(Part::Sound));
         assert_eq!(on(&p, Side::Right), [Part::Tray, Part::System, Part::Sound, Part::Volume, Part::Brightness, Part::Bluetooth]);
         let before = p;
@@ -258,11 +270,27 @@ mod tests {
             7,
         ]);
         let p = Parts::from_json(&kept, STYLE_NOTCH).unwrap();
-        assert_eq!(on(&p, Side::Left), [Part::Battery, Part::Title, Part::Workspaces]);
+        assert_eq!(on(&p, Side::Left), [Part::Battery, Part::Title, Part::Workspaces, Part::NewWindows]);
         assert!(!p.shows(Part::Battery) && p.of(Part::Battery).text);
         assert_eq!(on(&p, Side::Right).len(), 7);
         assert_eq!(Parts::from_json(&serde_json::json!(null), STYLE_NOTCH), None, "never arranged");
         assert_eq!(Parts::from_json(&serde_json::json!([]), STYLE_NOTCH), Some(Parts::usual(STYLE_NOTCH)));
+    }
+
+    #[test]
+    fn a_part_the_file_does_not_know_yet_comes_after_the_one_it_follows() {
+        let mut kept = Parts::usual(STYLE_FULL);
+        kept.put(Part::Workspaces, Side::Left, None);
+        let mut json = kept.to_json();
+        json.as_array_mut().unwrap().retain(|s| s["part"] != "new-windows");
+        let p = Parts::from_json(&json, STYLE_FULL).unwrap();
+        assert_eq!(on(&p, Side::Left), [Part::Title, Part::Workspaces, Part::NewWindows]);
+        // The one it follows is on the other side: at its own side's end.
+        kept.put(Part::Workspaces, Side::Right, None);
+        let mut json = kept.to_json();
+        json.as_array_mut().unwrap().retain(|s| s["part"] != "new-windows");
+        let p = Parts::from_json(&json, STYLE_FULL).unwrap();
+        assert_eq!(on(&p, Side::Left), [Part::Title, Part::NewWindows]);
     }
 
     #[test]

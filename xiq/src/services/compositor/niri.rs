@@ -266,10 +266,12 @@ impl Model {
                     focused: w.focused,
                     floating: w.floating,
                     rect: w.rect,
+                    minimized: false,
                 })
                 .collect(),
             focused_output,
             fullscreen: false,
+            floats: None,
         };
         s.sort();
         s

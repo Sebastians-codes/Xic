@@ -163,3 +163,54 @@ fn pointing_at_another_window_partly_in_view_beside_a_fullscreen_one_scrolls_not
     assert!(!desk.layout.animating());
     assert_eq!((desk.view(1), desk.offset(1)), (view, view));
 }
+
+/// A half column beside one pinned to full width, the half one focused: the
+/// pinned one shows only in part.
+fn pinned_partly_in_view(config: Config) -> (Desk, [WindowId; 2]) {
+    let mut desk = Desk::with(config);
+    let windows = desk.open_n();
+    desk.act(Action::TogglePinFull);
+    desk.left();
+    let sticks_out = desk.rect(windows[1]);
+    assert!(sticks_out.loc.x > 0 && sticks_out.loc.x < monitor_a().rect.right());
+    assert!(sticks_out.right() > monitor_a().rect.right());
+    (desk, windows)
+}
+
+#[test]
+fn pointing_at_a_pinned_window_partly_in_view_scrolls_all_of_it_in() {
+    for view_mode in [ViewMode::SnapToEdge, ViewMode::Center] {
+        let (mut desk, [_, full]) = pinned_partly_in_view(Config {
+            view_mode,
+            ..config(5)
+        });
+        let before = desk.offset(1);
+        desk.act_moving(Action::PointerFocus(full));
+        assert_eq!(desk.focus(), Some(full));
+        assert_eq!(desk.offset(1), before, "it glides there, no jump");
+        assert!(desk.layout.animating());
+        desk.tick(Duration::from_secs(1));
+        let (rect, work) = (desk.rect(full), monitor_a().work);
+        assert!(rect.loc.x >= work.loc.x && rect.right() <= work.right());
+    }
+}
+
+/// Sized by the pointer, the column is pinned no more, and the strip stays
+/// put however wide it has become.
+#[test]
+fn pointing_at_a_window_of_full_width_that_is_not_pinned_scrolls_nothing() {
+    let (mut desk, [half, wide]) = pinned_partly_in_view(config(5));
+    desk.right();
+    desk.act(Action::ResizeTiled {
+        window: wide,
+        width: Some((Horizontal::Right, 1 << 14)),
+        height: None,
+    });
+    desk.act(Action::Activate(half));
+    let view = desk.view(1);
+    assert!(desk.rect(wide).right() > monitor_a().rect.right());
+    desk.act_moving(Action::PointerFocus(wide));
+    assert_eq!(desk.focus(), Some(wide));
+    assert!(!desk.layout.animating());
+    assert_eq!((desk.view(1), desk.offset(1)), (view, view));
+}

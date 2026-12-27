@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use layout::Size;
+use layout::{Action, Size};
 
 use super::*;
 use crate::backend::Event;
@@ -141,6 +141,21 @@ fn held_a_moment_every_window_has_a_card_until_alt_is_let_go() {
     assert!(desktop.dirty());
     assert_eq!(panel(&mut desktop), None);
     assert!(cards(&desktop).is_empty());
+}
+
+#[test]
+fn a_minimized_window_has_a_card_and_comes_back() {
+    let mut desktop = desktop(3);
+    let window = desktop.layout.focus().unwrap();
+    desktop.apply(Action::Minimize(window));
+    hold(&mut desktop, ALT, ms(1000));
+    tap(&mut desktop, key::TAB, ms(1000));
+    wait(&mut desktop, ms(1120));
+    assert_eq!(cards(&desktop).len(), 3);
+    assert_eq!(desktop.switcher.chosen(), Some(window));
+    hold(&mut desktop, 0, ms(1200));
+    assert_eq!(desktop.layout.focus(), Some(window));
+    assert!(desktop.layout.placement(window).is_some());
 }
 
 #[test]

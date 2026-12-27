@@ -6,15 +6,20 @@ mod centre;
 mod drag;
 mod floating;
 mod focus;
+mod frame;
+mod minimize;
 mod movement;
 mod open;
 mod reopen;
 mod scratch;
 mod sizing;
+mod snap;
 mod windows;
 mod workspaces;
 
 pub(crate) use carry::Carried;
+pub(crate) use minimize::Minimized;
+pub(crate) use snap::Dragged;
 
 use std::time::Duration;
 
@@ -27,6 +32,7 @@ use crate::monitor::{MonitorInfo, MonitorName};
 use crate::seat::Seat;
 
 pub use open::{Change, Dest, Opening, Place};
+pub use snap::Fill;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Horizontal {
@@ -54,6 +60,17 @@ fn leaves_hold(action: &Action) -> bool {
             | Action::FocusMonitor(_)
             | Action::Tune(_)
     )
+}
+
+/// Whether the pointer still moves a float after this.
+fn leaves_dragged(action: &Action) -> bool {
+    let drags = |a: &Action| {
+        matches!(
+            a,
+            Action::DragFloating { .. } | Action::DropFloating { .. } | Action::Raise(_)
+        )
+    };
+    leaves_hold(action) || drags(action)
 }
 
 /// Everything that changes the layout. Keybinds, IPC and the shell's events all
@@ -97,20 +114,29 @@ pub enum Action {
         rect: Rect,
         at: Point,
     },
+    /// The pointer lets go of a float at `at`: by an edge of the screen it
+    /// takes that part of it.
+    DropFloating {
+        window: WindowId,
+        rect: Rect,
+        at: Point,
+    },
     /// The pointer, at `at`, carries a tile: it floats as `rect`.
     Carry {
         window: WindowId,
         rect: Rect,
         at: Point,
     },
-    /// Docks the carried window where the pointer is.
+    /// Docks the carried window where the pointer is: by an edge of the
+    /// screen as wide as that, or half as wide, says.
     Drop {
         window: WindowId,
         at: Point,
     },
     /// Docks the carried window where it came from.
     PutBack(WindowId),
-    /// The carried window stays floating.
+    /// The carried window stays floating. A float that is moved stays where
+    /// it is.
     KeepFloating(WindowId),
     /// The strip under a carried window shows one column more at the side the
     /// pointer is at.
@@ -137,6 +163,15 @@ pub enum Action {
         min: Size,
         max: Size,
     },
+    /// What is around a window's own picture is this much higher than it was,
+    /// or lower: its limits go with that, and a float grows by it. It is told
+    /// its size again.
+    Reframe {
+        window: WindowId,
+        by: Logical,
+    },
+    /// The window goes out of sight until it is activated.
+    Minimize(WindowId),
     /// The focused window leaves for the scratchpad.
     SendToScratchpad,
     /// Brings a window of the scratchpad as a centred float, or sends it off
@@ -197,8 +232,8 @@ pub enum Action {
     WheelWorkspace(Vertical),
     /// Bring a window to the user: its workspace, its monitor, and focus.
     Activate(WindowId),
-    /// The pointer moved onto a window: focus it, and scroll only to a
-    /// fullscreen one.
+    /// The pointer moved onto a window: focus it, and scroll only to one
+    /// that is fullscreen or pinned to full width.
     PointerFocus(WindowId),
     /// Keyboard focus goes to a monitor, as when the pointer moves onto it.
     /// Nothing for one that shows no workspace.
@@ -241,6 +276,9 @@ impl Layout {
     pub fn apply(&mut self, action: Action, now: Duration, out: &mut Vec<Effect>) {
         if !leaves_hold(&action) {
             self.release_hold();
+        }
+        if !leaves_dragged(&action) {
+            self.dragged = None;
         }
         if !self.act_on_float(&action) {
             self.dispatch(action, now, out);
@@ -311,10 +349,11 @@ impl Layout {
             Action::ToggleFloating => self.toggle_floating(),
             Action::SetFloating { window, on } => self.set_floating(window, on),
             Action::PlaceFloating { window, rect } => self.place_floating(window, rect, None),
-            Action::DragFloating { window, rect, at } => {
-                self.place_floating(window, rect, Some(at));
-            }
+            Action::DragFloating { window, rect, at } => self.drag_float(window, rect, at),
+            Action::DropFloating { window, rect, at } => self.drop_dragged(window, rect, at),
             Action::Raise(window) => self.raise(window),
+            Action::Reframe { window, by } => self.reframe(window, by),
+            Action::Minimize(window) => self.minimize(window),
             Action::SendToScratchpad => self.send_to_scratchpad(),
             Action::ToggleScratchpad => self.toggle_scratchpad(),
             Action::Carry { window, rect, at } => self.carry(window, rect, at),

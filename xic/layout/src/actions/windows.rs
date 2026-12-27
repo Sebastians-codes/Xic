@@ -17,6 +17,7 @@ impl Layout {
             return;
         };
         self.scratch.retain(|&w| w != window);
+        self.minimized.retain(|m| m.window != window);
         for ws in &mut self.workspaces {
             let focused = ws.float_focus == Some(window);
             if !ws.remove_window(window) {

@@ -55,6 +55,8 @@ pub struct Window {
     /// Position and size in its workspace's view (output-relative,
     /// logical), when the compositor says (niri: floating windows).
     pub rect: Option<[i32; 4]>,
+    /// Out of sight until it is focused; it is on no workspace meanwhile.
+    pub minimized: bool,
 }
 
 /// Everything the bar and launcher need from the compositor.
@@ -70,7 +72,15 @@ pub struct CompState {
     pub focused_output: String,
     /// The focused window is fullscreen, as a game is. Only xic tells.
     pub fullscreen: bool,
+    /// New windows float (else they are tiled), where that can be chosen as
+    /// the compositor runs. Only xic tells.
+    pub floats: Option<bool>,
 }
+
+/// What xic calls that, and what it can be.
+const NEW_WINDOWS: &str = "new-windows";
+const TILE: &str = "tile";
+const FLOAT: &str = "float";
 
 impl CompState {
     /// Whether this differs from `was` in where windows lie, and in nothing
@@ -89,6 +99,7 @@ impl CompState {
             && self.title == was.title
             && self.focused_output == was.focused_output
             && self.fullscreen == was.fullscreen
+            && self.floats == was.floats
             && self.windows.len() == was.windows.len()
             && self.windows.iter().zip(&was.windows).all(|(a, b)| but_place(a, b))
     }
@@ -140,6 +151,34 @@ pub struct CardTitle {
     pub chosen: bool,
     pub style: Style,
 }
+
+/// What is written on a window's titlebar. Only xic leaves that to us.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BarTitle {
+    pub window: u32,
+    pub title: String,
+    pub app_id: String,
+    /// The output its workspace is on.
+    pub output: String,
+    /// How wide and high it may be, in the compositor's logical coordinates.
+    pub room: (i32, i32),
+}
+
+/// What the surface that has all titlebars' drawing is cut into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarPart {
+    /// The icon and title of a window.
+    Title(u32),
+    /// What is on the buttons.
+    Minimize,
+    Maximize,
+    /// On a window that is maximized.
+    Restore,
+    Close,
+}
+
+/// A part, and where it is on that surface.
+pub type BarPiece = (BarPart, [i32; 4]);
 
 /// How a title is written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -211,6 +250,21 @@ pub trait Backend {
     }
     /// Says that this layer surface is where the cards' titles are drawn.
     fn titles_on(&self, _: &WlSurface) {}
+    /// The windows with titlebars.
+    fn bar_titles(&self) -> &[BarTitle] {
+        &[]
+    }
+    /// Says that this layer surface has what is on the titlebars, and with its
+    /// next commit these pieces of it.
+    fn bar_pieces_on(&self, _: &WlSurface, _: &[BarPiece]) {}
+    /// Whether the compositor can draw windows small on a surface of ours.
+    fn pictures(&self) -> bool {
+        false
+    }
+    /// Has it draw these windows there, by [`Window::id`], and no others: each
+    /// in a place of x, y, width and height on the surface, in the
+    /// compositor's units, from the surface's next commit on.
+    fn show_pictures(&self, _: &WlSurface, _: &[(String, [i32; 4])]) {}
     /// Ask the compositor to focus a workspace (by [`Workspace::id`]).
     fn focus_workspace(&self, id: i64);
     /// Ask the compositor to focus a window (by [`Window::id`]).
@@ -239,6 +293,10 @@ pub trait Backend {
     /// Sets `name` and saves it, to be set again on every later connection.
     fn keep_setting(&mut self, name: &str, value: &str) {
         self.set_setting(name, value);
+    }
+    /// New windows float from now on, or are tiled, now and later.
+    fn float_new_windows(&mut self, float: bool) {
+        self.keep_setting(NEW_WINDOWS, if float { FLOAT } else { TILE });
     }
     /// Forgets what was saved for `name` and puts it back to its default.
     fn forget_setting(&mut self, _name: &str) {}

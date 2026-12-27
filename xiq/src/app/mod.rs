@@ -47,6 +47,7 @@ mod sys;
 mod password;
 mod pairing;
 mod popups;
+mod previews;
 mod fullbar;
 mod wdata;
 mod sources;
@@ -79,6 +80,7 @@ mod page;
 mod files;
 mod standing;
 mod titles;
+mod titlebars;
 mod dock;
 pub use dock::more::GAMES;
 pub mod scale;
@@ -273,6 +275,7 @@ pub struct AppState {
     keys_on: Option<u32>,
     /// The windows the compositor shows as cards, whose titles we draw.
     cards: crate::services::compositor::Cards,
+    titlebars: titlebars::Titlebars,
     // ---- dock
     pub dock: dock::DockSettings,
     dock_apps: Vec<crate::launcher::desktop::App>,
@@ -309,6 +312,10 @@ pub struct AppState {
     settings_monitors: settings::monitors::State,
     /// The Screens page's.
     settings_screens: settings::screens::State,
+    /// The folder of the wallpapers, and the one looked for.
+    settings_walls: settings::walls::State,
+    /// The Keyboard page's: the languages there are, and the one looked for.
+    settings_keyboard: settings::keyboard::State,
     /// A screen's size and rate that somebody has yet to say they can see.
     screen_trial: Option<settings::screens::trial::Trial>,
     /// Says where outputs lie among all.
@@ -328,6 +335,8 @@ pub struct AppState {
     menu_away: Option<Instant>,
     /// A dock icon held down (click or reorder drag).
     dock_drag: Option<dock::DockDrag>,
+    /// The windows of the icon under the pointer, small beside it.
+    previews: previews::Previews,
     /// The dock icon whose menu is open.
     dock_menu_key: Option<String>,
     /// What that menu has of the app's own, and one that waits for it.
@@ -566,6 +575,15 @@ impl AppState {
     }
 
     /// Apply a slider value locally (instant feedback) and send it out.
+    /// New windows float from now on if they were tiled, and the other way
+    /// round. (The bar shows it once the compositor tells of it.)
+    pub(crate) fn toggle_new_windows(&mut self) {
+        let floats = self.model.comp.floats;
+        if let (Some(floats), Some(b)) = (floats, self.backend.as_mut()) {
+            b.float_new_windows(!floats);
+        }
+    }
+
     fn toggle_mute(&mut self) {
         let muted = !self.model.muted;
         if let Some(r) = self.runner.as_ref() {
@@ -650,6 +668,7 @@ impl AppState {
                     return;
                 }
                 let cards = b.cards().clone();
+                let bars = b.bar_titles().to_vec();
                 let how = match (first, b.unlocked()) {
                     (true, _) => Told::First,
                     (_, true) => Told::Unlocked,
@@ -658,6 +677,7 @@ impl AppState {
                 self.set_quiet(quiet);
                 self.set_recording(recording);
                 self.set_cards(cards);
+                self.set_bar_titles(bars);
                 self.hear_night(how);
                 // (What it has just told may be that it can be themed.)
                 self.theme_backend();
@@ -675,6 +695,7 @@ impl AppState {
                         o.drop_mut(Kind::W(W::Ws)).surf.change = Change::Full;
                     }
                     self.dirty_dock();
+                    self.dirty_previews();
                     if self.launcher.open {
                         self.launcher.set_windows(s.windows.clone());
                         self.dirty_launcher();
@@ -688,6 +709,7 @@ impl AppState {
                 self.set_quiet(false);
                 self.set_recording(None);
                 self.set_cards(Default::default());
+                self.set_bar_titles(Vec::new());
             }
         }
     }
@@ -752,6 +774,7 @@ impl AppState {
     pub fn step(&mut self, dt: f32) -> bool {
         self.update_open();
         self.menu_away_check();
+        self.previews_check(Instant::now());
         self.asked_check(Instant::now());
         self.trial_check(Instant::now());
         self.sync_looks();

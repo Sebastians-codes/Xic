@@ -339,6 +339,7 @@ impl AppState {
             self.dirty_drop(Kind::Cal);
             self.dirty_drop(Kind::Sys);
             self.dirty_dock();
+            self.dirty_previews();
             self.dirty_settings();
             self.dirty_notes();
             self.glance();
@@ -370,7 +371,7 @@ impl AppState {
             Kind::Cal => self.cal_ext.value(),
             Kind::Launcher => self.l_ext.value(),
             Kind::Sys => self.sys_ext.value(),
-            Kind::W(_) | Kind::Menu | Kind::Notifs | Kind::Wall | Kind::Carousel | Kind::Dock | Kind::Settings | Kind::Titles | Kind::Xlip | Kind::Xsboard => 1.0,
+            Kind::W(_) | Kind::Menu | Kind::Notifs | Kind::Wall | Kind::Carousel | Kind::Dock | Kind::Settings | Kind::Titles | Kind::Titlebars | Kind::Xlip | Kind::Xsboard | Kind::Previews => 1.0,
         } >= 0.99;
         // Before the bar has slid open too: its dot is what was aimed at.
         if left && p.kind == Kind::Bar && self.hit_at().is_some_and(|h| h.target == Target::Recording) {
@@ -419,6 +420,12 @@ impl AppState {
         if p.kind == Kind::Settings {
             if let Some(h) = self.hit_at() {
                 self.settings_pointer_press(h, p.x, p.y, left);
+            }
+            return;
+        }
+        if p.kind == Kind::Previews {
+            if let Some(h) = self.hit_at().filter(|_| left) {
+                self.preview_press(h.target);
             }
             return;
         }
@@ -485,6 +492,7 @@ impl AppState {
             Target::LauncherRow(i) => self.ask_launcher_menu(p.out, i as usize, (p.x, p.y)),
             Target::Clock if left && p.kind == Kind::Bar => self.detach_clock(p.out),
             Target::Open(part) if left => self.popup_press(part),
+            Target::NewWindows if left => self.toggle_new_windows(),
             Target::CalPrev if left => self.cal_shift(-1),
             Target::CalNext if left => self.cal_shift(1),
             Target::Tray(i) if matches!(p.kind, Kind::Sys | Kind::Bar) => self.tray_press(i, left, p.out, p.kind, p.x, p.y),
@@ -520,7 +528,7 @@ impl AppState {
         }
         let target = self.hit_at().map(|h| h.target);
         let on_panel = self.pointer.is_some_and(|p| {
-            matches!(p.kind, Kind::Np | Kind::Cal | Kind::Sys | Kind::W(_) | Kind::Menu | Kind::Dock | Kind::Settings | Kind::Notifs | Kind::Xlip | Kind::Xsboard)
+            matches!(p.kind, Kind::Np | Kind::Cal | Kind::Sys | Kind::W(_) | Kind::Menu | Kind::Dock | Kind::Settings | Kind::Notifs | Kind::Xlip | Kind::Xsboard | Kind::Previews)
         });
         self.set_drop_hover_target(target.filter(|_| on_panel));
         // Hovering a launcher row selects it.
@@ -837,6 +845,7 @@ pub(super) mod tests {
         }
         // (Straight into the map: `edit` would save to the real bar.json.)
         app.bar_prefs.monitors.insert("A".into(), super::super::scale::BarMon { style, clock_mode: mode, ..Default::default() });
+        app.bar_prefs.fallback.style = STYLE_NOTCH;
         app
     }
 
@@ -888,6 +897,7 @@ pub(super) mod tests {
         (app.outs[0].geom_w, app.outs[0].geom_h) = (1920, 1080);
         app.dock.enabled = true;
         app.dock.mode = crate::app::dock::Mode::Dodge;
+        app.dock.look = crate::app::dock::DockLook::Droplet;
         app.model.comp.workspaces.push(Workspace { id: 1, idx: 1, name: String::new(), output: "A".into(), active: true, urgent: false });
         app.model.comp.windows.push(Window { ws_id: Some(1), app_id: "foot".into(), floating: true, ..Default::default() });
         let at = |app: &mut AppState, bottom: i32| {
@@ -904,6 +914,7 @@ pub(super) mod tests {
         // The launcher takes the dock's edge for a while: a float near it,
         // which never reached it, does not keep it away afterwards.
         assert_eq!(at(&mut app, top - 4), Some(1.0));
+        app.panels.spots[crate::app::stand::Which::Launcher as usize] = crate::app::stand::Place::Bottom.into();
         (app.l_out, app.launcher.open) = (Some(0), true);
         assert_eq!(at(&mut app, top - 4), Some(0.0), "the launcher's");
         app.launcher.open = false;

@@ -260,10 +260,11 @@ number and with its windows, and the kernel is asked whether it would take the
 mode before anything is let go. One it refuses is remembered
 (`Wanted::refused`) and the display goes back to its usual mode by itself
 (`drm/hopeless.rs`). A place is meant for a size (`Monitor::meant`): the
-monitors beside one follow its edge from there. `modes` is the one setting the
-shell may change while the session is locked: xiq only tries a mode and puts
+monitors beside one follow its edge from there. `modes` is one of three settings
+the shell may change while the session is locked: xiq only tries a mode and puts
 the one before back unless it is confirmed, which has to work behind the lock
-too, and saved ones hold before the unlock.
+too, and saved ones hold before the unlock. The others are `keyboard-layouts`
+and `caps-lock`: the password is typed on that keyboard.
 
 A monitor is shown again with nothing new only while a surface its own refresh
 would answer waits for it (`EventLoop::wants_frames`), and what a fullscreen
@@ -347,6 +348,26 @@ for both axes in one frame: Chromium starts its fling at the first stop and
 ends it at a second. A device whose queue ran over (`SYN_DROPPED`) is asked
 what it holds down (`Evdev::held`), and only the difference is played
 (`Inputs::recover`): a key let go meanwhile would stay down for good.
+
+## Keymaps
+
+xic has no xkb compiler. The usual layouts' keymap is embedded
+(`keymaps/us-se.xkb`); what else is chosen (`input/layouts.rs`) the system's
+`xkbcli` compiles, as a child writing into a memfd that cannot grow
+(`backend/xkbcli.rs`), and only `event_loop/keymap.rs` starts it, on hardware.
+Of any keymap xic reads the modifier keys (`input/keymap/read.rs`): which symbol
+a key has on each level in each layout, and from that what it does, by a fixed
+table that is xkeyboard-config's `complete` compatibility map. Not the
+`modifier_map` lines: with `caps:super` the left Super key is in none. Held
+against libxkbcommon 1.13.3 in every layout and variant there is (600), alone
+and in random runs, it said the same but for two kinds of key that are left:
+one the map lists that has a letter on the level in use, which libxkbcommon has
+set the modifier too (Latvian's `"`), and a level that Caps Lock changes (one
+key of `fr(dvorak)`). A keymap without Shift, Control and Super in each layout
+is refused, since nobody could undo it. What a held key set is undone as it was
+set, whatever the keymap is by then. The desktop is not told of keymaps, which
+no recording holds: it goes by the setting for Caps Lock and by
+`keyboard::is_modifier` for the rest.
 
 ## Input latency
 

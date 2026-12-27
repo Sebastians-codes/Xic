@@ -14,6 +14,14 @@ pub const FADE: &str = "colour-fade-ms";
 /// This one can be set by hand over the theme's.
 pub const SHADOW: &str = "shadow-colour";
 
+/// The ground of windows' titlebars is the background's colour.
+pub const TITLEBAR: &str = "titlebar-colour";
+
+/// Whether a setting is the theme's alone: nothing else sets or saves it.
+pub fn owns(name: &str) -> bool {
+    BORDER.contains(&name) || [FADE, TITLEBAR].contains(&name)
+}
+
 /// A shadow is the background's colour, but never lighter than this.
 const SHADE: f32 = 0.35;
 const LIGHTEST_SHADE: f32 = 32.0;
@@ -44,6 +52,7 @@ pub fn settings(theme: &Theme) -> Vec<(&'static str, String)> {
         (own, line.map_or("auto".into(), |l| format!("{}{:02x}", hex(l.from), l.from[3]))),
         (width, theme.border.map_or(0, |l| l.width as u8).to_string()),
         (SHADOW, hex(shadow(theme.background))),
+        (TITLEBAR, hex(theme.background)),
     ];
     if !theme.each.is_empty() {
         let rings: Vec<_> = theme.each.iter().map(|(name, [from, to])| format!("{name}@{},{}", hex(*from), hex(*to))).collect();
@@ -67,14 +76,14 @@ mod tests {
     #[test]
     fn a_border_in_the_accent_is_the_ring_itself() {
         let line = Line { from: MARKS[0], to: MARKS[1], width: 3.0 };
-        assert_eq!(told(Some(line)), ["d8647e", "d88664", "135", "0.502", "auto", "3", "000000"]);
+        assert_eq!(told(Some(line)), ["d8647e", "d88664", "135", "0.502", "auto", "3", "000000", "000000"]);
     }
 
     #[test]
     fn a_faint_border_leaves_what_is_marked_as_clear_as_it_was() {
         let faint = [0xe1, 0xe1, 0xe1, 0x38];
         let line = Line { from: faint, to: faint, width: 1.0 };
-        assert_eq!(told(Some(line)), ["d8647e", "d88664", "135", "0.502", "e1e1e138", "1", "000000"]);
+        assert_eq!(told(Some(line)), ["d8647e", "d88664", "135", "0.502", "e1e1e138", "1", "000000", "000000"]);
         assert_eq!(told(None)[..5], told(Some(Line { from: MARKS[0], to: MARKS[1], width: 1.0 }))[..5]);
         assert_eq!(told(None)[5], "0", "off has no width");
     }

@@ -9,6 +9,9 @@ pub(super) fn fonts() -> FontSet {
 /// What xic tells of, but for what it takes; each of them changed.
 const TOLD: &str = "\
 focus-follows-mouse|off|choice off on
+new-windows|tile|choice tile float
+titlebars|off|choice off on
+titlebar-colour|1c1c24|colour
 scale|1.0833|number 1 3 0.25
 gaps|8|number 0 256 2
 default-width|0.5|number 0.1 1 0.05
@@ -67,6 +70,8 @@ shadow-offset|6|number -16 32 1
 shadow-colour|#000000|colour
 shadow-strength|0.45|number 0 1 0.05
 shadow-inactive|0.25|number 0 1 0.05
+keyboard-layouts|us,se|text
+caps-lock|escape|choice escape caps ctrl super backspace none
 a-new-one|4|number 0 8 1";
 
 pub(super) fn told() -> Vec<crate::services::compositor::Setting> {
@@ -86,7 +91,7 @@ pub(super) fn view(n: usize) -> View {
                 look: 0,
                 size: (1920, 1080),
                 scale: 1.0,
-                bar: super::super::scale::BarMon { clock: k == 0, ..Default::default() },
+                bar: super::super::scale::BarMon { clock: k == 0, style: crate::app::STYLE_NOTCH, ..Default::default() },
                 dock_on: k == 0,
                 dock_look: <DockLook as crate::config::Look>::ALL[std::env::var("XIQ_LOOK").ok().and_then(|l| l.parse().ok()).unwrap_or(0)],
                 dock_edge: Edge::ALL[std::env::var("XIQ_EDGE").ok().and_then(|e| e.parse().ok()).unwrap_or(0)],
@@ -101,6 +106,8 @@ pub(super) fn view(n: usize) -> View {
         carry: None,
         missing: Vec::new(),
         panels: Default::default(),
+        walls: std::env::var("XIQ_FOLDER").map(|typed| walls::tests::looking_at(&typed)).unwrap_or_default(),
+        keyboard: keyboard::tests::state(std::env::var("XIQ_LANGUAGE").ok()),
         recording: None,
         xic: std::env::var_os("XIQ_XIC").map(|_| told()),
         idle: Default::default(),
@@ -133,7 +140,7 @@ pub(super) fn one_monitor() -> AppState {
 
 #[test]
 fn codes_round_trip() {
-    for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::BarDate, Act::BarWidth(1), Act::BarHeight(2), Act::BarZoom(3), Act::PartShown(4), Act::PartText(5), Act::PartMove(6), Act::PartsUsual, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::DockLook(4), Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::Page(2), Act::Border(3), Act::BorderWidth(6), Act::Frost(2), Act::Night, Act::NightWarmth, Act::NightHours(2, 1), Act::NightHere(1), Act::Find, Act::Found(3), Act::Close, Act::Everywhere, Act::PanelPlace(1, 2), Act::PanelOff(2), Act::PanelTry(1), Act::AppsLook(1), Act::AppsRows(2), Act::WallsLook(3), Act::Arrives(4), Act::ClipsLook(5), Act::Mirrored, Act::XicSlide(6), Act::XicColour(7, 8), Act::XicWidth(9, 1), Act::XicKey(2), Act::NightFull, Act::ScreenDrag(1), Act::ScreenPrimary, Act::ScreenScale(3), Act::ScreenWs(9), Act::ScreensReset, Act::ScreenSize(3), Act::ScreenRate(2), Act::ScreenKeep, Act::ScreenBack, Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh, Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh, Act::Input(5, 2)] {
+    for a in [Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::BarDate, Act::BarWidth(1), Act::BarHeight(2), Act::BarZoom(3), Act::PartShown(4), Act::PartText(5), Act::PartMove(6), Act::PartsUsual, Act::DockOn, Act::DockEdge(3), Act::DockMode(2), Act::DockReserve, Act::DockLook(4), Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::Page(2), Act::Border(3), Act::BorderWidth(6), Act::Frost(2), Act::Night, Act::NightWarmth, Act::NightHours(2, 1), Act::NightHere(1), Act::Find, Act::Found(3), Act::Close, Act::Everywhere, Act::PanelPlace(1, 2), Act::PanelOff(2), Act::PanelTry(1), Act::AppsLook(1), Act::AppsRows(2), Act::WallsLook(3), Act::Arrives(4), Act::ClipsLook(5), Act::Mirrored, Act::XicSlide(6), Act::XicColour(7, 8), Act::XicWidth(9, 1), Act::XicKey(2), Act::NightFull, Act::ScreenDrag(1), Act::ScreenPrimary, Act::ScreenScale(3), Act::ScreenWs(9), Act::ScreensReset, Act::ScreenSize(3), Act::ScreenRate(2), Act::ScreenKeep, Act::ScreenBack, Act::FolderChange, Act::FolderField, Act::FolderUp, Act::FolderUsual, Act::FolderInto(7), Act::FolderUse, Act::LanguageAdd, Act::LanguageField, Act::LanguageTake(7), Act::LanguageUp(1), Act::LanguageRemove(3), Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh, Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh, Act::Input(5, 2)] {
         assert_eq!(Act::from_code(a.code()), Some(a));
     }
     // Autostart stays in 50–59 and Input in 60–69.
@@ -262,7 +269,7 @@ fn each_of_xics_settings_can_be_changed_and_put_back() {
     for (i, s) in told().iter().enumerate() {
         let i = i as u8;
         let number = s.shape.starts_with("number");
-        let of_others = ["night", "scale"].iter().any(|n| s.name.starts_with(n)) || crate::services::compositor::xic::theme::BORDER.contains(&s.name.as_str());
+        let of_others = ["night", "scale", "keyboard-layouts"].iter().any(|n| s.name.starts_with(n)) || crate::services::compositor::xic::theme::owns(&s.name);
         let once = usize::from(!of_others);
         if number {
             assert_eq!([has(Act::XicStep(i, 0)), has(Act::XicStep(i, 1)), has(Act::XicSlide(i)), has(Act::XicReset(i))], [once; 4], "{}", s.name);
@@ -286,6 +293,8 @@ fn a_setting_is_found_by_any_of_its_words_wherever_it_is() {
     assert_eq!(first(&xic, "corner-radius"), at(PAGE_LOOKS, "Round corners of windows"));
     assert_eq!(first(&xic, "microphone"), at(PAGE_GAMES, "Your voice too"));
     assert_eq!(first(&xic, "a-new"), at(PAGE_XIC, "a-new-one"));
+    assert_eq!([first(&xic, "language"), first(&xic, "keyboard layout"), first(&xic, "swedish")], [at(PAGE_KEYBOARD, "Add a language"), at(PAGE_KEYBOARD, "Keyboard"), at(PAGE_KEYBOARD, "Swedish")]);
+    assert_eq!([first(&xic, "caps lock"), first(&xic, "escape")], [at(PAGE_KEYBOARD, "Caps Lock is"), at(PAGE_KEYBOARD, "Caps Lock is")]);
     assert_eq!(first(&xic, "SHADOW colour"), at(PAGE_LOOKS, "Colour of the shadow"));
     assert_eq!(first(&plain, "dock"), at(PAGE_DOCK, "Dock"));
     assert_eq!(first(&plain, "autohide dock"), at(PAGE_DOCK, "When windows are near"));
@@ -481,7 +490,8 @@ fn changing_page_resets_the_scroll_and_capture() {
 /// `XIQ_PREVIEW=/tmp/s.ppm XIQ_SCALE=1.5 cargo test settings_preview -- --ignored`
 /// (also checks scaled drawing: the same layout, drawn larger).
 /// `XIQ_PAGE=n` picks a page, `XIQ_NIRI=1` shows the niri section,
-/// `XIQ_XIC=1` xic's,
+/// `XIQ_XIC=1` xic's, `XIQ_FOLDER=~/` looks for wallpapers there,
+/// `XIQ_LANGUAGE=ger` for a language called that,
 /// `XIQ_SCROLL=n` scrolls the page's rows.
 #[test]
 #[ignore]

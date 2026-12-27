@@ -32,9 +32,11 @@ pub(crate) struct View {
     /// Where it is now.
     pub offset: Logical,
     pub motion: Option<Spring>,
-    /// The pointer gave the focus: don't move for it, unless to a fullscreen
-    /// column.
+    /// The pointer gave the focus: don't move for it, unless to a column that
+    /// takes all of the screen.
     pub held: bool,
+    /// Where the strip is shorter than the screen it is at its right side.
+    pub right: bool,
     /// The focused window and its strip x, to keep it still on screen when
     /// columns left of it change.
     anchor: Option<(WindowId, Logical)>,
@@ -50,6 +52,13 @@ impl View {
     /// Scroll to the focused column again: the user is acting on the strip.
     pub fn follow(&mut self) {
         self.held = false;
+    }
+
+    /// Rests at `target` until the user acts on the strip; one shorter than the
+    /// screen at its right side or its left.
+    pub fn put(&mut self, target: Logical, right: bool) {
+        (self.target, self.anchor) = (target, None);
+        (self.held, self.right) = (true, right);
     }
 
     /// Back to being scrolled to `target`, whatever the strip's columns have
@@ -86,20 +95,21 @@ fn column_x(screen: &Screen, ws: &Workspace, window: WindowId) -> Option<Logical
 impl Screen<'_> {
     /// Where the view should rest, and whether it stays held by the pointer.
     /// Never leaves blank space while columns hide off-screen. A fullscreen
-    /// column is shown whole however it got the focus: the pointer is then over
-    /// it wherever it is, so scrolling takes no window from under it.
+    /// column, or one pinned to full width, is shown whole however it got the
+    /// focus: the pointer is then over it wherever it is, so scrolling takes no
+    /// window from under it.
     pub fn target_view(&self, ws: &Workspace) -> (Logical, bool) {
         let Some((x, width)) = self.spans(ws).nth(ws.focus) else {
             return (0, false);
         };
-        let most = (self.strip_width(ws) - self.work.size.w).max(0);
+        let (least, most) = self.ends(ws);
         let fullscreen = ws.focused_column().is_some_and(|c| c.fullscreen);
         if fullscreen {
             return (self.fullscreen_view(x), false);
         }
-        if ws.view.held {
+        if ws.view.held && !ws.focused_column().is_some_and(|c| c.pinned) {
             // Held for as long as any of the column shows: it stays put.
-            let view = ws.view.target.clamp(0, most);
+            let view = ws.view.target.clamp(least, most);
             if x < view + self.work.size.w && view < x + width {
                 return (view, true);
             }
@@ -112,7 +122,15 @@ impl Screen<'_> {
             }
             ViewMode::Center => x - (self.work.size.w - width) / 2,
         };
-        (view.clamp(0, most), false)
+        (view.clamp(least, most), false)
+    }
+
+    /// The views between which no blank space is left: one where all fits.
+    pub fn ends(&self, ws: &Workspace) -> (Logical, Logical) {
+        match self.strip_width(ws) - self.work.size.w {
+            short @ ..0 if ws.view.right => (short, short),
+            most => (0, most.max(0)),
+        }
     }
 }
 
@@ -160,6 +178,9 @@ impl Layout {
         if held.is_none() {
             ws.view.target += shift;
             (ws.view.target, ws.view.held) = screen.target_view(ws);
+            // Once it fills the screen again it starts at the left as ever.
+            let fills = screen.strip_width(ws) >= screen.work.size.w;
+            ws.view.right &= ws.columns.is_empty() || !fills;
             let stiffness = self.config.spring_stiffness;
             ws.view.steer(shift, animate, stiffness, now);
             ws.view.shown = shown;

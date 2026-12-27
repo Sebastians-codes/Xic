@@ -5,6 +5,7 @@ use std::cell::RefCell;
 
 use layout::{Layout, Rect, WindowId};
 
+use crate::desktop::bars::Bars;
 use crate::server::WindowRef;
 
 #[derive(Debug, Clone, Copy)]
@@ -16,11 +17,15 @@ pub(super) struct Place {
     /// The monitor it is on.
     screen: Rect,
     pub(super) floating: bool,
+    fullscreen: bool,
 }
 
 impl Place {
-    pub(super) fn listed(self) -> Option<(WindowRef, Rect, Rect)> {
-        Some((self.client?, self.rect, self.screen))
+    /// Without the bar over it, if it has one.
+    pub(super) fn listed(self, bars: &Bars) -> Option<(WindowRef, Rect, Rect)> {
+        let client = self.client?;
+        let rect = bars.content(client, self.rect, self.fullscreen);
+        Some((client, rect, self.screen))
     }
 }
 
@@ -34,17 +39,18 @@ impl Places {
     pub(super) fn find(&self, layout: &Layout, clients: &[(WindowId, WindowRef, u64)]) {
         let mut places = self.0.borrow_mut();
         places.clear();
-        layout.each_in_sight(|window, rect, screen, floating| {
-            let at = window.index() as usize;
+        layout.each_in_sight(|sight| {
+            let at = sight.window.index() as usize;
             if at >= places.len() {
                 places.resize(at + 1, None);
             }
             places[at] = Some(Place {
-                window,
+                window: sight.window,
                 client: None,
-                rect,
-                screen,
-                floating,
+                rect: sight.rect,
+                screen: sight.screen,
+                floating: sight.floating,
+                fullscreen: sight.fullscreen,
             });
         });
         for &(window, client, _) in clients {

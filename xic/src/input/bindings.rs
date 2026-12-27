@@ -40,7 +40,7 @@ pub mod key {
     pub const RIGHT: u32 = 106;
     pub const DOWN: u32 = 108;
     pub const ESC: u32 = 1;
-    /// Escape in the keymap used here, `caps:escape`.
+    /// What it is the user chooses (`layouts::Caps`); Escape at first.
     pub const CAPSLOCK: u32 = 58;
     pub const W: u32 = 17;
     pub const V: u32 = 47;
