@@ -86,6 +86,8 @@ pub struct View<'a> {
     pub asking: Option<Asking<'a>>,
     /// New Bluetooth devices, while they are searched for.
     pub adding: Option<Adding<'a>>,
+    /// The power icon that was clicked once, and is to be again.
+    pub sure: Option<u8>,
 }
 
 /// A network's password as it is asked for.
@@ -154,6 +156,12 @@ pub struct TrayIcon {
 }
 
 const TRAY_GAP: u32 = 10;
+/// From one power icon to the next, and the room each has.
+const POWER_STEP: u32 = 30;
+const POWER_W: u32 = 26;
+/// So many tray icons fit beside the power icons and what those say; more have
+/// a row of their own. (Not by the width: see `sys_panel_h`.)
+const TRAY_BESIDE: usize = 2;
 
 /// The laid-out panel: items, pointer targets, content height.
 pub struct Layout {
@@ -475,13 +483,16 @@ pub fn layout(body_w: u32, v: &View, fonts: &FontSet) -> Layout {
         Popup::Sound => sound(&mut b, v, &mut sections),
         Popup::Battery => {
             battery(&mut b, v);
-            profile_and_tray(&mut b, v, (true, false), &mut sections);
+            profile(&mut b, v, &mut sections);
         }
         Popup::System => {
             machine(&mut b, v, &mut sections);
             b.separator();
             night(&mut b, v, &mut sections);
-            profile_and_tray(&mut b, v, (!v.battery_apart, true), &mut sections);
+            if !v.battery_apart {
+                profile(&mut b, v, &mut sections);
+            }
+            power_and_tray(&mut b, v);
         }
     }
     for (w, y0, y1) in sections.into_iter().filter(|(_, y0, y1)| y1 > y0) {
@@ -689,51 +700,75 @@ fn night(b: &mut B, v: &View, sections: &mut Vec<(W, u32, u32)>) {
     sections.push((W::Night, y0, b.y));
 }
 
-/// Power profile pills (left) and the tray (right), or one of them.
-fn profile_and_tray(b: &mut B, v: &View, (profile, tray): (bool, bool), sections: &mut Vec<(W, u32, u32)>) {
-    let profile = if profile { v.snap.profile.as_str() } else { "" };
-    let tray = if tray { v.tray } else { &[] };
-    if !profile.is_empty() || !tray.is_empty() {
-        b.separator();
-        let y0 = b.mark();
-        let y = b.next(26);
-        if !profile.is_empty() {
-            sections.push((W::Power, y0, y0 + 26));
+/// Power profile pills.
+fn profile(b: &mut B, v: &View, sections: &mut Vec<(W, u32, u32)>) {
+    let profile = v.snap.profile.as_str();
+    if profile.is_empty() {
+        return;
+    }
+    b.separator();
+    let y0 = b.mark();
+    let y = b.next(26);
+    sections.push((W::Power, y0, y0 + 26));
+    let mut px = b.x;
+    for (i, (id, label)) in PROFILES.iter().enumerate() {
+        let sel = profile == *id;
+        let t = label.to_uppercase();
+        let pw = b.fonts.measure(Family::Sans, &t, TEXT, 1.2) + 18;
+        let pill = Rect::new(px, y + 1, pw, ROW);
+        let hov = b.hover == Some(Target::SysProfile(i as u8));
+        let bg = if sel { N::accent() } else if hov { N::hover_tint() } else { N::track() };
+        b.rect(pill, bg, 12.0);
+        b.text(pill, &t, if sel { N::on_accent() } else { N::fg_on(&[bg]) }, TEXT, Family::Sans, 1.2, HAlign::Center);
+        b.hit(pill, pill, Target::SysProfile(i as u8));
+        px += pw + 4;
+    }
+}
+
+/// Lock, log out, restart and shut down (left), and the tray (right). The name
+/// of the one under the pointer is between them.
+fn power_and_tray(b: &mut B, v: &View) {
+    b.separator();
+    let ic = crate::services::tray::ICON;
+    let beside = v.tray.len() <= TRAY_BESIDE;
+    let tray_w = (ic + TRAY_GAP) * v.tray.len() as u32;
+    let (x, w) = (b.x, b.w);
+    let y = b.next(26);
+    let names = x + POWER_STEP * N::POWER_ICONS.len() as u32;
+    for (k, i) in N::POWER_ICONS.into_iter().enumerate() {
+        let action = &N::POWER[i as usize];
+        let target = Target::SysPower(i);
+        // The icon itself begins where the labels do.
+        let r = Rect::new(x + k as u32 * POWER_STEP - (POWER_W - 16) / 2, y, POWER_W, 26);
+        let (hov, sure) = (b.hover == Some(target), v.sure == Some(i));
+        if hov || sure {
+            b.rect(r, if sure { N::accent() } else { N::hover_tint() }, 8.0);
+            let says = if sure { format!("{}? click again", action.name) } else { action.name.to_string() };
+            let room = Rect::new(names, y, (x + w).saturating_sub(names + if beside { tray_w } else { 0 }), 26);
+            b.text(room, &says, if sure { N::fg() } else { N::dim() }, 12.0, Family::Sans, 0.0, HAlign::Left);
         }
-        // Tray: icons right-aligned; the hovered one's name to their left.
-        let ic = crate::services::tray::ICON;
-        let mut tx = b.x + b.w;
-        for (i, t) in tray.iter().enumerate().rev() {
-            tx -= ic;
-            let r = Rect::new(tx, y + (26 - ic) / 2, ic, ic);
-            let target = Target::Tray(i as u8);
-            if b.hover == Some(target) {
-                b.rect(Rect::new(r.x - 4, r.y - 4, ic + 8, ic + 8), N::hover_tint(), 8.0);
-                let tw = b.fonts.measure(Family::Sans, &t.title, 12.0, 0.0).min(160);
-                let left = b.x + b.w - (ic + TRAY_GAP) * tray.len() as u32 - tw - 6;
-                b.text(Rect::new(left, y, tw + 2, 26), &t.title, N::dim(), 12.0, Family::Sans, 0.0, HAlign::Right);
-            }
-            match &t.px {
-                Some(px) => b.out.push(Item::Image { rect: r, radius: 0.0, px: px.clone() }),
-                None => b.rect(Rect::new(r.x + ic / 2 - 3, r.y + ic / 2 - 3, 6, 6), N::accent(), 3.0),
-            }
-            b.hit(Rect::new(r.x - 4, y, ic + 8, 26), r, target);
-            tx -= TRAY_GAP;
+        let color = if sure { N::on_accent() } else if hov { N::fg() } else { N::dim() };
+        b.out.push(Item::Icon { rect: Rect::new(r.x + (POWER_W - 16) / 2, y + 5, 16, 16), icon: action.icon, color });
+        b.hit(r, r, target);
+    }
+    let y = if beside { y } else { b.next(26) };
+    let mut tx = x + w;
+    for (i, t) in v.tray.iter().enumerate().rev() {
+        tx -= ic;
+        let r = Rect::new(tx, y + (26 - ic) / 2, ic, ic);
+        let target = Target::Tray(i as u8);
+        if b.hover == Some(target) {
+            b.rect(Rect::new(r.x - 4, r.y - 4, ic + 8, ic + 8), N::hover_tint(), 8.0);
+            let left = if beside { names } else { x };
+            let room = (x + w).saturating_sub(left + tray_w + 4);
+            b.text(Rect::new(left, y, room, 26), &t.title, N::dim(), 12.0, Family::Sans, 0.0, HAlign::Right);
         }
-        let mut px = b.x;
-        for (i, (id, label)) in PROFILES.iter().enumerate().filter(|_| !profile.is_empty()) {
-            let sel = profile == *id;
-            let t = label.to_uppercase();
-            let pw = b.fonts.measure(Family::Sans, &t, TEXT, 1.2) + 18;
-            let pill = Rect::new(px, y + 1, pw, ROW);
-            let hov = b.hover == Some(Target::SysProfile(i as u8));
-            let bg = if sel { N::accent() } else if hov { N::hover_tint() } else { N::track() };
-            b.rect(pill, bg, 12.0);
-            b.text(pill, &t, if sel { N::on_accent() } else { N::fg_on(&[bg]) }, TEXT, Family::Sans, 1.2, HAlign::Center);
-            b.hit(pill, pill, Target::SysProfile(i as u8));
-            px += pw + 4;
+        match &t.px {
+            Some(px) => b.out.push(Item::Image { rect: r, radius: 0.0, px: px.clone() }),
+            None => b.rect(Rect::new(r.x + ic / 2 - 3, r.y + ic / 2 - 3, 6, 6), N::accent(), 3.0),
         }
-        let _ = px;
+        b.hit(Rect::new(r.x - 4, y, ic + 8, 26), r, target);
+        tx -= TRAY_GAP;
     }
 }
 

@@ -120,6 +120,31 @@ fn a_password_holds_its_popup_against_passing_by_but_not_against_a_click() {
     assert_eq!((open(&app), app.password.is_some()), (Some(Popup::Sound), false));
 }
 
+/// (A test only notes what would be run.)
+#[test]
+fn what_ends_the_session_takes_two_clicks_on_the_same_icon() {
+    let mut app = at_the_bar();
+    click(&mut app, Part::System);
+    let press = |app: &mut AppState, i| {
+        app.set_drop_hover_target(Some(Target::SysPower(i)));
+        app.sys_press(Target::SysPower(i), Rect::new(0, 0, 1, 1), 0.0);
+        app.started.iter().map(|argv| argv.last().unwrap().clone()).collect::<Vec<_>>()
+    };
+    assert!(press(&mut app, 4).is_empty());
+    assert!(press(&mut app, 3).is_empty(), "another one asks anew");
+    assert!(press(&mut app, 4).is_empty(), "and so does the first");
+    app.set_drop_hover_target(None);
+    assert!(press(&mut app, 4).is_empty(), "or once the pointer was elsewhere");
+    app.close_popup();
+    click(&mut app, Part::System);
+    assert!(press(&mut app, 4).is_empty(), "or the popup was closed");
+    assert_eq!(open(&app), Some(Popup::System));
+    assert_eq!(press(&mut app, 4), ["systemctl poweroff"]);
+    assert_eq!((open(&app), app.power_sure), (None, None));
+    // Nothing is lost by this one.
+    assert_eq!(press(&mut app, 0).len(), 2);
+}
+
 #[test]
 fn a_search_ends_as_its_popup_goes_over_to_another() {
     let mut app = at_the_bar();

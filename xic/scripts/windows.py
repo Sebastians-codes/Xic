@@ -90,6 +90,13 @@ class User(xlip.Xlip):
         self.shot("usual")
         above, below = top - SCREEN[1], SCREEN[3] - bottom
         self.expect(f"windows begin {above} below the top and end {below} above the bottom", above > 40 and abs(above - below) <= 2)
+        # The machine's popup, for a look. Never a click there: its power icons
+        # would be those of the whole computer.
+        self.point(SCREEN[2] - 22, SCREEN[1] + 22)
+        time.sleep(0.8)
+        self.shot("machine")
+        self.point(SCREEN[0] + 40, SCREEN[1] + 300)
+        time.sleep(0.8)
         self.ask("launcher", "open")
         time.sleep(0.8)
         self.shot("launcher")

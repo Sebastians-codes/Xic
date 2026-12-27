@@ -128,7 +128,7 @@ impl AppState {
     }
 
     /// Carry out what the launcher decided.
-    fn perform(&mut self, e: Effect) {
+    pub(super) fn perform(&mut self, e: Effect) {
         let prep = self.launcher.wants_prep(&e).then_some(N::NIRI_LAUNCH_PREP);
         match e {
             Effect::Spawn(argv) => match prep {

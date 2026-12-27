@@ -180,8 +180,13 @@ pub struct PowerAction {
     /// What it is of the session: on xic, asked of the compositor in place of
     /// a command.
     pub session: Option<SessionAct>,
+    /// What is open ends with it: a click on its icon asks for another first.
+    pub ends: bool,
     pub icon: Icon,
 }
+
+/// Those of [`POWER`] with an icon in the machine's popup.
+pub const POWER_ICONS: [u8; 4] = [0, 1, 3, 4];
 
 pub const POWER: [PowerAction; 5] = [
     PowerAction {
@@ -191,6 +196,7 @@ pub const POWER: [PowerAction; 5] = [
         niri: "$HOME/.config/niri/lock.py",
         hyprland: "$HOME/.config/hypr/lock.sh",
         session: Some(SessionAct::Lock),
+        ends: false,
         icon: Icon::Lock,
     },
     PowerAction {
@@ -200,6 +206,7 @@ pub const POWER: [PowerAction; 5] = [
         niri: "niri msg action quit --skip-confirmation",
         hyprland: "hyprctl dispatch 'hl.dsp.exit()'",
         session: Some(SessionAct::Quit),
+        ends: true,
         icon: Icon::LogOut,
     },
     PowerAction {
@@ -209,6 +216,7 @@ pub const POWER: [PowerAction; 5] = [
         niri: "systemctl suspend",
         hyprland: "systemctl suspend",
         session: None,
+        ends: false,
         icon: Icon::Moon,
     },
     PowerAction {
@@ -218,6 +226,7 @@ pub const POWER: [PowerAction; 5] = [
         niri: "systemctl reboot",
         hyprland: "systemctl reboot",
         session: None,
+        ends: true,
         icon: Icon::Restart,
     },
     PowerAction {
@@ -227,6 +236,7 @@ pub const POWER: [PowerAction; 5] = [
         niri: "systemctl poweroff",
         hyprland: "systemctl poweroff",
         session: None,
+        ends: true,
         icon: Icon::Power,
     },
 ];

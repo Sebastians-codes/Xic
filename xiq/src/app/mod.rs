@@ -177,6 +177,8 @@ pub struct AppState {
     latch_until: Option<Instant>,
     /// Droplet-panel target under the pointer (button/day highlight).
     drop_hover_target: Option<Target>,
+    /// The power icon that was clicked once, and is to be again.
+    power_sure: Option<u8>,
     /// Calendar month shown, relative to the current one (‹ / ›).
     pub cal_offset: i32,
     /// Today's date (refreshed on the 1 Hz tick; drives the calendar).

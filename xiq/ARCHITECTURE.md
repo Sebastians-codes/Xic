@@ -144,6 +144,12 @@ where the next hangs. `app/popups.rs` says which one is open: hovering an icon
 opens it, a click keeps it (then it has the keyboard as a window does, and
 Escape closes it), and so does what is typed or asked in it.
 
+The machine's popup ends with icons to lock, log out, restart and shut down
+(`config::POWER_ICONS`), done as the launcher does them. All but the lock take a
+second click on the same icon (`PowerAction::ends`); the pointer going elsewhere
+takes the first one back. No live check may click them: in a session nested in
+another, a restart is one of the whole computer.
+
 The popups (`bar/syspanel.rs`, `app/sys.rs`, `services/sys.rs`) cost
 nothing while closed. Open, one reads stats straight from the kernel every
 2 s (`/proc/stat`, `/proc/meminfo`, `statvfs`, sysfs battery,
