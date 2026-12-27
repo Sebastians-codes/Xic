@@ -523,8 +523,9 @@ pub enum Icon {
     Screen,
     /// A padlock.
     Lock,
-    /// Windows beside each other.
+    /// Windows beside each other, and one over another.
     Columns,
+    Floating,
     /// What games are played with.
     Pad,
     /// A keyboard, and a mouse.
@@ -775,6 +776,14 @@ pub fn fill_icon(buf: &mut Buf, icon: Icon, x: f32, y: f32, s: f32, color: [u8; 
             rect_poly(x + s * 0.72, y + s * 0.1, s * 0.27, s * 0.36),
             rect_poly(x + s * 0.72, y + s * 0.54, s * 0.27, s * 0.36),
         ],
+        Icon::Floating => {
+            // The one behind shows where the other does not cover it.
+            let (t, back) = (s * 0.1, [(0.0, 0.08, 0.72, 0.1), (0.0, 0.18, 0.1, 0.46), (0.62, 0.18, 0.1, 0.1), (0.1, 0.54, 0.14, 0.1)]);
+            let mut v: Vec<Vec<P>> = back.iter().map(|(a, b, w, h)| rect_poly(x + s * a, y + s * b, s * w, s * h)).collect();
+            v.extend(frame(x + s * 0.32, y + s * 0.36, s * 0.68, s * 0.56, t));
+            v.push(rect_poly(x + s * 0.42, y + s * 0.46, s * 0.48, s * 0.08));
+            v
+        }
         Icon::Pad => {
             // Its outline with the cross cut out of the one half, and the
             // buttons between the two others.

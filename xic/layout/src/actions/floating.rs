@@ -89,7 +89,7 @@ impl Layout {
         let strip = &mut self.workspaces[ws.0];
         strip.floating.push(window);
         strip.focus_float(window);
-        self.centre_again(window, Some(size));
+        self.lay_new(ws, window, size);
         out.push(Effect::Opened(window));
     }
 

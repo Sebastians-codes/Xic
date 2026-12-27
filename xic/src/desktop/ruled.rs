@@ -41,7 +41,10 @@ impl Desktop {
 
     fn open(&mut self, about: &About, fullscreen: bool) {
         let set = &about.set;
-        let float = !fullscreen && set.floats(about.dialog);
+        // Where all windows float, one that covers the screen as it opens
+        // floats once it stops.
+        let all = self.clients.float;
+        let float = (all || !fullscreen) && set.floats(about.dialog || all);
         let parent = about.parent.and_then(|p| self.clients.window(p));
         let asked = size(set.size.unwrap_or(about.size));
         self.apply(match (set.arranges(), float) {

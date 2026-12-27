@@ -2,8 +2,11 @@
 //! user puts them elsewhere: any other place a float gets has no `Centred`.
 
 use crate::floating::{Centred, Spot, bounded};
-use crate::geom::{Rect, Size};
+use crate::geom::{Logical, Point, Rect, Size};
 use crate::model::{Layout, WindowId, WorkspaceId};
+
+/// How far a float opens off another in its place.
+const OFF: Logical = 32;
 
 impl Layout {
     /// Where a window's parent will rest, if both are on workspace `ws`.
@@ -85,6 +88,48 @@ impl Layout {
             over: None,
         });
         self.centre_again(window, None);
+    }
+
+    /// Puts a new float where it opens: in the middle, unless it was given
+    /// another place. One that has no parent is a little off any other that
+    /// lies just there, so that the one beneath still shows.
+    pub(super) fn lay_new(&mut self, ws: WorkspaceId, window: WindowId, size: Size) {
+        let centred = self.centre_again(window, Some(size));
+        let own = self.windows.get(window).is_some_and(|s| s.parent.is_none());
+        let rect = self.float_rect(ws, window);
+        let work = self.screen_of(ws).map(|s| s.work);
+        if let (true, Some(rect), Some(work)) = (centred && own, rect, work) {
+            self.keep_clear(ws, window, rect, work);
+        }
+    }
+
+    fn keep_clear(&mut self, ws: WorkspaceId, window: WindowId, mut rect: Rect, work: Rect) {
+        let taken = |at: Point| {
+            let mut others = self.workspaces[ws.0].floating.iter();
+            others.any(|&w| {
+                let place = self.float_rect(ws, w).filter(|_| w != window);
+                place.is_some_and(|r| {
+                    (r.loc.x - at.x).abs() < OFF / 2 && (r.loc.y - at.y).abs() < OFF / 2
+                })
+            })
+        };
+        let first = rect.loc;
+        // Each step is off one more float at least, or back at the corner.
+        for _ in 0..self.workspaces[ws.0].floating.len() {
+            if !taken(rect.loc) {
+                break;
+            }
+            rect.loc.x += OFF;
+            rect.loc.y += OFF;
+            if rect.right() > work.right() || rect.bottom() > work.bottom() {
+                rect.loc = work.loc;
+            }
+        }
+        if rect.loc != first
+            && let Some(state) = self.windows.get_mut(window)
+        {
+            state.put(Spot::of(rect, work));
+        }
     }
 
     /// Follows a parent, or a screen, that is of another size than it was.

@@ -270,6 +270,7 @@ impl Model {
                 .collect(),
             focused_output,
             fullscreen: false,
+            floats: None,
         };
         s.sort();
         s

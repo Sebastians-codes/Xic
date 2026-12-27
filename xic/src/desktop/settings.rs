@@ -25,6 +25,7 @@ mod screens;
 mod shadow;
 mod shell;
 mod told;
+mod windows;
 
 pub use change::Change;
 
@@ -67,6 +68,7 @@ struct Now<'a> {
     fades: &'a super::fades::Fades,
     night: &'a Night,
     reopens: bool,
+    floats: bool,
     game: &'a game_mode::Settings,
     clips: super::clips::Settings,
     shell_keys: &'a [Shortcut],
@@ -88,6 +90,7 @@ fn keys() -> impl Iterator<Item = &'static Key> {
         .chain(game::KEYS.iter())
         .chain(clips::KEYS.iter())
         .chain(shell::KEYS.iter())
+        .chain(windows::KEYS.iter())
 }
 
 const KEYS: [Key; 30] = [
@@ -471,6 +474,7 @@ impl Desktop {
             // No picture shows it: the displays do.
             Change::Night(tune) => return self.night.tune(tune),
             Change::Reopen(on) => return self.reopens = on,
+            Change::NewWindowsFloat(on) => return self.clients.float = on,
             Change::Game(tune) => return self.game.tune(tune),
             Change::Clips(tune) => return self.clips.tune(tune),
             Change::ShellKeys(all) => return self.shell_keys.set(all),

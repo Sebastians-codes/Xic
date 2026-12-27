@@ -146,6 +146,48 @@ fn rejects_floating_a_window_with_only_a_minimum_or_asking_for_the_screen() {
     assert!(floats(&server).is_empty());
 }
 
+fn float_all(server: &mut EventLoop, on: bool) {
+    server.input(Input::Set {
+        key: "new-windows".into(),
+        value: if on { "float" } else { "tile" }.into(),
+    });
+}
+
+#[test]
+fn accepts_new_windows_floating_at_their_own_size_until_told_to_tile() {
+    let (mut server, mut c, s) = setup();
+    let tiled = open(&mut server, &mut c, s);
+    float_all(&mut server, true);
+    // It hears before it draws that it may choose its size.
+    let window = c.unmapped(s);
+    c.commit(window.surface);
+    c.pump(&mut server);
+    assert_eq!(c.told(window).0, (0, 0));
+    assert!(!is_tiled(&c, window));
+    open_as(&mut server, &mut c, s, (400, 300), |_, _| {});
+    let size = floats(&server)[0].size;
+    assert_eq!((size.w, size.h), (400, 300));
+    assert!(is_tiled(&c, tiled), "one that was open stays what it is");
+    float_all(&mut server, false);
+    let window = open(&mut server, &mut c, s);
+    assert!(is_tiled(&c, window));
+    assert_eq!(floats(&server).len(), 1);
+}
+
+#[test]
+fn accepts_one_that_opens_fullscreen_floating_once_it_stops() {
+    let (mut server, mut c, s) = setup();
+    float_all(&mut server, true);
+    let window = open_as(&mut server, &mut c, s, (400, 300), |c, w| {
+        c.send(|out| xdg_toplevel::req::set_fullscreen(out, w.toplevel, None));
+    });
+    assert!(floats(&server).is_empty());
+    assert!(c.has_state(window, state::FULLSCREEN));
+    c.send(|out| xdg_toplevel::req::unset_fullscreen(out, window.toplevel));
+    c.roundtrip(&mut server);
+    assert_eq!(floats(&server).len(), 1);
+}
+
 #[test]
 fn accepts_a_float_resizing_itself_without_telling_it_the_old_size() {
     let (mut server, mut c, s) = setup();

@@ -42,7 +42,8 @@ type Group = (u8, &'static str, &'static [Known]);
 const PX: Unit = Unit::Of("px");
 const MS: Unit = Unit::Of("ms");
 
-const GROUPS: [Group; 11] = [
+const GROUPS: [Group; 12] = [
+    (PAGE_WINDOWS, "New windows", &[Known { choices: &["Tiled", "Floating"], ..row("new-windows", "A new window is", "those that are open stay as they are", "floating tiling mode float tile default") }]),
     (PAGE_WINDOWS, "Widths and space", &[
         number("default-width", "Width of a new window", "a share of the screen", Unit::Share, "column size"),
         row("presets", "Widths to switch between", "Mod+R goes through these", "column size presets"),

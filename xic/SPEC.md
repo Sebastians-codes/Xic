@@ -76,6 +76,12 @@ the M2 layout spec and the default `config.rs`.
   Mod+-/= change its width, and Mod+Shift+1..0 take it to a workspace. Mod+F has
   it fill the screen as a column pinned to full width does, and again gives it
   its own place and size back.
+- The setting `new-windows` says what a window opens as that is none of these
+  and that no rule speaks of: `tile`, or `float`, which has it in the middle
+  of the screen at the size it wants, each a little off the one in that place
+  before it. One that opens fullscreen then floats once it stops. Windows that
+  are open stay what they are. xiq has it on its settings' Windows page and as
+  an icon on the bar; Mod+V changes a single window as ever.
 - A float stays in reach on its monitor; on a monitor of another size it is
   brought wholly inside.
 - Under the fullscreen window that has the focus floats are not seen, its own

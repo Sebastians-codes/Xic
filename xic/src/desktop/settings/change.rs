@@ -74,6 +74,8 @@ pub enum Change {
     Clips(crate::desktop::clips::Tune),
     /// The keys that are the shell's.
     ShellKeys(Vec<Shortcut>),
+    /// Windows open floating, not in the strip.
+    NewWindowsFloat(bool),
     /// Windows are opened again after a restart.
     Reopen(bool),
 }

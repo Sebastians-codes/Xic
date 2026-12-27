@@ -568,6 +568,15 @@ impl AppState {
     }
 
     /// Apply a slider value locally (instant feedback) and send it out.
+    /// New windows float from now on if they were tiled, and the other way
+    /// round. (The bar shows it once the compositor tells of it.)
+    pub(crate) fn toggle_new_windows(&mut self) {
+        let floats = self.model.comp.floats;
+        if let (Some(floats), Some(b)) = (floats, self.backend.as_mut()) {
+            b.float_new_windows(!floats);
+        }
+    }
+
     fn toggle_mute(&mut self) {
         let muted = !self.model.muted;
         if let Some(r) = self.runner.as_ref() {

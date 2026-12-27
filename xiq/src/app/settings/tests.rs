@@ -9,6 +9,7 @@ pub(super) fn fonts() -> FontSet {
 /// What xic tells of, but for what it takes; each of them changed.
 const TOLD: &str = "\
 focus-follows-mouse|off|choice off on
+new-windows|tile|choice tile float
 scale|1.0833|number 1 3 0.25
 gaps|8|number 0 256 2
 default-width|0.5|number 0.1 1 0.05

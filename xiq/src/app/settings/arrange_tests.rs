@@ -47,17 +47,17 @@ const DOWN: f64 = PART_H as f64;
 fn a_part_is_dragged_within_its_side_and_to_the_other() {
     use Part::*;
     let mut app = open();
-    assert_eq!((on(&app, Side::Left), on(&app, Side::Right)), (vec![Workspaces], vec![Tray, Sound, Volume, Brightness, Net, Bluetooth, Battery, System]));
+    assert_eq!((on(&app, Side::Left), on(&app, Side::Right)), (vec![Workspaces, NewWindows], vec![Tray, Sound, Volume, Brightness, Net, Bluetooth, Battery, System]));
     drag(&mut app, System, (0.0, -7.0 * DOWN));
     assert_eq!(on(&app, Side::Right), [System, Tray, Sound, Volume, Brightness, Net, Bluetooth, Battery]);
     drag(&mut app, Tray, (0.0, 2.0 * DOWN));
     assert_eq!(on(&app, Side::Right), [System, Sound, Volume, Tray, Brightness, Net, Bluetooth, Battery]);
     let across = -((Columns::below(0).w + APART) as f64);
     drag(&mut app, Sound, (across, -DOWN));
-    assert_eq!((on(&app, Side::Left), on(&app, Side::Right).len()), (vec![Sound, Workspaces], 7));
+    assert_eq!((on(&app, Side::Left), on(&app, Side::Right).len()), (vec![Sound, Workspaces, NewWindows], 7));
     // Far below the last of a side: at its end.
     drag(&mut app, Net, (across, 50.0 * DOWN));
-    assert_eq!(on(&app, Side::Left), [Sound, Workspaces, Net]);
+    assert_eq!(on(&app, Side::Left), [Sound, Workspaces, NewWindows, Net]);
     app.settings_press(Act::PartsUsual.target());
     assert_eq!(app.bar_prefs.of("A").parts, None);
 }

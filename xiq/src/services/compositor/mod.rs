@@ -70,7 +70,15 @@ pub struct CompState {
     pub focused_output: String,
     /// The focused window is fullscreen, as a game is. Only xic tells.
     pub fullscreen: bool,
+    /// New windows float (else they are tiled), where that can be chosen as
+    /// the compositor runs. Only xic tells.
+    pub floats: Option<bool>,
 }
+
+/// What xic calls that, and what it can be.
+const NEW_WINDOWS: &str = "new-windows";
+const TILE: &str = "tile";
+const FLOAT: &str = "float";
 
 impl CompState {
     /// Whether this differs from `was` in where windows lie, and in nothing
@@ -89,6 +97,7 @@ impl CompState {
             && self.title == was.title
             && self.focused_output == was.focused_output
             && self.fullscreen == was.fullscreen
+            && self.floats == was.floats
             && self.windows.len() == was.windows.len()
             && self.windows.iter().zip(&was.windows).all(|(a, b)| but_place(a, b))
     }
@@ -239,6 +248,10 @@ pub trait Backend {
     /// Sets `name` and saves it, to be set again on every later connection.
     fn keep_setting(&mut self, name: &str, value: &str) {
         self.set_setting(name, value);
+    }
+    /// New windows float from now on, or are tiled, now and later.
+    fn float_new_windows(&mut self, float: bool) {
+        self.keep_setting(NEW_WINDOWS, if float { FLOAT } else { TILE });
     }
     /// Forgets what was saved for `name` and puts it back to its default.
     fn forget_setting(&mut self, _name: &str) {}

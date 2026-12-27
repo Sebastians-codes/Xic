@@ -129,6 +129,24 @@ fn with_less_room_what_tells_least_goes_first() {
 }
 
 #[test]
+fn what_new_windows_are_shows_where_it_can_be_chosen() {
+    let mut bar = laptop();
+    let mut parts = Parts::usual(crate::app::STYLE_FULL);
+    let left = |bar: &Bar, parts: &Parts| bar.items(parts, Side::Left, 2000).0;
+    let told = |items: &[Item]| said(items).contains(&"NewWindows".to_string());
+    assert!(!told(&left(&bar, &parts)), "the compositor does not say");
+    for (floats, icon, says) in [(false, Icon::Columns, "tiling"), (true, Icon::Floating, "floating")] {
+        bar.model.comp.floats = Some(floats);
+        let items = left(&bar, &parts);
+        assert!(told(&items) && icons(&items) == [icon]);
+        assert!(!said(&items).contains(&says.to_string()));
+        parts.change(Part::NewWindows, |s| s.text = true);
+        assert!(said(&left(&bar, &parts)).contains(&says.to_string()));
+        parts.change(Part::NewWindows, |s| s.text = false);
+    }
+}
+
+#[test]
 fn a_title_is_cut_to_its_room_and_gone_where_little_is_left() {
     let bar = laptop();
     let parts = Parts::usual(crate::app::STYLE_FULL);
@@ -206,6 +224,7 @@ fn bars_preview() {
     let mut bar = laptop();
     bar.lit[Part::Net as usize] = 1.0;
     bar.lit[Part::System as usize] = 1.0;
+    bar.model.comp.floats = Some(false);
     bar.pinned = Some(Part::Net);
     let mut texts = Parts::usual(STYLE_FULL);
     for part in [Part::Net, Part::Bluetooth, Part::Sound] {
@@ -219,6 +238,7 @@ fn bars_preview() {
     let fonts = fonts();
     for (i, (style, size, parts)) in rows.into_iter().enumerate() {
         bar.size = size;
+        bar.model.comp.floats = Some(i % 3 == 2);
         let mut items = bar.show(style, |s| {
             if style != STYLE_NOTCH {
                 return full::layout(s, &parts, full::Middle { clock: true, date: true, song: Some(("Artist \u{2014} Song", 1.0)) }, w).items;

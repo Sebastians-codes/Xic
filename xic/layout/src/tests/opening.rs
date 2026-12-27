@@ -195,3 +195,44 @@ fn a_rule_that_says_float_again_leaves_a_float_where_the_user_had_it() {
     desk.act(Action::Change { window, to });
     assert_eq!(desk.rect(window), rect);
 }
+
+/// How far apart floats that would lie in one place open.
+const OFF: i32 = 32;
+
+#[test]
+fn floats_of_no_window_open_off_each_other_and_a_dialog_does_not() {
+    let mut desk = Desk::new();
+    let size = Size { w: 800, h: 600 };
+    let open = |desk: &mut Desk, parent, size| {
+        let effects = desk.act(Action::OpenFloating { parent, size });
+        let opened = effects.iter().find_map(|e| match e {
+            Effect::Opened(w) => Some(*w),
+            _ => None,
+        });
+        let window = opened.unwrap();
+        (window, desk.rect(window))
+    };
+    let (first, middle) = open(&mut desk, None, size);
+    for n in 1..4 {
+        let (_, next) = open(&mut desk, None, size);
+        assert_eq!(next.size, size);
+        assert_eq!(next.loc.x, middle.loc.x + n * OFF);
+        assert_eq!(next.loc.y, middle.loc.y + n * OFF);
+    }
+    // One of another size lies elsewhere already.
+    let small = Size { w: 400, h: 300 };
+    let (_, other) = open(&mut desk, None, small);
+    assert_eq!(other.loc.x, (2560 - 400) / 2);
+    let (_, dialog) = open(&mut desk, Some(first), size);
+    assert_eq!(dialog, middle);
+}
+
+#[test]
+fn many_floats_as_large_as_the_screen_all_open_on_it() {
+    let mut desk = Desk::new();
+    let size = monitor_a().work.size;
+    for _ in 0..5 {
+        desk.act(Action::OpenFloating { parent: None, size });
+        assert_eq!(desk.rect(desk.focus().unwrap()), monitor_a().work);
+    }
+}

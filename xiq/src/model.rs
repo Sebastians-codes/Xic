@@ -16,6 +16,8 @@ pub enum Target {
     Recording,
     /// A workspace dot (compositor workspace id): click focuses it.
     Workspace(i64),
+    /// Whether new windows float or are tiled: click changes it.
+    NewWindows,
     /// Volume level: drag sets, click toggles mute, wheel nudges.
     Volume,
     /// Brightness level: drag sets, click toggles night light, wheel nudges.

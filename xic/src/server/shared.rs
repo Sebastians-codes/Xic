@@ -14,6 +14,8 @@ use crate::render::vulkan::ahead::Importer;
 pub struct NewSizes {
     pub tiled: (i32, i32),
     pub fullscreen: (i32, i32),
+    /// It floats, where no rule says what it is to be.
+    pub float: bool,
 }
 
 /// What requests of every client may read and change.

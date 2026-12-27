@@ -37,6 +37,8 @@ pub(super) struct Clients {
     windows: Vec<(WindowId, WindowRef, u64)>,
     /// The window being opened for a client right now.
     pub(super) arriving: Option<(WindowRef, u64)>,
+    /// Windows open as floats where no rule says what they are to be.
+    pub(super) float: bool,
     /// Nobody is to have the keyboard: Alt+Tab is choosing.
     held_back: bool,
     pub(super) settling: Settling,
@@ -382,6 +384,7 @@ impl Desktop {
         NewSizes {
             tiled: said(self.layout.new_window_size()),
             fullscreen: said(self.layout.new_fullscreen_size()),
+            float: self.clients.float,
         }
     }
 }
