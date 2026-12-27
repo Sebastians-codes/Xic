@@ -548,6 +548,10 @@ pub enum Icon {
     /// A keyboard, and a mouse.
     Keys,
     Mouse,
+    /// xic's mark, an x of two columns: the one in front, and what shows of
+    /// the one it leans over.
+    Mark,
+    MarkBehind,
 }
 
 /// The four sides of a frame `t` thick, which do not lie over each other.
@@ -590,6 +594,28 @@ fn circle(cx: f32, cy: f32, r: f32) -> Vec<P> {
 
 fn rect_poly(x: f32, y: f32, w: f32, h: f32) -> Vec<P> {
     vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+}
+
+/// A shape with its corners rounded, `r` along each side.
+fn rounded(points: &[P], r: f32) -> Vec<P> {
+    let toward = |a: P, b: P| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let l = (dx * dx + dy * dy).sqrt().max(1e-3);
+        let k = (r / l).min(0.5);
+        (a.0 + dx * k, a.1 + dy * k)
+    };
+    let n = points.len();
+    (0..n)
+        .flat_map(|i| {
+            let p = points[i];
+            let (from, to) = (toward(p, points[(i + n - 1) % n]), toward(p, points[(i + 1) % n]));
+            (0..=6).map(move |k| {
+                let t = k as f32 / 6.0;
+                let (a, b, c) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t);
+                (a * from.0 + b * p.0 + c * to.0, a * from.1 + b * p.1 + c * to.1)
+            })
+        })
+        .collect()
 }
 
 /// Draw `icon` fitted into the square box at (`x`,`y`) of side `s`.
@@ -830,6 +856,21 @@ pub fn fill_icon(buf: &mut Buf, icon: Icon, x: f32, y: f32, s: f32, color: [u8; 
                 rect_poly(x + s * 0.46, y + s * 0.2, s * 0.08, s * 0.2),
             ]
         }
+        Icon::Mark | Icon::MarkBehind => {
+            // Each column is so wide, and leans over that far on its way down;
+            // the one behind stops short of the other by a gap.
+            const WIDE: f32 = 0.28;
+            const LEAN: f32 = 0.96 - WIDE;
+            const GAP: f32 = 0.09;
+            let shape = |points: [P; 4]| rounded(&points.map(|(a, down)| (x + s * a, y + s * (0.04 + 0.92 * down))), s * 0.07);
+            if icon == Icon::Mark {
+                vec![shape([(0.98 - WIDE, 0.0), (0.98, 0.0), (0.02 + WIDE, 1.0), (0.02, 1.0)])]
+            } else {
+                let (upper, lower) = ((LEAN - GAP - WIDE) / (2.0 * LEAN), (LEAN - GAP) / (2.0 * LEAN));
+                let piece = [(0.02, 0.0), (0.02 + WIDE, 0.0), (0.02 + WIDE + LEAN * upper, upper), (0.02 + LEAN * lower, lower)];
+                vec![shape(piece), shape(piece.map(|(a, down)| (1.0 - a, 1.0 - down)))]
+            }
+        }
         Icon::Check => {
             // Two strokes of width t: short down-right, long up-right.
             let t = s * 0.15;
@@ -1007,7 +1048,7 @@ mod tests {
 
     #[test]
     fn icons_draw_inside_their_box() {
-        for icon in [Icon::Play, Icon::Pause, Icon::Prev, Icon::Next, Icon::Notes, Icon::Check, Icon::Bell, Icon::Bluetooth, Icon::Grip] {
+        for icon in [Icon::Play, Icon::Pause, Icon::Prev, Icon::Next, Icon::Notes, Icon::Check, Icon::Bell, Icon::Bluetooth, Icon::Grip, Icon::Mark, Icon::MarkBehind] {
             let mut fb = Framebuf::new(40, 40);
             fill_icon(&mut fb.view(), icon, 10.0, 10.0, 20.0, [255, 255, 255, 255]);
             assert!(fb.count_where(|p| p != 0) > 40, "{icon:?} has ink");

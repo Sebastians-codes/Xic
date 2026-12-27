@@ -259,11 +259,13 @@ fn they_follow_the_windows_and_go_with_the_last() {
 }
 
 #[test]
-fn a_minimized_windows_own_icon_has_it_alone() {
+fn a_minimized_window_is_among_its_apps() {
     let mut d = desk();
     d.app.model.comp.windows[0].minimized = true;
-    assert_eq!(d.app.windows_of("min:7"), ["7"]);
     assert_eq!(d.app.windows_of("foot.desktop"), ["3", "7"]);
+    let ids = d.app.windows_of("foot.desktop");
+    let shown = d.app.preview_windows(ids, 9);
+    assert_eq!(shown.iter().map(|w| w.minimized).collect::<Vec<_>>(), [false, true]);
 }
 
 /// The pointer is on them and not on the dock.

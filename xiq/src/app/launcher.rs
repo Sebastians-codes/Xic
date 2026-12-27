@@ -28,16 +28,23 @@ impl AppState {
                     self.dirty_launcher();
                 }
             }
-            Some(mode) => self.launcher_open(mode),
+            // The output with keyboard focus; fall back to the first.
+            Some(mode) => self.launcher_open(mode, self.outs.iter().position(|o| o.name == self.model.comp.focused_output).unwrap_or(0)),
         }
     }
 
-    fn launcher_open(&mut self, mode: Mode) {
-        if self.outs.is_empty() {
+    /// The bar's icon on monitor `out`: opens it there, or closes it.
+    pub(super) fn launcher_from(&mut self, out: usize) {
+        match self.launcher.open {
+            true => self.launcher_close(),
+            false => self.launcher_open(Mode::Apps, out),
+        }
+    }
+
+    fn launcher_open(&mut self, mode: Mode, out: usize) {
+        if out >= self.outs.len() {
             return;
         }
-        // The output with keyboard focus; fall back to the first.
-        let out = self.outs.iter().position(|o| o.name == self.model.comp.focused_output).unwrap_or(0);
         if self.l_out.is_some_and(|o| o != out) {
             // Still rolling up on another output: finish that instantly.
             self.dirty_launcher();

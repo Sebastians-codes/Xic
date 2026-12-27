@@ -228,6 +228,11 @@ surface is set up for; everything that hangs from the bar's lower edge goes by
 `Out::bar_h`. Settings → Bar changes them (`app/settings/bar.rs`; the parts are
 dragged about in `arrange.rs`). Tests neither read nor write that file.
 
+The bar begins with xic's mark (`Part::Launcher`), which opens the launcher on
+its monitor; it is moved and hidden as the other parts are.
+The dock's size (`app/dock/size.rs`) is each monitor's own as well. Its heights
+and widths are the bar's, so that the same choice has the two match; every
+other measure of a look goes by the height, and by the icons' share of it.
 Where nothing was chosen the bar and the dock are the curved ones, always there
 and with their space reserved, and the launcher is in the middle
 (`BarMon::default`, `DockSettings::usual`, `Panels::default`). A file from before

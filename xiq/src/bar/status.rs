@@ -19,6 +19,7 @@ use crate::ui::render::path::Icon;
 use crate::ui::scene::{Align, HAlign, Item, Style};
 
 const ICON: u32 = 16;
+const MARK: u32 = 18;
 const TEXT: f32 = 12.0;
 /// Between two parts, between an icon and what belongs to it, and between
 /// two tray icons.
@@ -58,6 +59,12 @@ pub struct Place {
     pub h: u32,
     pub outer: u32,
     pub room: u32,
+}
+
+/// xic's mark, which the launcher has for an icon: two columns that lean over
+/// each other, the one in front in the accent.
+pub fn mark(rect: Rect, alpha: f32) -> [Item; 2] {
+    [(Icon::MarkBehind, N::fg()), (Icon::Mark, N::accent())].map(|(icon, color)| Item::Icon { rect, icon, color: fade(color, alpha) })
 }
 
 impl Show<'_> {
@@ -135,6 +142,7 @@ impl Show<'_> {
     fn part(&self, out: &mut Vec<Item>, slot: Slot, x: u32, at: Place, title: u32) -> u32 {
         let from = out.len();
         let w = match slot.part {
+            Part::Launcher => self.mark(out, x, at),
             Part::Workspaces => self.workspaces(out, x, at),
             Part::NewWindows => self.new_windows(out, x, at, slot.text),
             Part::Title => self.title(out, x, at, title),
@@ -170,19 +178,20 @@ impl Show<'_> {
             Part::Battery => self.battery(out, x, at, slot.text),
             Part::System => self.dot(out, x, at),
         };
-        if w > 0 && slot.part.popup().is_some() {
+        if w > 0 && (slot.part.popup().is_some() || slot.part == Part::Launcher) {
             self.opener(out, from, slot.part, Rect::new(x, at.y, w, at.h));
         }
         w
     }
 
-    /// Makes what is drawn from `from` on the icon of a popup: a target, lit
+    /// Makes what is drawn from `from` on the icon of a popup, or of the launcher: a target, lit
     /// while that is open, with a line below while it stays open.
     fn opener(&self, out: &mut Vec<Item>, from: usize, part: Part, at: Rect) {
         let lit = self.look.lit[part as usize];
         if lit > 0.0 && part != Part::System {
             let (more, h) = (self.size.px(7), at.h.saturating_sub(10).min(self.size.px(28)));
-            let r = Rect::new(at.x - more, at.y + (at.h - h) / 2, at.w + 2 * more, h);
+            let x = at.x.saturating_sub(more);
+            let r = Rect::new(x, at.y + (at.h - h) / 2, at.right() + more - x, h);
             out.insert(from, panel(r, Some(fade(N::hover_tint(), lit * self.look.alpha)), h as f32 / 2.0, None));
         }
         if self.pinned == Some(part) {
@@ -190,7 +199,14 @@ impl Show<'_> {
             let r = Rect::new(at.x + (at.w - w) / 2, at.bottom() - 4, w, 2);
             out.push(panel(r, Some(fade(N::accent(), self.look.alpha)), 1.0, None));
         }
-        out.push(panel(Rect::new(at.x, at.y + at.h / 2 - 3, at.w, 6), None, 0.0, Some(Target::Open(part))));
+        let target = if part == Part::Launcher { Target::Launcher } else { Target::Open(part) };
+        out.push(panel(Rect::new(at.x, at.y + at.h / 2 - 3, at.w, 6), None, 0.0, Some(target)));
+    }
+
+    fn mark(&self, out: &mut Vec<Item>, x: u32, at: Place) -> u32 {
+        let s = self.size.px(MARK);
+        out.extend(mark(Rect::new(x, at.y + at.h.saturating_sub(s) / 2, s, s), self.look.alpha));
+        s
     }
 
     /// This monitor's workspace dots (the accent pill slides over them: `app`
@@ -210,9 +226,9 @@ impl Show<'_> {
         whole.saturating_sub(N::WS_GAP)
     }
 
-    /// What new windows are, where that can be chosen.
+    /// What windows are on the workspace that shows, where that can be chosen.
     fn new_windows(&self, out: &mut Vec<Item>, x: u32, at: Place, text: bool) -> u32 {
-        let Some(floats) = self.model.comp.floats else { return 0 };
+        let Some(floats) = self.model.comp.floats_on(self.output) else { return 0 };
         let (icon, color, says) = if floats { (Icon::Floating, N::accent(), "floating") } else { (Icon::Columns, N::fg(), "tiling") };
         let w = self.told(out, x, at, icon, color, text.then(|| says.into()));
         out.push(panel(Rect::new(x, at.y + at.h / 2 - 3, w, 6), None, 0.0, Some(Target::NewWindows)));

@@ -492,7 +492,11 @@ impl AppState {
             Target::LauncherRow(i) => self.ask_launcher_menu(p.out, i as usize, (p.x, p.y)),
             Target::Clock if left && p.kind == Kind::Bar => self.detach_clock(p.out),
             Target::Open(part) if left => self.popup_press(part),
-            Target::NewWindows if left => self.toggle_new_windows(),
+            Target::NewWindows if left => {
+                let output = self.outs[p.out].name.clone();
+                self.toggle_new_windows(&output);
+            }
+            Target::Launcher if left => self.launcher_from(p.out),
             Target::CalPrev if left => self.cal_shift(-1),
             Target::CalNext if left => self.cal_shift(1),
             Target::Tray(i) if matches!(p.kind, Kind::Sys | Kind::Bar) => self.tray_press(i, left, p.out, p.kind, p.x, p.y),
@@ -905,7 +909,7 @@ pub(super) mod tests {
             app.step_dock(0.0);
             app.outs[0].dock.ext.as_ref().map(|t| t.target())
         };
-        let top = 1080 - crate::app::dock::THICK as i32;
+        let top = 1080 - app.dock_plan(0, 1).deep() as i32;
         assert_eq!(at(&mut app, top), Some(1.0), "ending where it begins is clear");
         for bottom in [top + 1, top, top + 1, top - 1] {
             assert_eq!(at(&mut app, bottom), Some(0.0), "{bottom}");

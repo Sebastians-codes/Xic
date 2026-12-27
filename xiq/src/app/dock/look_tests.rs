@@ -7,7 +7,7 @@ const SCREEN: (u32, u32) = (1920, 1080);
 const GREY: N::Rgba = [40, 40, 40, 255];
 
 fn plan(look: DockLook, edge: Edge, icons: impl Into<Icons>, room: u32) -> Plan {
-    Plan::new(look, edge, icons, if edge.vertical() { SCREEN.1 } else { SCREEN.0 }, room)
+    Plan::new(look, Size::default(), edge, icons, if edge.vertical() { SCREEN.1 } else { SCREEN.0 }, room)
 }
 
 fn all() -> impl Iterator<Item = (DockLook, Edge)> {
@@ -49,16 +49,16 @@ fn a_dragged_icon_lands_where_it_is_dropped() {
     for &look in DockLook::ALL {
         let p = plan(look, Edge::Bottom, icons, 0);
         let cell = p.cell() as f64;
-        let to = |k: u32, by: f64| icons.slot(look, k as usize, p.start(k) as f64 + by);
+        let to = |k: u32, by: f64| icons.slot(&p, k as usize, p.start(k) as f64 + by);
         assert_eq!([to(0, 0.0), to(0, cell), to(0, cell * 0.4)], [Some(0), Some(1), Some(0)], "{look:?}: under half a cell it stays");
         assert_eq!([to(3, -2.0 * cell), to(1, 9999.0), to(2, -9999.0)], [Some(1), Some(3), Some(0)], "{look:?}: a pinned one stays pinned");
         assert_eq!([to(4, 0.0), to(4, -10.0), to(5, -cell), to(4, 9999.0)], [None; 4], "{look:?}: on its side it is not pinned");
         assert_eq!([to(4, -cell), to(5, -2.0 * cell), to(5, -9999.0)], [Some(3), Some(3), Some(0)], "{look:?}");
         // With its middle just before the line between the parts, and on it.
-        let line = (p.start(3) + ICON + p.start(4)) as f64 / 2.0 - ICON as f64 / 2.0;
-        assert_eq!([-1.0, 0.0].map(|by| icons.slot(look, 4, line + by)), [Some(4), None], "{look:?}");
+        let line = (p.start(3) + p.side() + p.start(4)) as f64 / 2.0 - p.side() as f64 / 2.0;
+        assert_eq!([-1.0, 0.0].map(|by| icons.slot(&p, 4, line + by)), [Some(4), None], "{look:?}");
         let none = Icons { pinned: 0, open: 2 };
-        assert_eq!([none.slot(look, 0, 0.0), none.slot(look, 1, cell), none.slot(look, 1, -40.0)], [None, None, Some(0)], "{look:?}");
+        assert_eq!([none.slot(&p, 0, 0.0), none.slot(&p, 1, cell), none.slot(&p, 1, -40.0)], [None, None, Some(0)], "{look:?}");
     }
 }
 
@@ -69,7 +69,8 @@ fn what_is_only_open_is_a_part_of_its_own() {
     for (look, edge) in all() {
         let p = plan(look, edge, Icons { pinned: 2, open: 2 }, 28);
         let starts: Vec<u32> = (0..4).map(|k| p.start(k)).collect();
-        assert_eq!(starts, [0, p.cell(), 2 * p.cell() + PART, 3 * p.cell() + PART], "{look:?} {edge:?}");
+        let (cell, part) = (p.cell(), p.measures().part);
+        assert_eq!(starts, [0, cell, 2 * cell + part, 3 * cell + part], "{look:?} {edge:?}");
         let along = |r: Rect| { let r = from_edge(&p, r); (r[0], r[0] + r[2]) };
         for k in 0..4 {
             let (icon, takes) = (along(p.icon(p.start(k))), along(p.takes(k as usize)));
@@ -89,15 +90,16 @@ fn what_is_only_open_is_a_part_of_its_own() {
     }
 }
 
-/// The usual look is the one there was before there were others.
+/// At the height its measures were drawn up in.
 #[test]
-fn a_droplet_is_what_the_dock_always_was() {
-    let p = plan(DockLook::Droplet, Edge::Bottom, 3, 0);
-    assert_eq!(p.surface(), (3 * 56 + 12 + 24, 68));
-    assert_eq!([p.icon(0), p.icon(56)], [Rect::new(24, 12, 44, 44), Rect::new(80, 12, 44, 44)]);
-    assert_eq!(p.shapes(1.0, GREY), [Item::Rise { x: 12.0, bottom: 68.0 + PAST, w: 180.0, ext: 68.0 + PAST, fillet: 12.0, radius: 18.0, color: GREY }]);
-    assert_eq!(p.on_screen(SCREEN, 0), Rect::new(870, 1012, 180, 68));
-    let dot = |x: f32, color| Item::Pill { x, y: 62.0, w: 4.0, h: 4.0, color };
+fn a_droplet_is_where_its_measures_have_it() {
+    let size = Size { height: 60, ..Size::default() };
+    let p = Plan::new(DockLook::Droplet, size, Edge::Bottom, 3, SCREEN.0, 0);
+    assert_eq!(p.surface(), (3 * 56 + 12 + 24, 60));
+    assert_eq!([p.icon(0), p.icon(56)], [Rect::new(24, 8, 44, 44), Rect::new(80, 8, 44, 44)]);
+    assert_eq!(p.shapes(1.0, GREY), [Item::Rise { x: 12.0, bottom: 60.0 + PAST, w: 180.0, ext: 60.0 + PAST, fillet: 12.0, radius: 18.0, color: GREY }]);
+    assert_eq!(p.on_screen(SCREEN, 0), Rect::new(870, 1020, 180, 60));
+    let dot = |x: f32, color| Item::Pill { x, y: 54.0, w: 4.0, h: 4.0, color };
     assert_eq!(p.marks(p.icon(0), 1, true), [dot(44.0, N::accent())]);
 }
 
@@ -106,8 +108,8 @@ fn it_is_the_same_dock_at_every_edge() {
     for &look in DockLook::ALL {
         let of = |edge| {
             // (As long, so that one that takes all of its edge compares too.)
-            let p = Plan::new(look, edge, 4, 900, 28);
-            let rects = [p.icon(0), p.icon(look.cell()), p.takes(2), p.seen(0.4), p.seen(1.0)];
+            let p = Plan::new(look, Size::default(), edge, 4, 900, 28);
+            let rects = [p.icon(0), p.icon(p.cell()), p.takes(2), p.seen(0.4), p.seen(1.0)];
             (rects.map(|r| from_edge(&p, r)), p.on_screen((900, 900), 0).w.max(p.on_screen((900, 900), 0).h))
         };
         for edge in Edge::ALL {
@@ -123,7 +125,7 @@ fn the_icons_lie_on_it_or_stand_on_the_shelf() {
         let p = plan(look, edge, 4, 28);
         let on = covered(&p, 1.0, &fonts);
         for k in 0..4 {
-            let r = p.icon(k * look.cell());
+            let r = p.icon(k * p.cell());
             assert!(inside(r, p.seen(1.0)) && inside(r, p.takes(k as usize)), "{look:?} {edge:?}");
             let corners = [(r.x, r.y), (r.right() - 1, r.y), (r.x, r.bottom() - 1), (r.right() - 1, r.bottom() - 1)];
             let n = corners.into_iter().filter(|(x, y)| on(*x, *y)).count();
@@ -149,8 +151,9 @@ fn apps_with_a_piece_each_are_apart() {
 /// pointer resting on it is not left behind.
 #[test]
 fn a_dock_coming_out_keeps_the_strip_that_called_it() {
-    for (look, edge) in all() {
-        let p = plan(look, edge, 3, 28);
+    let small = Size { height: 36, ..Size::default() };
+    for ((look, edge), size) in all().flat_map(|a| [(a, Size::default()), (a, small)]) {
+        let p = Plan::new(look, size, edge, 3, 1000, 28);
         let [sx, sy, sw, sh] = p.input(0.0);
         for k in 0..=1000 {
             let [x, y, w, h] = p.input(k as f32 / 1000.0);
@@ -206,10 +209,10 @@ fn the_sides_beyond_the_screen_have_no_line() {
 fn one_as_long_as_its_edge_has_the_icons_in_the_middle() {
     let p = plan(DockLook::Full, Edge::Bottom, 3, 28);
     assert_eq!(p.surface().0, 1920, "and no room for a shadow beyond the screen");
-    assert_eq!(p.on_screen(SCREEN, 0), Rect::new(0, 1020, 1920, 60));
+    assert_eq!(p.on_screen(SCREEN, 0), Rect::new(0, 1036, 1920, 44));
     assert_eq!((p.icon(0).x + p.icon(2 * p.cell()).right()) / 2, 960);
-    let side = Plan::new(DockLook::Full, Edge::Right, 3, 1040, 28);
-    assert_eq!((side.on_screen(SCREEN, 40), side.origin(SCREEN, 40).1), (Rect::new(1860, 40, 60, 1040), 40));
+    let side = Plan::new(DockLook::Full, Size::default(), Edge::Right, 3, 1040, 28);
+    assert_eq!((side.on_screen(SCREEN, 40), side.origin(SCREEN, 40).1), (Rect::new(1876, 40, 44, 1040), 40));
 }
 
 /// As the bar that is curved, and alike at both its ends.
@@ -251,7 +254,7 @@ fn a_window_more_is_a_mark_more_up_to_three() {
 fn length_grows_with_icons() {
     for &look in DockLook::ALL.iter().filter(|l| !l.stretches()) {
         let long = |n| plan(look, Edge::Bottom, n, 0).surface().0;
-        assert_eq!(long(3) - long(2), look.cell());
+        assert_eq!(long(3) - long(2), plan(look, Edge::Bottom, 2, 0).cell());
         assert_eq!(long(0), long(1), "never nothing");
     }
 }
@@ -259,7 +262,7 @@ fn length_grows_with_icons() {
 /// `XIQ_PREVIEW=/path.ppm XIQ_EDGE=0 cargo test dock_preview -- --ignored`: all
 /// looks, one under the other, over a picture. `XIQ_EXT` is how far out they
 /// are, `XIQ_SCALE` the UI's size, `XIQ_LINE` the border's style,
-/// `XIQ_ALPHA` the background's.
+/// `XIQ_ALPHA` the background's, `XIQ_HEIGHT` its height, `XIQ_ICONS` theirs.
 #[test]
 #[ignore]
 fn dock_preview() {
@@ -273,7 +276,8 @@ fn dock_preview() {
     let mut bg = N::bar_bg();
     bg[3] = number("XIQ_ALPHA", bg[3] as f32) as u8;
     let long = 640;
-    let docks: Vec<Plan> = DockLook::ALL.iter().map(|l| Plan::new(*l, edge, Icons { pinned: 3, open: 3 }, long, 28)).collect();
+        let size = Size { height: number("XIQ_HEIGHT", 44.0) as u8, icons: number("XIQ_ICONS", 73.0) as u8, width: None };
+    let docks: Vec<Plan> = DockLook::ALL.iter().map(|l| Plan::new(*l, size, edge, Icons { pinned: 3, open: 3 }, long, 28)).collect();
     let up = |v: u32| crate::app::up(v, sc);
     // Each at its edge of a screen of its own.
     let cell = if edge.vertical() { (120, long) } else { (long, 120) };
@@ -289,14 +293,10 @@ fn dock_preview() {
         let mut items: Vec<Item> = p.line().into_iter().collect();
         for i in 0..6u32 {
             let r = p.icon(p.start(i));
-            let (windows, focused) = ([1, 2, 0, 3, 0, 0][i as usize], i == 1);
+            let (windows, focused) = ([1, 2, 0, 3, 1, 1][i as usize], i == 1);
             items.extend(p.behind(r, focused, i == 4, ext));
             let [a, b, c] = tints[i as usize];
-            let at = if i < 4 { r } else { Plan::small(r) };
-            if i >= 4 {
-                items.push(Plan::tile(r));
-            }
-            items.push(Item::Panel { rect: at, style: Style::default().bg([a, b, c, 255]).radius(10.0), tag: None });
+            items.push(Item::Panel { rect: r, style: Style::default().bg([a, b, c, 255]).radius(10.0), tag: None });
             items.extend(p.marks(r, windows, focused));
         }
         let mut cache = Cache::default();

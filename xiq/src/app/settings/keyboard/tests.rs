@@ -154,7 +154,7 @@ fn page(keyboard: State, xic: Vec<crate::services::compositor::Setting>) -> (Vec
 fn the_page_has_what_can_be_done_and_says_where_it_does_nothing() {
     let has = |hits: &[Target], act: Act| hits.contains(&act.target());
     let (hits, names) = page(state(Some("german".into())), told());
-    assert_eq!(names, ["English (US)", "Swedish", "Add a language", "Caps Lock is"]);
+    assert_eq!(names, ["English (US)", "Swedish", "Add a language", "Caps Lock is", "Super alone opens the launcher"]);
     for act in [Act::LanguageRemove(0), Act::LanguageUp(1), Act::LanguageAdd, Act::LanguageField, Act::LanguageTake(3)] {
         assert!(has(&hits, act), "{act:?}");
     }

@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use wayland_client::WEnum;
 
 use super::protocol::xic_shell_v1::{Event, LabelKind, ModeState, WindowState, WorkspaceState};
-use crate::services::compositor::{BarTitle, CardTitle, Cards, CompState, ScreenMode, Setting, Style, Window, Workspace, FLOAT, NEW_WINDOWS};
+use crate::services::compositor::opens::Opens;
+use crate::services::compositor::{BarTitle, CardTitle, Cards, CompState, ScreenMode, Setting, Style, Window, Workspace};
 
 struct Shown {
     name: String,
@@ -233,7 +234,7 @@ impl Model {
             windows: order.filter_map(|&n| window(n)).collect(),
             focused_output: self.focused_output.clone(),
             fullscreen: self.windows.values().any(|w| w.focused && w.fullscreen),
-            floats: self.settings.iter().find(|s| s.name == NEW_WINDOWS).map(|s| s.value == FLOAT),
+            opens: Opens::told(&self.settings),
         };
         state.sort();
         state

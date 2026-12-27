@@ -78,12 +78,18 @@ impl Popups {
 impl AppState {
     /// The icon in the open bar that the pointer is on.
     pub(super) fn popup_hover(&self) -> Option<Part> {
+        self.icon_hover().filter(|part| part.popup().is_some())
+    }
+
+    /// The icon under the pointer that something opens from.
+    fn icon_hover(&self) -> Option<Part> {
         let p = self.pointer.filter(|p| p.kind == Kind::Bar && p.out == self.active_out)?;
         if self.reveal_of(p.out) < 0.99 {
             return None;
         }
         match self.hit_at()?.target {
             Target::Open(part) => Some(part),
+            Target::Launcher => Some(Part::Launcher),
             _ => None,
         }
     }
@@ -216,14 +222,15 @@ impl AppState {
         if covered && !std::mem::replace(&mut self.popups.covered, covered) {
             self.unpin_popup();
         }
-        let over = self.popup_hover();
+        let over = self.icon_hover();
         let open = (self.sys_ext.target() > 0.0).then_some(self.popups.from);
+        let launcher = (self.launcher.open && self.l_out == Some(self.active_out)).then_some(Part::Launcher);
         let mut moved = self.popups.left.step(dt);
         if moved {
             self.dirty_drop(Kind::Sys);
         }
         for (part, lit) in Part::ALL.into_iter().zip(&mut self.popups.lit) {
-            lit.to((over == Some(part) || open == Some(part)) as u8 as f32);
+            lit.to([over, open, launcher].contains(&Some(part)) as u8 as f32);
             moved |= lit.step(dt);
         }
         moved

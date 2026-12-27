@@ -28,8 +28,10 @@ impl Popup {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
+    /// xic's mark: a click opens the launcher.
+    Launcher,
     Workspaces,
-    /// Whether new windows are tiled or float; a click changes it.
+    /// Whether this workspace's windows are tiled or float; a click changes it.
     NewWindows,
     /// The focused window's title (not on the notch, where the song is).
     Title,
@@ -44,7 +46,8 @@ pub enum Part {
 }
 
 impl Part {
-    pub const ALL: [Part; 11] = [
+    pub const ALL: [Part; 12] = [
+        Part::Launcher,
         Part::Workspaces,
         Part::NewWindows,
         Part::Title,
@@ -61,6 +64,7 @@ impl Part {
     /// As it is called in the file.
     pub fn key(self) -> &'static str {
         match self {
+            Part::Launcher => "launcher",
             Part::Workspaces => "workspaces",
             Part::NewWindows => "new-windows",
             Part::Title => "title",
@@ -78,6 +82,7 @@ impl Part {
     /// As it is called on the screen.
     pub fn name(self) -> &'static str {
         match self {
+            Part::Launcher => "Launcher",
             Part::Workspaces => "Workspaces",
             Part::NewWindows => "Tiling or floating",
             Part::Title => "Window title",
@@ -105,7 +110,7 @@ impl Part {
             Part::Sound => Some(Popup::Sound),
             Part::Battery => Some(Popup::Battery),
             Part::System => Some(Popup::System),
-            Part::Workspaces | Part::NewWindows | Part::Title | Part::Tray | Part::Volume | Part::Brightness => None,
+            Part::Launcher | Part::Workspaces | Part::NewWindows | Part::Title | Part::Tray | Part::Volume | Part::Brightness => None,
         }
     }
 
@@ -150,7 +155,7 @@ impl Parts {
     pub fn usual(style: u8) -> Self {
         Self(Part::ALL.map(|part| Slot {
             part,
-            side: if matches!(part, Part::Workspaces | Part::NewWindows | Part::Title) { Side::Left } else { Side::Right },
+            side: if matches!(part, Part::Launcher | Part::Workspaces | Part::NewWindows | Part::Title) { Side::Left } else { Side::Right },
             // (On the notch the tray is in the system popup.)
             shown: part != Part::Tray || style >= STYLE_FULL,
             text: part == Part::Battery,
@@ -196,7 +201,8 @@ impl Parts {
     }
 
     /// What the file says; a part it does not know of yet is after the one it
-    /// usually follows, else at its side's end, and what it says twice or of no part of ours counts for nothing.
+    /// usually follows, else at its side's end, the one that is first of all
+    /// at the start, and what it says twice or of no part of ours counts for nothing.
     pub fn from_json(kept: &serde_json::Value, style: u8) -> Option<Self> {
         let usual = Self::usual(style);
         let mut slots: Vec<Slot> = Vec::new();
@@ -217,8 +223,11 @@ impl Parts {
             if slots.iter().any(|s| s.part == new.part) {
                 continue;
             }
-            let after = i.checked_sub(1).map(|i| usual.0[i].part);
-            let at = slots.iter().position(|s| Some(s.part) == after && s.side == new.side);
+            let Some(before) = i.checked_sub(1) else {
+                slots.insert(0, new);
+                continue;
+            };
+            let at = slots.iter().position(|s| s.part == usual.0[before].part && s.side == new.side);
             slots.insert(at.map_or(slots.len(), |at| at + 1), new);
         }
         Some(Self(slots.try_into().ok()?))
@@ -236,10 +245,10 @@ mod tests {
     #[test]
     fn a_part_is_put_before_another_or_at_a_sides_end() {
         let mut p = Parts::usual(STYLE_NOTCH);
-        assert_eq!(on(&p, Side::Left), [Part::Workspaces, Part::NewWindows, Part::Title]);
+        assert_eq!(on(&p, Side::Left), [Part::Launcher, Part::Workspaces, Part::NewWindows, Part::Title]);
         p.put(Part::Battery, Side::Left, Some(Part::Workspaces));
         p.put(Part::Net, Side::Left, None);
-        assert_eq!(on(&p, Side::Left), [Part::Battery, Part::Workspaces, Part::NewWindows, Part::Title, Part::Net]);
+        assert_eq!(on(&p, Side::Left), [Part::Launcher, Part::Battery, Part::Workspaces, Part::NewWindows, Part::Title, Part::Net]);
         p.put(Part::System, Side::Right, Some(Part::Sound));
         assert_eq!(on(&p, Side::Right), [Part::Tray, Part::System, Part::Sound, Part::Volume, Part::Brightness, Part::Bluetooth]);
         let before = p;
@@ -270,7 +279,7 @@ mod tests {
             7,
         ]);
         let p = Parts::from_json(&kept, STYLE_NOTCH).unwrap();
-        assert_eq!(on(&p, Side::Left), [Part::Battery, Part::Title, Part::Workspaces, Part::NewWindows]);
+        assert_eq!(on(&p, Side::Left), [Part::Launcher, Part::Workspaces, Part::NewWindows, Part::Battery, Part::Title]);
         assert!(!p.shows(Part::Battery) && p.of(Part::Battery).text);
         assert_eq!(on(&p, Side::Right).len(), 7);
         assert_eq!(Parts::from_json(&serde_json::json!(null), STYLE_NOTCH), None, "never arranged");
@@ -284,13 +293,28 @@ mod tests {
         let mut json = kept.to_json();
         json.as_array_mut().unwrap().retain(|s| s["part"] != "new-windows");
         let p = Parts::from_json(&json, STYLE_FULL).unwrap();
-        assert_eq!(on(&p, Side::Left), [Part::Title, Part::Workspaces, Part::NewWindows]);
+        assert_eq!(on(&p, Side::Left), [Part::Launcher, Part::Title, Part::Workspaces, Part::NewWindows]);
         // The one it follows is on the other side: at its own side's end.
         kept.put(Part::Workspaces, Side::Right, None);
         let mut json = kept.to_json();
         json.as_array_mut().unwrap().retain(|s| s["part"] != "new-windows");
         let p = Parts::from_json(&json, STYLE_FULL).unwrap();
-        assert_eq!(on(&p, Side::Left), [Part::Title, Part::NewWindows]);
+        assert_eq!(on(&p, Side::Left), [Part::Launcher, Part::Title, Part::NewWindows]);
+    }
+
+    /// Also with an arrangement that was made before there was one.
+    #[test]
+    fn the_launcher_is_furthest_to_the_left_until_it_is_put_elsewhere() {
+        for style in [STYLE_NOTCH, STYLE_FULL] {
+            let mut kept = Parts::usual(style);
+            assert!(kept.shows(Part::Launcher) && on(&kept, Side::Left)[0] == Part::Launcher);
+            kept.put(Part::Net, Side::Left, Some(Part::Workspaces));
+            let mut json = kept.to_json();
+            json.as_array_mut().unwrap().retain(|s| s["part"] != "launcher");
+            assert_eq!(Parts::from_json(&json, style), Some(kept));
+            kept.change(Part::Launcher, |s| s.shown = false);
+            assert_eq!(Parts::from_json(&kept.to_json(), style), Some(kept), "nor does it come back");
+        }
     }
 
     #[test]

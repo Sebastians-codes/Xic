@@ -271,7 +271,7 @@ impl Model {
                 .collect(),
             focused_output,
             fullscreen: false,
-            floats: None,
+            opens: None,
         };
         s.sort();
         s

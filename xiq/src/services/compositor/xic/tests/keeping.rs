@@ -78,22 +78,27 @@ fn back_at_the_default_it_is_forgotten() {
 }
 
 #[test]
-fn what_new_windows_are_is_chosen_from_the_bar_and_saved() {
+fn what_a_workspaces_windows_are_is_chosen_from_its_bar_and_saved() {
     let store = Store::new("new-windows");
     let mut fake = store.start();
-    let told = |value: &str| setting("new-windows", value, "choice tile float");
-    let default = default_of("new-windows", "tile");
+    let every = setting("new-windows", "tile", "choice tile float");
+    let told = |value: &str| setting("workspace-windows", value, "text");
+    let default = default_of("workspace-windows", "auto");
+    let floats = |fake: &Fake| fake.app.model.comp.floats_on("A");
     // Nobody has told what they are: there is nothing to change.
-    fake.app.toggle_new_windows();
-    assert_eq!(fake.app.model.comp.floats, None);
-    fake.tell(&[told("tile"), default, done()]);
-    assert_eq!(fake.app.model.comp.floats, Some(false));
-    fake.app.toggle_new_windows();
-    assert_eq!(store.held(), r#"{"new-windows":"float"}"#);
-    fake.tell(&[told("float"), done()]);
-    assert_eq!(fake.app.model.comp.floats, Some(true));
-    fake.app.toggle_new_windows();
-    assert_eq!(store.held(), "{}", "tiled is the default");
+    fake.app.toggle_new_windows("A");
+    assert_eq!((floats(&fake), store.held().as_str()), (None, ""));
+    fake.tell(&[every, told("auto"), default, done()]);
+    let shows = |id: i64, active| crate::services::compositor::Workspace { id, idx: id, name: id.to_string(), output: "A".into(), active, urgent: false };
+    fake.app.model.comp.workspaces = vec![shows(1, false), shows(2, true)];
+    assert_eq!(floats(&fake), Some(false));
+    fake.app.toggle_new_windows("A");
+    assert_eq!(store.held(), r#"{"workspace-windows":"2@float"}"#);
+    fake.tell(&[told("2@float"), done()]);
+    fake.app.model.comp.workspaces = vec![shows(1, false), shows(2, true)];
+    assert_eq!(floats(&fake), Some(true));
+    fake.app.toggle_new_windows("A");
+    assert_eq!(store.held(), "{}", "tiled is what they are everywhere");
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use crate::services::compositor::opens::Opens;
 use crate::services::sys::{BtDevice, Net};
 
 fn fonts() -> FontSet {
@@ -83,7 +84,7 @@ fn a_side_shows_what_there_is_in_the_order_it_was_put_in() {
     parts.change(Part::Volume, |s| s.shown = false);
     parts.change(Part::Tray, |s| s.shown = false);
     let left = said(&bar.items(&parts, Side::Left, 2000).0);
-    assert_eq!(left[..3], ["Net", "Home", "Workspace(1"]);
+    assert_eq!(left[..4], ["Launcher", "Net", "Home", "Workspace(1"]);
     assert!(left.last().unwrap().starts_with("a window"));
     assert_eq!(said(&bar.items(&parts, Side::Right, 2000).0), ["System", "Sound", "Brightness", "Bluetooth", "Battery", "84%"]);
 }
@@ -136,14 +137,28 @@ fn what_new_windows_are_shows_where_it_can_be_chosen() {
     let told = |items: &[Item]| said(items).contains(&"NewWindows".to_string());
     assert!(!told(&left(&bar, &parts)), "the compositor does not say");
     for (floats, icon, says) in [(false, Icon::Columns, "tiling"), (true, Icon::Floating, "floating")] {
-        bar.model.comp.floats = Some(floats);
+        // The workspace that shows here is not as the others are.
+        bar.model.comp.workspaces[1].name = "2".into();
+        bar.model.comp.opens = Some(Opens { float: !floats, own: Some(vec![("2".into(), floats)]) });
         let items = left(&bar, &parts);
-        assert!(told(&items) && icons(&items) == [icon]);
+        assert!(told(&items) && icons(&items) == [Icon::MarkBehind, Icon::Mark, icon]);
         assert!(!said(&items).contains(&says.to_string()));
         parts.change(Part::NewWindows, |s| s.text = true);
         assert!(said(&left(&bar, &parts)).contains(&says.to_string()));
         parts.change(Part::NewWindows, |s| s.text = false);
     }
+}
+
+#[test]
+fn the_launchers_mark_is_first_and_lit_as_it_opens() {
+    let mut bar = laptop();
+    let parts = Parts::usual(crate::app::STYLE_FULL);
+    let (items, _) = bar.items(&parts, Side::Left, 2000);
+    assert_eq!((said(&items)[0].as_str(), icons(&items)), ("Launcher", vec![Icon::MarkBehind, Icon::Mark]));
+    bar.lit[Part::Launcher as usize] = 1.0;
+    assert_eq!(bar.items(&parts, Side::Left, 2000).0.len(), items.len() + 1);
+    // Of what has too little room it goes last.
+    assert_eq!(said(&bar.items(&parts, Side::Left, 18).0), ["Launcher"]);
 }
 
 #[test]
@@ -224,7 +239,7 @@ fn bars_preview() {
     let mut bar = laptop();
     bar.lit[Part::Net as usize] = 1.0;
     bar.lit[Part::System as usize] = 1.0;
-    bar.model.comp.floats = Some(false);
+    bar.model.comp.opens = Some(Opens::default());
     bar.pinned = Some(Part::Net);
     let mut texts = Parts::usual(STYLE_FULL);
     for part in [Part::Net, Part::Bluetooth, Part::Sound] {
@@ -238,7 +253,7 @@ fn bars_preview() {
     let fonts = fonts();
     for (i, (style, size, parts)) in rows.into_iter().enumerate() {
         bar.size = size;
-        bar.model.comp.floats = Some(i % 3 == 2);
+        bar.model.comp.opens = Some(Opens { float: i % 3 == 2, own: None });
         let mut items = bar.show(style, |s| {
             if style != STYLE_NOTCH {
                 return full::layout(s, &parts, full::Middle { clock: true, date: true, song: Some(("Artist \u{2014} Song", 1.0)) }, w).items;

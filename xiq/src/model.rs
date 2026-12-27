@@ -16,7 +16,9 @@ pub enum Target {
     Recording,
     /// A workspace dot (compositor workspace id): click focuses it.
     Workspace(i64),
-    /// Whether new windows float or are tiled: click changes it.
+    /// The bar's icon of the launcher: click opens or closes that.
+    Launcher,
+    /// Whether windows float or are tiled on this workspace: click changes it.
     NewWindows,
     /// Volume level: drag sets, click toggles mute, wheel nudges.
     Volume,

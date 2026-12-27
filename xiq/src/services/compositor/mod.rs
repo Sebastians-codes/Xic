@@ -11,6 +11,7 @@
 //! the compositor actually pushes an event.
 
 pub mod hyprland;
+pub mod opens;
 pub mod niri;
 pub mod niri_outputs;
 pub mod xic;
@@ -72,15 +73,9 @@ pub struct CompState {
     pub focused_output: String,
     /// The focused window is fullscreen, as a game is. Only xic tells.
     pub fullscreen: bool,
-    /// New windows float (else they are tiled), where that can be chosen as
-    /// the compositor runs. Only xic tells.
-    pub floats: Option<bool>,
+    /// What windows open as, where that can be chosen as the compositor runs.
+    pub opens: Option<opens::Opens>,
 }
-
-/// What xic calls that, and what it can be.
-const NEW_WINDOWS: &str = "new-windows";
-const TILE: &str = "tile";
-const FLOAT: &str = "float";
 
 impl CompState {
     /// Whether this differs from `was` in where windows lie, and in nothing
@@ -99,9 +94,25 @@ impl CompState {
             && self.title == was.title
             && self.focused_output == was.focused_output
             && self.fullscreen == was.fullscreen
-            && self.floats == was.floats
+            && self.opens == was.opens
             && self.windows.len() == was.windows.len()
             && self.windows.iter().zip(&was.windows).all(|(a, b)| but_place(a, b))
+    }
+
+    /// The name of the workspace that shows on an output.
+    fn shown_on(&self, output: &str) -> &str {
+        self.workspaces.iter().find(|w| w.active && w.output == output).map_or("", |w| &w.name)
+    }
+
+    /// Whether windows float on the workspace an output shows, where that can
+    /// be chosen.
+    pub fn floats_on(&self, output: &str) -> Option<bool> {
+        Some(self.opens.as_ref()?.floats(self.shown_on(output)))
+    }
+
+    /// The setting, and its value, that has that the other way round.
+    pub fn turned_on(&self, output: &str) -> Option<(&'static str, String)> {
+        Some(self.opens.as_ref()?.turned(self.shown_on(output)))
     }
 
     /// The workspaces shown on one output's bar, in order.
@@ -293,10 +304,6 @@ pub trait Backend {
     /// Sets `name` and saves it, to be set again on every later connection.
     fn keep_setting(&mut self, name: &str, value: &str) {
         self.set_setting(name, value);
-    }
-    /// New windows float from now on, or are tiled, now and later.
-    fn float_new_windows(&mut self, float: bool) {
-        self.keep_setting(NEW_WINDOWS, if float { FLOAT } else { TILE });
     }
     /// Forgets what was saved for `name` and puts it back to its default.
     fn forget_setting(&mut self, _name: &str) {}

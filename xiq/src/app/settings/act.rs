@@ -26,6 +26,12 @@ pub enum Act {
     DockMode(u8),
     /// Reserve the dock's space.
     DockReserve,
+    /// The launcher's icon is on the docks (140).
+    DockLauncher,
+    /// Its size (141–143). A width of 0: as its icons need.
+    DockHeight(u8),
+    DockIcons(u8),
+    DockWidth(u8),
     /// How the dock looks: index into `DockLook::ALL` (128).
     DockLook(u8),
     BarLook(u8),
@@ -249,6 +255,10 @@ impl Act {
             Act::DockMode(m) => (8, m, 0),
             Act::DockReserve => (9, 0, 0),
             Act::DockLook(l) => (128, l, 0),
+            Act::DockLauncher => (140, 0, 0),
+            Act::DockHeight(k) => (141, k, 0),
+            Act::DockIcons(k) => (142, k, 0),
+            Act::DockWidth(k) => (143, k, 0),
             Act::BarLook(l) => (10, l, 0),
             Act::Colours => (11, 0, 0),
             Act::Wallpapers => (12, 0, 0),
@@ -484,6 +494,10 @@ impl Act {
             137 => Act::LanguageTake(a),
             138 => Act::LanguageUp(a),
             139 => Act::LanguageRemove(a),
+            140 => Act::DockLauncher,
+            141 => Act::DockHeight(a),
+            142 => Act::DockIcons(a),
+            143 => Act::DockWidth(a),
             _ => return None,
         })
     }
