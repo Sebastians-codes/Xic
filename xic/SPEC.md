@@ -411,6 +411,32 @@ window in the scratchpad, where a click on it brings the window.
 - A window kept from shares is black in it in every share and screenshot, and
   its title is left out of them.
 
+## Previews beside the dock
+
+A pointer that rests on a dock icon whose app has windows, for 0.35 s, brings
+up a panel beside the dock with a small live picture of each of them, also of a
+single one, and its title over it. A minimized window's own icon has that one.
+
+- xiq draws the panel, the titles and the empty places, and says with the same
+  commit which window goes in which place (`xic_shell_v1` 15; under another
+  compositor there is no panel). xic draws the pictures right over that surface,
+  as faint as it is while it comes and goes: each window in its own shape, with
+  round corners, no larger than it is.
+- The panel stays while the pointer is on the icon or on it, and 0.35 s longer,
+  for the way between them. On another icon for 0.12 s, that one's windows take
+  their place. A press on the dock, its menu, a dock that goes away and the last
+  of the windows closing end it. A dock that hides stays while it is there.
+- A click on a window's place goes to it, and brings a minimized one back. The
+  one under the pointer has a button that closes it.
+- The windows are in the order they were opened, along the dock. The more there
+  are, the smaller they get, down to half; of more than fit then, those used
+  last are there, and how many are not.
+- While it shows, its windows draw as if they were in sight, also those of other
+  workspaces and minimized ones. Without it nothing is drawn or kept for it.
+- A window kept from shares has neither its picture nor its title in them: a
+  share or screenshot is without the whole panel while it has such a window, and
+  until xiq has drawn it anew once it has none.
+
 ## Keybindings (Mod = Super)
 
 | Keys | Action |

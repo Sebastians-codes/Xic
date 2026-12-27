@@ -135,7 +135,7 @@ impl AppState {
             // (An applet may be without the border, and sees to it itself.)
             let deco = N::chrome_deco();
             self.outs[i].bar.redecorate(deco);
-            for kind in [Kind::Carousel, Kind::Xlip, Kind::Xsboard, Kind::Settings, Kind::Dock, Kind::Notifs, Kind::Menu, Kind::Launcher] {
+            for kind in [Kind::Carousel, Kind::Xlip, Kind::Xsboard, Kind::Settings, Kind::Dock, Kind::Previews, Kind::Notifs, Kind::Menu, Kind::Launcher] {
                 self.outs[i].drop_mut(kind).surf.redecorate(deco);
             }
             if self.outs[i].bar.ready() {
@@ -177,6 +177,9 @@ impl AppState {
             }
             if self.outs[i].drop(Kind::Dock).surf.ready() {
                 self.render_dock(i, qh);
+            }
+            if self.outs[i].drop(Kind::Previews).surf.ready() {
+                self.render_previews(i, qh);
             }
             if self.outs[i].drop(Kind::Notifs).surf.ready() {
                 self.render_notes(i, qh);

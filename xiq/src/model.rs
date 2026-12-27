@@ -89,6 +89,9 @@ pub enum Target {
     WallThumb(u16),
     /// A dock icon.
     DockItem(u8),
+    /// The preview of a window of its app, and what closes that window.
+    Preview(u8),
+    PreviewClose(u8),
     /// A control on the settings panel (`settings::Act` code).
     Setting(u8, u8, u8),
     WallAuto,

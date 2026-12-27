@@ -10,6 +10,7 @@ use crate::config::{OVERVIEW_BACKDROP_EDGE, OVERVIEW_BACKDROP_LINE};
 use crate::desktop::Desktop;
 use crate::desktop::clients::Clients;
 use crate::desktop::switcher::cards::{APART, Cards, DOT, DOTS, RING};
+use crate::desktop::switching::previews::Previews;
 use crate::render::blur::{Blur, grown};
 use crate::render::scene::{self, Backdrop, Content, Element, Paint, Plane, Scene, SurfaceKey};
 use crate::server::{CardsInfo, ClientId, WindowRef};
@@ -46,13 +47,15 @@ pub(in crate::desktop) struct Shown {
     /// Room to list those that are to draw.
     wanted: Vec<WindowId>,
     kept: Kept,
+    /// Windows drawn small on the shell's own surfaces.
+    pub(in crate::desktop) previews: Previews,
     /// Buttons pressed at the cards: their release is no client's either.
     taken: Vec<u32>,
 }
 
 /// Whether the shell's titles may have one of a window hidden from shares.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
-enum Kept {
+pub(in crate::desktop) enum Kept {
     #[default]
     No,
     /// Such a window has a title now.
@@ -62,6 +65,34 @@ enum Kept {
     /// It was told, but what it drew may be from before: as many changes of
     /// its titles had been seen then.
     Since(u64),
+}
+
+impl Kept {
+    /// Such a window has a title now, or none has; the shell has changed its
+    /// titles `changes` times.
+    pub fn note(&mut self, titled: bool, changes: u64) {
+        *self = match *self {
+            _ if titled => Kept::Titled,
+            Kept::Titled => Kept::Untold,
+            Kept::Since(then) if then != changes => Kept::No,
+            kept => kept,
+        };
+    }
+
+    /// Whether the shell, told of all by now, has yet to be asked for titles
+    /// without those of hidden windows; it is then, `changes` counted so far.
+    pub fn outdated(&mut self, changes: u64) -> bool {
+        let untold = *self == Kept::Untold;
+        if untold {
+            *self = Kept::Since(changes);
+        }
+        untold
+    }
+
+    /// Whether the titles are to be kept from shares.
+    pub fn any(self) -> bool {
+        self != Kept::No
+    }
 }
 
 impl Shown {
@@ -194,37 +225,28 @@ impl Desktop {
     pub(crate) fn note_hidden_titles(&mut self, changes: u64, hidden: impl Fn(WindowRef) -> bool) {
         let carded = self.shown.peeked.iter().any(|&w| hidden(w));
         let titled = self.overview_titles_any(&hidden) || self.pin_title_any(&hidden);
-        self.shown.kept = match self.shown.kept {
-            _ if carded || titled => Kept::Titled,
-            Kept::Titled => Kept::Untold,
-            Kept::Since(then) if then != changes => Kept::No,
-            kept => kept,
-        };
+        self.shown.kept.note(carded || titled, changes);
     }
 
-    /// Whether the shell, told of all by now, has yet to be asked for titles
-    /// without those of hidden windows; it is then, `changes` counted so far.
+    /// See [`Kept::outdated`].
     pub(crate) fn titles_outdated(&mut self, changes: u64) -> bool {
-        let untold = self.shown.kept == Kept::Untold;
-        if untold {
-            self.shown.kept = Kept::Since(changes);
-        }
-        untold
+        self.shown.kept.outdated(changes)
     }
 
     /// Whether the titles are to be kept from shares.
     pub(crate) fn titles_kept(&self) -> bool {
-        self.shown.kept != Kept::No
+        self.shown.kept.any()
     }
 
-    /// Has the windows on cards, and on the panel that asks what to record,
-    /// draw though hidden, and no others.
+    /// Has the windows on cards, on the panel that asks what to record and on
+    /// the shell's own surfaces draw though hidden, and no others.
     pub(in crate::desktop) fn peek_at_cards(&mut self) {
         let mut peeked = std::mem::take(&mut self.shown.peeked);
         let cards = self.shown.cards.shown.iter().map(|c| c.window);
         let mut wanted = std::mem::take(&mut self.shown.wanted);
         wanted.clear();
-        wanted.extend(cards.chain(self.choice_windows()));
+        let previews = self.shown.previews.windows();
+        wanted.extend(cards.chain(self.choice_windows()).chain(previews));
         let clients = &mut self.clients;
         let has = |clients: &Clients, window: WindowRef| {
             wanted.iter().any(|&c| clients.of(c) == Some(window))

@@ -102,7 +102,7 @@ impl Desktop {
         found.map_or(0, |n| n.1)
     }
 
-    fn numbered(&self, number: u32) -> Option<WindowId> {
+    pub(super) fn numbered(&self, number: u32) -> Option<WindowId> {
         let found = self.numbers.iter().find(|n| n.1 == number);
         found.map(|n| n.0)
     }

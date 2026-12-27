@@ -257,6 +257,14 @@ pub trait Backend {
     /// Says that this layer surface has what is on the titlebars, and with its
     /// next commit these pieces of it.
     fn bar_pieces_on(&self, _: &WlSurface, _: &[BarPiece]) {}
+    /// Whether the compositor can draw windows small on a surface of ours.
+    fn pictures(&self) -> bool {
+        false
+    }
+    /// Has it draw these windows there, by [`Window::id`], and no others: each
+    /// in a place of x, y, width and height on the surface, in the
+    /// compositor's units, from the surface's next commit on.
+    fn show_pictures(&self, _: &WlSurface, _: &[(String, [i32; 4])]) {}
     /// Ask the compositor to focus a workspace (by [`Workspace::id`]).
     fn focus_workspace(&self, id: i64);
     /// Ask the compositor to focus a window (by [`Window::id`]).

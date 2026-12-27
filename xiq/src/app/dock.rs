@@ -64,8 +64,18 @@ impl Edge {
             Edge::Right => "Right",
         }
     }
-    fn vertical(self) -> bool {
+    pub(super) fn vertical(self) -> bool {
         matches!(self, Edge::Left | Edge::Right)
+    }
+    /// What a surface there is anchored to, and what one as long as the edge is
+    /// as well.
+    pub(super) fn anchors(self) -> (Anchor, Anchor) {
+        match self {
+            Edge::Bottom => (Anchor::Bottom, Anchor::Left | Anchor::Right),
+            Edge::Top => (Anchor::Top, Anchor::Left | Anchor::Right),
+            Edge::Left => (Anchor::Left, Anchor::Top | Anchor::Bottom),
+            Edge::Right => (Anchor::Right, Anchor::Top | Anchor::Bottom),
+        }
     }
 }
 
@@ -252,7 +262,7 @@ pub struct Entry {
 }
 
 /// How many icons these are of.
-fn count(entries: &[Entry]) -> Icons {
+pub(super) fn count(entries: &[Entry]) -> Icons {
     let pinned = entries.iter().filter(|e| e.pinned).count();
     Icons { pinned, open: entries.len() - pinned }
 }
@@ -301,12 +311,7 @@ pub struct Told {
 fn tell(layer: &wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, told: &Told, bar: u32, scale: f32) {
     let Told { plan, reserve, above } = told;
     layer.set_layer(Layer::Top);
-    let (edge, ends) = match plan.edge {
-        Edge::Bottom => (Anchor::Bottom, Anchor::Left | Anchor::Right),
-        Edge::Top => (Anchor::Top, Anchor::Left | Anchor::Right),
-        Edge::Left => (Anchor::Left, Anchor::Top | Anchor::Bottom),
-        Edge::Right => (Anchor::Right, Anchor::Top | Anchor::Bottom),
-    };
+    let (edge, ends) = plan.edge.anchors();
     let (w, h) = plan.surface();
     let (w, h) = (crate::app::up(w, scale), crate::app::up(h, scale));
     if plan.stretches() {
@@ -542,6 +547,8 @@ impl AppState {
             }
             let rect = self.dock_screen_rect(i, entries);
             let hovered = self.hover[Kind::Dock.code()] && self.pointer.is_some_and(|p| p.kind == Kind::Dock && p.out == i);
+            // (Its windows show beside it, and the pointer may be on those.)
+            let hovered = hovered || self.previews.hold(i);
             let o = &mut self.outs[i].dock;
             if hovered {
                 o.hold_until = None;
@@ -622,6 +629,7 @@ impl AppState {
     pub(super) fn dock_press(&mut self, out: usize, k: usize, left: bool) {
         let entries = self.dock_entries();
         let Some(e) = entries.get(k).cloned() else { return };
+        self.previews_done();
         if !left {
             let at = self.pointer.map_or((0.0, 0.0), |p| (p.x, p.y));
             return self.ask_dock_menu(out, e, at);

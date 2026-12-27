@@ -154,15 +154,26 @@ class User(xlip.Xlip):
     def docked(self):
         """One that is minimized has its own place at the dock's right end, which
         brings it back."""
+        middle = (SCREEN[0] + SCREEN[2]) // 2
+        # The dock is in the middle, and its icons so far from its edge.
+        row = SCREEN[3] - 34
         self.point(SCREEN[0] + 40, SCREEN[1] + 300)
         time.sleep(0.6)
         self.shot("dock")
+        self.point(middle, row)
+        time.sleep(1)
+        self.shot("previews")
+        self.point(SCREEN[0] + 40, SCREEN[1] + 300)
+        time.sleep(1)
         self.keys.click(*self.bar(SECOND, MINIMIZE))
         time.sleep(0.8)
         self.expect("it is still there", self.rest(SECOND) is None)
         self.shot("dock-minimized")
-        # The dock is in the middle, now with two in it.
-        self.keys.click((SCREEN[0] + SCREEN[2]) // 2 + 28, SCREEN[3] - 34)
+        # Now with two in it.
+        self.point(middle + 28, row)
+        time.sleep(1)
+        self.shot("preview-minimized")
+        self.keys.click(middle + 28, row)
         time.sleep(0.6)
         self.there(SECOND)
         self.session.done("a minimized window came back from its place in the dock")

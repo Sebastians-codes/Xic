@@ -8,10 +8,11 @@ use crate::backend::Event;
 use crate::desktop::grab::LEFT;
 use crate::desktop::settings::Change;
 use crate::desktop::{Options, scene};
-use crate::render::scene::{Element, Mark, Piece, Plane, Scene};
+use crate::render::scene::{Content, Element, Mark, Piece, Plane, Scene, Shown, SurfaceKey};
 use crate::rules::Set;
-use crate::server::{About, ClientId, Order, Wish};
+use crate::server::{About, ClientId, Order, Picture, Wish};
 use crate::shell::XdgId;
+use crate::surface::SurfaceId;
 
 const FLOAT: Set = Set {
     float: Some(true),
@@ -375,4 +376,38 @@ fn a_closing_windows_picture_stays_under_its_bar() {
     assert_eq!(bars.kept(client(2), rect), (rect, false));
     bars.forgotten(client(1));
     assert_eq!(bars.kept(client(1), rect), (rect, false));
+}
+
+/// Also of one minimized, which has no place in the layout.
+#[test]
+fn a_preview_beside_the_dock_is_of_a_window_without_its_bar() {
+    let mut desk = Desk::new(true);
+    let window = desk.open(1, FLOAT);
+    let key = SurfaceKey {
+        client: ClientId::made(9),
+        surface: SurfaceId::made(1),
+    };
+    let on = Content::Surface(Shown {
+        key,
+        source: Default::default(),
+        transform: Default::default(),
+        version: 1,
+        recent: Default::default(),
+    });
+    let pictures = [Picture {
+        window: desk.desktop.number_of(window),
+        at: Rect::new(0, 0, 200, 150),
+    }];
+    let shown = [(key, &pictures[..])];
+    desk.desktop.show_previews(shown.into_iter());
+    for minimized in [false, true] {
+        if minimized {
+            desk.desktop.apply(Action::Minimize(window));
+        }
+        let mut drawn = Vec::new();
+        let mut out = vec![Element::new(on, Rect::new(0, 0, 300, 200), 0)];
+        let mut contents = |_, rect: Rect, _, _: &mut Vec<Element>| drawn.push(rect.size);
+        desk.desktop.draw_previews(&mut out, &mut contents);
+        assert_eq!(drawn, [Size { w: 400, h: 300 }], "{minimized}");
+    }
 }

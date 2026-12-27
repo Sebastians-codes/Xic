@@ -339,6 +339,7 @@ impl AppState {
             self.dirty_drop(Kind::Cal);
             self.dirty_drop(Kind::Sys);
             self.dirty_dock();
+            self.dirty_previews();
             self.dirty_settings();
             self.dirty_notes();
             self.glance();
@@ -370,7 +371,7 @@ impl AppState {
             Kind::Cal => self.cal_ext.value(),
             Kind::Launcher => self.l_ext.value(),
             Kind::Sys => self.sys_ext.value(),
-            Kind::W(_) | Kind::Menu | Kind::Notifs | Kind::Wall | Kind::Carousel | Kind::Dock | Kind::Settings | Kind::Titles | Kind::Titlebars | Kind::Xlip | Kind::Xsboard => 1.0,
+            Kind::W(_) | Kind::Menu | Kind::Notifs | Kind::Wall | Kind::Carousel | Kind::Dock | Kind::Settings | Kind::Titles | Kind::Titlebars | Kind::Xlip | Kind::Xsboard | Kind::Previews => 1.0,
         } >= 0.99;
         // Before the bar has slid open too: its dot is what was aimed at.
         if left && p.kind == Kind::Bar && self.hit_at().is_some_and(|h| h.target == Target::Recording) {
@@ -419,6 +420,12 @@ impl AppState {
         if p.kind == Kind::Settings {
             if let Some(h) = self.hit_at() {
                 self.settings_pointer_press(h, p.x, p.y, left);
+            }
+            return;
+        }
+        if p.kind == Kind::Previews {
+            if let Some(h) = self.hit_at().filter(|_| left) {
+                self.preview_press(h.target);
             }
             return;
         }
@@ -521,7 +528,7 @@ impl AppState {
         }
         let target = self.hit_at().map(|h| h.target);
         let on_panel = self.pointer.is_some_and(|p| {
-            matches!(p.kind, Kind::Np | Kind::Cal | Kind::Sys | Kind::W(_) | Kind::Menu | Kind::Dock | Kind::Settings | Kind::Notifs | Kind::Xlip | Kind::Xsboard)
+            matches!(p.kind, Kind::Np | Kind::Cal | Kind::Sys | Kind::W(_) | Kind::Menu | Kind::Dock | Kind::Settings | Kind::Notifs | Kind::Xlip | Kind::Xsboard | Kind::Previews)
         });
         self.set_drop_hover_target(target.filter(|_| on_panel));
         // Hovering a launcher row selects it.

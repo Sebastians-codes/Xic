@@ -7,6 +7,8 @@ mod client;
 mod panel;
 #[path = "titles/pinned.rs"]
 mod pinned;
+#[path = "titles/previews.rs"]
+mod previews;
 #[path = "titles/shares.rs"]
 mod shares;
 

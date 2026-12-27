@@ -4,6 +4,7 @@
 
 pub mod arrange;
 mod bars;
+pub mod pictures;
 mod room;
 mod screen;
 
@@ -49,6 +50,8 @@ pub struct LayerSurface {
     pub titles: bool,
     /// It has what is on windows' titlebars, and is not shown itself.
     bars: Option<bars::Sheet>,
+    /// The windows it shows small.
+    pictures: pictures::Pictures,
     fence: Fence,
     /// It is the shell's bar or dock: what of it shows is kept clear.
     pub room: bool,
@@ -56,9 +59,9 @@ pub struct LayerSurface {
     pub told: Option<(i32, i32)>,
 }
 
-/// Whether what a titles' surface commits may have been drawn before the shell
-/// heard that its cards lost a hidden window: until it acknowledges a
-/// configure sent after that.
+/// Whether what a surface with titles commits may have been drawn before the
+/// shell heard that its cards or pictures lost a hidden window: until it
+/// acknowledges a configure sent after that.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Fence {
     No,
@@ -81,6 +84,7 @@ impl LayerSurface {
         // What was sent stays: a client may read it only after it unmapped.
         (self.acked, self.asked, self.mapped) = (false, false, false);
         self.told = None;
+        self.pictures = Default::default();
     }
 }
 
@@ -113,6 +117,7 @@ impl Cx<'_> {
             mapped: false,
             titles: false,
             bars: None,
+            pictures: Default::default(),
             fence: Fence::No,
             room: room::takes_room(namespace),
             told: None,
@@ -202,10 +207,10 @@ impl Cx<'_> {
         }
     }
 
-    /// Every surface of this client's that has the titles, likewise.
-    pub fn fence_all_titles(&mut self) -> Result<(), Fault> {
+    /// Every surface of this client's that `has` them, likewise.
+    fn fence_all(&mut self, has: impl Fn(&LayerSurface) -> bool) -> Result<(), Fault> {
         for at in 0..self.resources.layers.len() {
-            let found = self.resources.layers.get(at).filter(|l| l.titles);
+            let found = self.resources.layers.get(at).filter(|l| has(l));
             if let Some(object) = found.map(|l| l.object) {
                 self.fence_titles(object)?;
             }
@@ -255,9 +260,13 @@ impl Cx<'_> {
         if let Some(sheet) = &mut l.bars {
             sheet.committed();
         }
+        let had = l.pictures.had;
+        let pictured = l.pictures.commit() || (content != l.mapped && had);
+        let pictures = &mut self.shared.layers.pictures;
+        pictures.note(l.pictures.had, pictured, anew);
         let mut gone = None;
         let before = std::mem::replace(&mut l.current, l.pending);
-        let mut news = before != l.pending;
+        let mut news = before != l.pending || had != l.pictures.had;
         match (content, l.mapped) {
             (true, mapped) => {
                 l.mapped = true;
@@ -296,6 +305,8 @@ impl Cx<'_> {
             s.shown = false;
         }
         self.shared.layers.titles_changes += u64::from(removed.titles);
+        let had = removed.pictures.had;
+        self.shared.layers.pictures.note(had, had, true);
         self.shared.layers.went((self.client, removed.wl_surface));
         self.shared.layers.dirty = true;
         self.shared.changed = true;

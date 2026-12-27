@@ -49,12 +49,15 @@ pub const GLOBAL: &str = "xic_shell_v1";
 /// 3 on xic tells its settings, from 5 on also what each is by default, from
 /// 6 on where Alt+Tab's titles go, from 8 on where floating windows lie, from
 /// 14 on what sizes and rates each output offers, and from 15 on which windows
-/// are minimized or have titlebars.
+/// are minimized or have titlebars; it then draws windows small where it is told
+/// to.
 const VERSION: u32 = 15;
 /// xic can be asked to record.
 const RECORD_SINCE: u32 = 10;
 const CARDS_SINCE: u32 = 6;
 const TITLEBARS_SINCE: u32 = 15;
+/// It draws windows small on a surface of ours.
+const PICTURES_SINCE: u32 = 15;
 const LOCK_SINCE: u32 = 2;
 const SETTINGS_SINCE: u32 = 3;
 
@@ -315,6 +318,22 @@ impl Backend for Xic {
                 BarPart::Close => (TitlebarPart::Close, 0),
             };
             self.shell.titlebar_piece(surface, part, window, x, y, w, h);
+        }
+    }
+
+    fn pictures(&self) -> bool {
+        self.shell.version() >= PICTURES_SINCE
+    }
+
+    fn show_pictures(&self, surface: &WlSurface, windows: &[(String, [i32; 4])]) {
+        if !self.pictures() {
+            return;
+        }
+        self.shell.pictures(surface);
+        for (id, [x, y, w, h]) in windows {
+            if let Ok(number) = id.parse() {
+                self.shell.picture(surface, number, *x, *y, *w, *h);
+            }
         }
     }
 

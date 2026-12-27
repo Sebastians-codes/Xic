@@ -37,10 +37,12 @@ pub enum Kind {
     Xlip,
     /// The soundboard.
     Xsboard,
+    /// The windows of a dock icon, small beside it.
+    Previews,
 }
 
 /// Number of distinct [`Kind`]s (`Kind::code` < this; 5 bits in `sid`).
-pub const KINDS: usize = 15 + W::ALL.len();
+pub const KINDS: usize = 16 + W::ALL.len();
 
 impl Kind {
     /// Dense code: 0 = bar, then the panels, then one per widget.
@@ -62,6 +64,7 @@ impl Kind {
             Kind::Xlip => 12 + W::ALL.len(),
             Kind::Xsboard => 13 + W::ALL.len(),
             Kind::Titlebars => 14 + W::ALL.len(),
+            Kind::Previews => 15 + W::ALL.len(),
         }
     }
 
@@ -82,6 +85,7 @@ impl Kind {
             c if c == 12 + W::ALL.len() => Kind::Xlip,
             c if c == 13 + W::ALL.len() => Kind::Xsboard,
             c if c == 14 + W::ALL.len() => Kind::Titlebars,
+            c if c == 15 + W::ALL.len() => Kind::Previews,
             _ => Kind::Bar,
         }
     }
@@ -799,7 +803,8 @@ mod tests {
         assert_eq!(unsid(sid(2, Kind::Titlebars)), (2, Kind::Titlebars));
         assert_eq!(unsid(sid(1, Kind::Xlip)), (1, Kind::Xlip));
         assert_eq!(unsid(sid(1, Kind::Xsboard)), (1, Kind::Xsboard));
-        assert_eq!(Kind::Titlebars.code() + 1, KINDS);
+        assert_eq!(unsid(sid(1, Kind::Previews)), (1, Kind::Previews));
+        assert_eq!(Kind::Previews.code() + 1, KINDS);
         const { assert!(KINDS <= 32, "5 bits") };
     }
 }

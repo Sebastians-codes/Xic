@@ -85,6 +85,7 @@ pub use ipc::{
     Asked, CardsInfo, ChoiceInfo, Ipc, Label, ModesInfo, SettingInfo, Snapshot, WindowInfo,
     WorkspaceInfo,
 };
+pub use layers::pictures::Picture;
 pub use layers::{LayerSurface, Layers, Wanted};
 pub use lent::Lent;
 pub use lock::{Lock, LockRef, LockSurface};
