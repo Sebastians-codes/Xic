@@ -247,7 +247,6 @@ fn floating_width_keys_resize_around_the_middle() {
     let wide = desk.rect(window);
     assert!(wide.size.w > 600 && wide.size.h == 400);
     assert!((wide.loc.x + wide.size.w / 2 - 1300).abs() <= 1);
-    desk.act(Action::TogglePinFull);
     desk.act(Action::ConsumeOrExpel(Horizontal::Left));
     assert_eq!(desk.rect(window), wide);
 }

@@ -288,6 +288,17 @@ impl Run {
         Rect::new(at(9000) - 3000, at(4000) - 1000, at(5000), at(3000))
     }
 
+    /// Where the pointer may be: often by an edge of A.
+    fn point(&mut self) -> Point {
+        let Point { x, y } = self.rect().loc;
+        match self.rng.below(6) {
+            0 => Point { x: 1, y: 700 },
+            1 => Point { x: 2558, y: 700 },
+            2 => Point { x: 1200, y: 1 },
+            _ => Point { x, y },
+        }
+    }
+
     fn opening(&mut self, size: Size) -> Opening {
         Opening {
             float: self.rng.below(2) == 0,
@@ -343,11 +354,13 @@ impl Run {
                 on: self.rng.below(2) == 0,
             },
             2 if self.rng.below(2) == 0 => Action::PlaceFloating { window, rect },
-            2 => Action::DragFloating {
-                window,
-                rect,
-                at: self.rect().loc,
-            },
+            2 => {
+                let at = self.point();
+                match self.rng.below(3) {
+                    0 => Action::DropFloating { window, rect, at },
+                    _ => Action::DragFloating { window, rect, at },
+                }
+            }
             3 => Action::Raise(window),
             4 => Action::ToggleFloatingFocus,
             5 => Action::ClientResized {
@@ -371,7 +384,7 @@ impl Run {
             }
             10 => Action::Drop {
                 window,
-                at: rect.loc,
+                at: self.point(),
             },
             11 => Action::PutBack(window),
             12 => Action::KeepFloating(window),

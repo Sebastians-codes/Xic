@@ -54,8 +54,11 @@ impl Layout {
     /// Where a floating window lies now.
     pub(crate) fn float_rect(&self, ws: WorkspaceId, window: WindowId) -> Option<Rect> {
         let state = self.windows.get(window)?;
-        let work = self.screen_of(ws)?.work;
-        Some(state.spot?.rect(work, state.limits))
+        let screen = self.screen_of(ws)?;
+        match state.fill {
+            Some(fill) => Some(screen.filled(fill)),
+            None => Some(state.spot?.rect(screen.work, state.limits)),
+        }
     }
 
     pub(super) fn open_floating(
@@ -112,6 +115,9 @@ impl Layout {
         match on {
             true => self.lift(ws, window),
             false => {
+                if let Some(state) = self.windows.get_mut(window) {
+                    state.fill = None;
+                }
                 self.forget_carry(window);
                 let home = self.windows.get(window).and_then(|s| s.home);
                 if let Some(spot) = self.windows.get_mut(window).and_then(|s| s.spot.as_mut()) {
@@ -204,7 +210,7 @@ impl Layout {
             return;
         };
         let size = state.limits.clamp(rect.size);
-        state.spot = Some(Spot::of(Rect { size, ..rect }, work));
+        state.put(Spot::of(Rect { size, ..rect }, work));
         // It goes there at once: whoever places it says each step.
         state.slide = Default::default();
     }
@@ -231,7 +237,8 @@ impl Layout {
 
     /// The client has made itself this size.
     pub(super) fn client_resized(&mut self, window: WindowId, size: Size, answer: bool) {
-        if !self.is_floating(window) || size.w <= 0 || size.h <= 0 {
+        let own = self.is_floating(window) && !self.is_filling(window);
+        if !own || size.w <= 0 || size.h <= 0 {
             return;
         }
         let size = bounded(size);
@@ -269,7 +276,8 @@ impl Layout {
         // Put on a screen of another size, its far edges mean nothing.
         let here = self.screen_of(ws)?.work.size == spot.area;
         let lying = spot.lying(size);
-        let moves = here && lying != spot && size.w > 0 && size.h > 0;
+        let own = here && !self.is_filling(window);
+        let moves = own && lying != spot && size.w > 0 && size.h > 0;
         (moves && self.is_floating(window)).then_some(lying)
     }
 
@@ -352,7 +360,8 @@ impl Layout {
                     self.workspaces[to.0].float_focus = Some(window);
                 }
             }
-            Action::TogglePinFull | Action::ConsumeOrExpel(_) => {}
+            Action::TogglePinFull => self.toggle_filled(window),
+            Action::ConsumeOrExpel(_) => {}
             _ => return false,
         }
         true
@@ -389,8 +398,12 @@ impl Layout {
         }
     }
 
-    /// Moves a float one step; false if it is as far as it goes.
+    /// Moves a float one step; false if it is as far as it goes, as one put
+    /// against an edge is.
     fn nudge(&mut self, window: WindowId, (dx, dy): (Logical, Logical)) -> bool {
+        if self.is_filling(window) {
+            return false;
+        }
         let Some(mut rect) = self.float_rect(self.current, window) else {
             return false;
         };
@@ -408,7 +421,7 @@ impl Layout {
         rect.loc.x = step(rect.loc.x, dx * NUDGE, work.loc.x, right);
         rect.loc.y = step(rect.loc.y, dy * NUDGE, work.loc.y, bottom);
         if let Some(state) = self.windows.get_mut(window) {
-            state.spot = Some(Spot::of(rect, work));
+            state.put(Spot::of(rect, work));
         }
         rect.loc != before
     }
@@ -434,7 +447,9 @@ impl Layout {
             _ => work.right() - rect.size.w,
         };
         rect.loc.y = work.loc.y + height;
-        if let Some(state) = self.windows.get_mut(window) {
+        if let Some(state) = self.windows.get_mut(window)
+            && state.fill.is_none()
+        {
             state.spot = Some(Spot::of(rect, work));
         }
         self.move_float(window, from, to);
@@ -456,7 +471,7 @@ impl Layout {
         });
         let x = rect.loc.x + (rect.size.w - size.w) / 2;
         let loc = Point { x, y: rect.loc.y };
-        state.spot = Some(Spot::of(Rect { loc, size }, work));
+        state.put(Spot::of(Rect { loc, size }, work));
     }
 
     fn step_float_width(&mut self, window: WindowId, by: f64) {

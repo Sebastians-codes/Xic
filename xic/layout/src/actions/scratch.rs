@@ -70,7 +70,7 @@ impl Layout {
             let had = state
                 .spot
                 .map_or_else(|| first_size(work.size, work), |s| s.size);
-            state.spot = Some(Spot::centred(state.limits.clamp(had), work, work));
+            state.put(Spot::centred(state.limits.clamp(had), work, work));
             state.home = None;
             state.slide = Default::default();
         }

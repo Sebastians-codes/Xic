@@ -80,9 +80,11 @@ impl Workspace {
         matches!(self.columns.as_slice(), [only] if only.windows.len() == 1)
     }
 
-    /// Puts the column right of the focused one and focuses it.
+    /// Puts the column right of the focused one and focuses it; left of it
+    /// where the blank is there.
     pub(crate) fn insert_after_focus(&mut self, column: Column) {
-        let at = (self.focus + 1).min(self.columns.len());
+        let next = if self.view.right { 0 } else { 1 };
+        let at = (self.focus + next).min(self.columns.len());
         self.insert(at, column);
     }
 

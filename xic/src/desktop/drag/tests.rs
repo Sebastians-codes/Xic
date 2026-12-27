@@ -179,7 +179,7 @@ fn carried(desktop: &mut Desktop, x: i32) -> WindowId {
 fn mod_and_the_left_button_carry_a_tile_to_another_place() {
     let mut desktop = desktop(2);
     let tiles = windows(&desktop);
-    let window = carried(&mut desktop, tiles[0].loc.x + 2);
+    let window = carried(&mut desktop, tiles[0].loc.x + 20);
     assert_eq!(windows(&desktop).len(), 1);
     button(&mut desktop, LEFT, false);
     assert_eq!(desktop.layout().carried(), None);
@@ -224,6 +224,63 @@ fn a_carried_tile_goes_back_on_escape_and_stays_a_float_on_mod_v() {
         if !keep {
             assert_eq!(windows(&desktop), tiles);
         }
+    }
+}
+
+/// The focused window held by the left button at `to`, `Mod` up again.
+fn pulled(desktop: &mut Desktop, to: (i32, i32)) -> WindowId {
+    let (window, r) = focused(desktop);
+    send(desktop, Event::Modifiers(LOGO));
+    pointer(desktop, r.loc.x + 100, r.loc.y + 100);
+    button(desktop, LEFT, true);
+    pointer(desktop, to.0, to.1);
+    send(desktop, Event::Frame);
+    window
+}
+
+#[test]
+fn a_window_let_go_of_at_an_edge_takes_that_part_of_the_screen() {
+    let edges = [
+        ((500, 0), Rect::new(4, 4, 992, 592)),
+        ((0, 300), Rect::new(4, 4, 494, 592)),
+        ((999, 300), Rect::new(502, 4, 494, 592)),
+    ];
+    for (to, part) in edges {
+        for float in [false, true] {
+            let mut desktop = desktop(2);
+            if float {
+                desktop.apply(Action::ToggleFloating);
+            }
+            let (_, before) = focused(&desktop);
+            let window = pulled(&mut desktop, to);
+            assert_eq!(desktop.layout().drop_hint(), Some(part));
+            button(&mut desktop, LEFT, false);
+            let rests = desktop.layout().resting(window);
+            assert_eq!(rests, Some(part), "{to:?} {float}");
+            assert_eq!(desktop.layout().is_floating(window), float);
+            assert_eq!(desktop.layout().drop_hint(), None);
+            // Pulled off again a float has its own size.
+            pulled(&mut desktop, (500, 300));
+            button(&mut desktop, LEFT, false);
+            assert!(!float || rect(&desktop, window).size == before.size);
+        }
+    }
+}
+
+#[test]
+fn escape_at_an_edge_puts_nothing_there() {
+    for float in [false, true] {
+        let mut desktop = desktop(2);
+        if float {
+            desktop.apply(Action::ToggleFloating);
+        }
+        let (_, before) = focused(&desktop);
+        let window = pulled(&mut desktop, (500, 0));
+        let (code, pressed) = (key::ESC, true);
+        send(&mut desktop, Event::Key { code, pressed });
+        assert_eq!(desktop.layout().drop_hint(), None);
+        button(&mut desktop, LEFT, false);
+        assert_eq!(rect(&desktop, window).size, before.size);
     }
 }
 

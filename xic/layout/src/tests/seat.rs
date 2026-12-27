@@ -23,6 +23,7 @@ fn float(rank: usize, lying: Lying) -> Seat {
     let stand = Stand::Floating {
         rank,
         lying,
+        fill: None,
         scratched: false,
     };
     Seat {

@@ -5,6 +5,7 @@
 //! What is given back may be old or damaged, so every number is brought
 //! within bounds here.
 
+use crate::actions::Fill;
 use crate::column::{FULL, Width};
 use crate::floating::{Spot, bounded};
 use crate::geom::{Point, Size};
@@ -34,6 +35,8 @@ pub enum Stand {
         /// How many floats of its workspace lay beneath it.
         rank: usize,
         lying: Lying,
+        /// What it took of the screen, put against an edge.
+        fill: Option<Fill>,
         /// It is of the scratchpad, in sight.
         scratched: bool,
     },
@@ -147,6 +150,7 @@ impl Layout {
         Some(Stand::Floating {
             rank,
             lying: Lying::of(state.spot.as_ref()?),
+            fill: state.fill,
             scratched: state.scratched,
         })
     }

@@ -143,7 +143,7 @@ impl Layout {
         };
         let spot = self.spot_on(ws, size, to.place);
         if let Some(state) = self.windows.get_mut(window) {
-            state.spot = Some(spot);
+            state.put(spot);
         }
         self.centre_again(window, Some(size));
     }

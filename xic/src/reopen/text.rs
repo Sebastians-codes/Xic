@@ -6,12 +6,19 @@
 use std::fmt::{Display, Write};
 use std::str::SplitAsciiWhitespace;
 
-use layout::{Lying, MonitorId, Point, Size, Stand, Width};
+use layout::{Fill, Horizontal, Lying, MonitorId, Point, Size, Stand, Width};
 
 use super::{MOST_WINDOWS, Session, Window, remembers};
 
 const FIRST: &str = "xic-reopen 1";
 const LAST: &str = "end";
+/// What is said of a float: what of the screen it takes, and whose it is.
+const FILLS: [(&str, Fill); 3] = [
+    ("full", Fill::All),
+    ("left", Fill::Half(Horizontal::Left)),
+    ("right", Fill::Half(Horizontal::Right)),
+];
+const SCRATCHED: &str = "scratchpad";
 
 /// The longest text looked at.
 pub const MOST_TEXT: usize = 1 << 20;
@@ -111,13 +118,39 @@ fn write_window(window: &Window, out: &mut String) {
         Stand::Floating {
             rank,
             lying,
+            fill,
             scratched,
         } => {
-            let of = if scratched { "scratchpad" } else { "-" };
+            let of = standing(fill, scratched);
             writeln!(out, "floating {rank} {} {of}", place(lying))
         }
         Stand::Scratchpad { rank, lying } => writeln!(out, "hidden {rank} {}", place(lying)),
     };
+}
+
+/// What else there is to say of a float: `-` for nothing.
+fn standing(fill: Option<Fill>, scratched: bool) -> String {
+    let fill = fill.and_then(|fill| FILLS.iter().find(|f| f.1 == fill));
+    let words = fill.map(|f| f.0).into_iter();
+    let words: Vec<_> = words.chain(scratched.then_some(SCRATCHED)).collect();
+    match words.is_empty() {
+        true => "-".into(),
+        false => words.join(","),
+    }
+}
+
+/// Reads that: each word at most once.
+fn read_standing(words: &mut SplitAsciiWhitespace<'_>) -> Option<(Option<Fill>, bool)> {
+    let (mut fill, mut scratched) = (None, false);
+    let word = words.next()?;
+    for word in word.split(',').filter(|_| word != "-") {
+        match FILLS.iter().find(|f| f.0 == word) {
+            Some(&(_, found)) if fill.is_none() => fill = Some(found),
+            None if word == SCRATCHED && !scratched => scratched = true,
+            _ => return None,
+        }
+    }
+    Some((fill, scratched))
 }
 
 fn place(Lying { at, size, area }: Lying) -> String {
@@ -192,11 +225,16 @@ fn read_window(words: &mut SplitAsciiWhitespace<'_>) -> Option<Window> {
             pinned: flag(words, "pinned")?,
             share: share(words)?,
         },
-        "floating" => Stand::Floating {
-            rank: number(words)?,
-            lying: lying(words)?,
-            scratched: flag(words, "scratchpad")?,
-        },
+        "floating" => {
+            let (rank, lying) = (number(words)?, lying(words)?);
+            let (fill, scratched) = read_standing(words)?;
+            Stand::Floating {
+                rank,
+                lying,
+                fill,
+                scratched,
+            }
+        }
         "hidden" => Stand::Scratchpad {
             rank: number(words)?,
             lying: lying(words)?,

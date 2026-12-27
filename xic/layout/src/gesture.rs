@@ -58,24 +58,20 @@ struct Rest {
 }
 
 impl Screen<'_> {
-    /// The last view that leaves no blank space.
-    fn most_view(&self, ws: &Workspace) -> Logical {
-        (self.strip_width(ws) - self.work.size.w).max(0)
-    }
-
     /// Where a strip let go to come to `aim` rests: at a column's edge, or
     /// its middle in the centred mode, whichever is nearest.
     fn rest_near(&self, ws: &Workspace, aim: f64) -> Option<Rest> {
-        let most = self.most_view(ws);
+        let (least, most) = self.ends(ws);
         let gaps = self.config.gaps;
         let spans = self.spans(ws).zip(&ws.columns).enumerate();
         let rests = spans.flat_map(|(column, ((x, width), held))| {
             let views = if held.fullscreen {
                 [self.fullscreen_view(x); 2]
             } else if self.config.view_mode == ViewMode::Center {
-                [(x - (self.work.size.w - width) / 2).clamp(0, most); 2]
+                [(x - (self.work.size.w - width) / 2).clamp(least, most); 2]
             } else {
-                [x - gaps, x + width + gaps - self.work.size.w].map(|v| v.clamp(0, most))
+                let sides = [x - gaps, x + width + gaps - self.work.size.w];
+                sides.map(|v| v.clamp(least, most))
             };
             views.map(|view| Rest { view, column })
         });
@@ -147,9 +143,10 @@ impl Layout {
             return None;
         };
         let strip = &self.workspaces[ws.0];
-        let most = f64::from(screen.most_view(strip));
+        let (least, most) = screen.ends(strip);
+        let ends = (f64::from(least), f64::from(most));
         let limit = f64::from(screen.work.size.w) * GIVE_STRIP;
-        (held == ws).then(|| banded(at, (0.0, most), limit).round() as Logical)
+        (held == ws).then(|| banded(at, ends, limit).round() as Logical)
     }
 
     /// The monitor of the held workspaces, its height, how far they are
@@ -212,7 +209,8 @@ impl Layout {
             return;
         };
         // Past an end the band pulls back, whatever the fingers did.
-        let inside = (0.0..=f64::from(screen.most_view(ws))).contains(&at);
+        let (least, most) = screen.ends(ws);
+        let inside = (f64::from(least)..=f64::from(most)).contains(&at);
         let velocity = if inside { velocity } else { 0.0 };
         let aim = at + velocity * throw.as_secs_f64();
         let Some(rest) = screen.rest_near(ws, aim) else {

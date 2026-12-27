@@ -200,9 +200,10 @@ impl Layout {
             let visible = column_shows(&screen, ws, fullscreen);
             let arrived = view.motion.is_some() || view.offset == view.target;
             ensure(visible && arrived, "inv_focused_column_visible", detail)?;
-            let most = (screen.strip_width(ws) - screen.work.size.w).max(0);
-            // When all columns fit `most` is 0: all visible, left-aligned.
-            let tight = fullscreen || (0..=most).contains(&view.target);
+            let (least, most) = screen.ends(ws);
+            // When all columns fit these are one: all visible, against a side.
+            let empty = ws.columns.is_empty() && view.target == 0;
+            let tight = fullscreen || empty || (least..=most).contains(&view.target);
             ensure(tight, "inv_no_blank_when_fits", detail)?;
         }
         Ok(())

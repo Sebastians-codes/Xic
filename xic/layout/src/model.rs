@@ -1,6 +1,6 @@
 //! The whole layout state and the questions the shell asks it.
 
-use crate::actions::Carried;
+use crate::actions::{Carried, Dragged, Fill};
 use std::time::Duration;
 
 use crate::config::Config;
@@ -22,6 +22,9 @@ pub struct Window {
     pub(crate) limits: crate::floating::Limits,
     /// Where it floats, or floated last.
     pub(crate) spot: Option<crate::floating::Spot>,
+    /// As a float put against an edge of the screen: what it takes of it,
+    /// rather than its spot.
+    pub(crate) fill: Option<Fill>,
     /// Where in the strip it was lifted from.
     pub(crate) home: Option<crate::floating::Home>,
     /// It was floating before it went fullscreen.
@@ -59,7 +62,16 @@ pub struct Layout {
     pub(crate) spare: Vec<(WindowId, f64)>,
     /// The tile the pointer has lifted out of its strip.
     pub(crate) carried: Option<Carried>,
+    /// The float the pointer is moving.
+    pub(crate) dragged: Option<Dragged>,
     pub(crate) overview: Option<crate::overview::Overview>,
+}
+
+impl Window {
+    /// A float gets a place of its own.
+    pub(crate) fn put(&mut self, spot: crate::floating::Spot) {
+        (self.spot, self.fill) = (Some(spot), None);
+    }
 }
 
 impl Layout {
@@ -91,6 +103,7 @@ impl Layout {
             next_key: 0,
             spare: Vec::new(),
             carried: None,
+            dragged: None,
             overview: None,
         }
     }

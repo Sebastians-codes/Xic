@@ -73,7 +73,9 @@ the M2 layout spec and the default `config.rs`.
   spot are gone through one by one; where there is none, H/L go to the next
   monitor and J/K to the next workspace), Mod+Shift+H/J/K/L move it (J/K at the
   edge of the screen on to the next workspace, at the same place), Mod+R and
-  Mod+-/= change its width, and Mod+Shift+1..0 take it to a workspace.
+  Mod+-/= change its width, and Mod+Shift+1..0 take it to a workspace. Mod+F has
+  it fill the screen as a column pinned to full width does, and again gives it
+  its own place and size back.
 - A float stays in reach on its monitor; on a monitor of another size it is
   brought wholly inside.
 - Under the fullscreen window that has the focus floats are not seen, its own
@@ -273,6 +275,15 @@ the M2 layout spec and the default `config.rs`.
   terminal of whole cells does, leaves the far side put too. One that makes
   itself another size meanwhile keeps it, but for a side being dragged, which
   stays the pointer's.
+- **Let go of at an edge of a monitor** a window takes that part of it: at the
+  top all of the work area, as `Mod+F` has it, at the left or right side that
+  half; the hint shows it. A tile becomes a column of its own, full width where
+  it was, or half as wide and scrolled to lie on that side. A strip shorter
+  than the screen is then at its right side, and the next window opens in the
+  blank left of it, until the strip fills the screen again. A float stays one
+  above the strip, is told it is tiled, and keeps that part on whatever monitor
+  it goes to; pulled off again it has its own size, under the pointer. A tile
+  kept at a side still scrolls the strip there every half second.
 - An app's own title bar and borders (`xdg_toplevel.move` and `.resize`) do
   the same while the button they were pressed with is down: a move carries a
   tile or moves a float, a border resizes by that edge. The app loses the
@@ -389,7 +400,7 @@ window in the scratchpad, where a click on it brings the window.
 | Mod+Shift+, / . | move column left/right (no monitor crossing) |
 | Mod+R | cycle width preset |
 | Mod+- / Mod+= | width −10% / +10% |
-| Mod+F | pin full width (toggle) |
+| Mod+F | pin full width, or a float to fill the screen (toggle) |
 | Mod+Shift+F | fullscreen |
 | Mod+Shift+D | direct scanout of fullscreen apps off/on (on from the start) |
 | Mod+1..9, Mod+0 | focus workspace 1..10 |

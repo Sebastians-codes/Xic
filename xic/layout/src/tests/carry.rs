@@ -33,7 +33,7 @@ fn a_drop_beside_a_column_makes_one_there() {
     desk.left();
     desk.left();
     let left = desk.rect(a).loc.x;
-    drop_at(&mut desk, c, (left + 10, 500));
+    drop_at(&mut desk, c, (left + 20, 500));
     assert_eq!(desk.strip(1), [vec![c], vec![a], vec![b]]);
     assert_eq!((desk.focus(), desk.layout.carried()), (Some(c), None));
 }
@@ -91,7 +91,7 @@ fn a_dropped_column_has_the_width_it_had() {
     let [_, b] = desk.open_n();
     desk.act(Action::CyclePresetWidth);
     let width = desk.width(b);
-    drop_at(&mut desk, b, (10, 500));
+    drop_at(&mut desk, b, (20, 500));
     assert_eq!(desk.width(b), width);
 }
 
@@ -133,7 +133,7 @@ fn the_hint_is_between_columns_or_about_half_of_a_window() {
     let under = desk.rect(b);
     assert!(desk.layout.drop_hint().is_some());
     let left = desk.rect(a).loc.x;
-    carry(&mut desk, c, (left + 10, 500));
+    carry(&mut desk, c, (left + 20, 500));
     let bar = desk.layout.drop_hint().unwrap();
     assert_eq!(bar.size.w, 40);
     let middle = under.loc.x + under.size.w / 2;

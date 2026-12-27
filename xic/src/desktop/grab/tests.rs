@@ -23,6 +23,7 @@ fn tile(row: usize, rows: usize) -> Target {
         window: window(),
         rect: Rect::new(100, 100, 400, 300),
         floating: false,
+        loose: None,
         zoomed: false,
         row,
         rows,
@@ -181,7 +182,8 @@ fn the_left_button_moves_a_float_one_to_one() {
     let at = at(250, 190);
     assert_eq!(moved, Some(Action::DragFloating { window, rect, at }));
     assert_eq!(grab.release(RIGHT, T), (false, None), "another button");
-    assert_eq!(grab.release(LEFT, T), (true, None));
+    let dropped = Some(Action::DropFloating { window, rect, at });
+    assert_eq!(grab.release(LEFT, T), (true, dropped));
     assert_eq!(grab.window(), None);
 }
 
@@ -256,7 +258,49 @@ fn a_cancelled_lift_goes_back_and_a_kept_one_stays() {
     grab.frame(MONITOR);
     let moved = grab.motion(at(260, 190), MONITOR);
     assert!(matches!(moved, Some(Action::DragFloating { .. })));
-    assert_eq!(grab.cancel(), None, "a float stays where it is");
+    let stays = Some(Action::KeepFloating(window));
+    assert_eq!(grab.cancel(), stays, "a float stays where it is");
+}
+
+#[test]
+fn a_float_is_let_go_of_where_the_pointer_is_and_one_only_clicked_is_not() {
+    let mut grab = Grab::default();
+    let float = float();
+    let window = float.window;
+    grab.press(LEFT, float, at(200, 200), MONITOR, T);
+    assert_eq!(grab.release(LEFT, T), (true, None));
+    grab.press(LEFT, float, at(200, 200), MONITOR, T);
+    grab.motion(at(300, 210), MONITOR);
+    let still = grab.motion(at(2, 210), MONITOR);
+    assert_eq!(still, None, "its picture has not been taken");
+    let (rect, at) = (Rect::new(-98, 110, 400, 300), at(2, 210));
+    let dropped = Action::DropFloating { window, rect, at };
+    assert_eq!(grab.release(LEFT, T), (true, Some(dropped)));
+}
+
+#[test]
+fn a_float_dragged_from_its_edge_has_its_own_size_under_the_pointer() {
+    let mut grab = Grab::default();
+    let size = Size { w: 200, h: 100 };
+    let float = Target {
+        loose: Some(size),
+        ..float()
+    };
+    grab.press(LEFT, float, at(400, 103), MONITOR, T);
+    assert_eq!(grab.motion(at(402, 104), MONITOR), None, "not far enough");
+    // Three quarters along the top, as it was held.
+    let asked = grab.motion(at(410, 113), MONITOR);
+    let Some(Action::DragFloating { rect, .. }) = asked else {
+        panic!("{asked:?}");
+    };
+    assert_eq!(rect, Rect::new(260, 112, 200, 100));
+    grab.placed(rect);
+    grab.frame(MONITOR);
+    let asked = grab.motion(at(420, 113), MONITOR);
+    let Some(Action::DragFloating { rect, .. }) = asked else {
+        panic!("{asked:?}");
+    };
+    assert_eq!(rect.loc.x, 270);
 }
 
 #[test]

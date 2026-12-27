@@ -19,9 +19,13 @@ impl Layout {
             Stand::Floating {
                 rank,
                 lying,
+                fill,
                 scratched,
             } => {
                 self.lay(window, lying, scratched);
+                if let Some(state) = self.windows.get_mut(window) {
+                    state.fill = fill;
+                }
                 let floats = &self.workspaces[ws.0].floating;
                 let at = self.place_by_rank(floats, rank);
                 self.workspaces[ws.0].floating.insert(at, window);
