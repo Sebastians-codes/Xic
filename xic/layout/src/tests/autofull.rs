@@ -81,11 +81,18 @@ fn autofull_per_workspace() {
 }
 
 #[test]
-fn autofull_two_stacked_are_not_alone() {
+fn autofull_a_lone_stack_is_full() {
     let mut desk = Desk::new();
     let [a, b] = desk.open_n();
     desk.act(Action::ConsumeOrExpel(Horizontal::Left));
-    assert_eq!((desk.width(a), desk.width(b)), (HALF, HALF));
+    assert_eq!((desk.width(a), desk.width(b)), (WHOLE, WHOLE));
+    let c = desk.open();
+    assert_eq!([a, b, c].map(|w| desk.width(w)), [HALF; 3]);
+    desk.act(Action::CloseWindow(c));
+    assert_eq!(desk.width(a), WHOLE);
+    // One the user gave a width keeps that.
+    desk.act(Action::CyclePresetWidth);
+    assert_eq!((desk.width(a), desk.width(b)), (THIRD, THIRD));
 }
 
 #[test]

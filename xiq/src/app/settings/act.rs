@@ -57,6 +57,8 @@ pub enum Act {
     Nav(u8, u8),
     /// Another page, from a row that says where something is.
     Page(u8),
+    /// The shortcuts, or back from them (144).
+    Keys,
     /// Dragged applets snap (edges, the bar, each other).
     Snap,
     /// Frosting everywhere: off / accents / everything (contents).
@@ -259,6 +261,7 @@ impl Act {
             Act::DockHeight(k) => (141, k, 0),
             Act::DockIcons(k) => (142, k, 0),
             Act::DockWidth(k) => (143, k, 0),
+            Act::Keys => (144, 0, 0),
             Act::BarLook(l) => (10, l, 0),
             Act::Colours => (11, 0, 0),
             Act::Wallpapers => (12, 0, 0),
@@ -498,6 +501,7 @@ impl Act {
             141 => Act::DockHeight(a),
             142 => Act::DockIcons(a),
             143 => Act::DockWidth(a),
+            144 => Act::Keys,
             _ => return None,
         })
     }

@@ -49,17 +49,17 @@ const DOWN: f64 = PART_H as f64;
 fn a_part_is_dragged_within_its_side_and_to_the_other() {
     use Part::*;
     let mut app = open();
-    assert_eq!((on(&app, Side::Left), on(&app, Side::Right)), (vec![Launcher, Workspaces, NewWindows], vec![Tray, Sound, Volume, Brightness, Net, Bluetooth, Battery, System]));
-    drag(&mut app, System, (0.0, -7.0 * DOWN));
-    assert_eq!(on(&app, Side::Right), [System, Tray, Sound, Volume, Brightness, Net, Bluetooth, Battery]);
-    drag(&mut app, Tray, (0.0, 2.0 * DOWN));
-    assert_eq!(on(&app, Side::Right), [System, Sound, Volume, Tray, Brightness, Net, Bluetooth, Battery]);
+    assert_eq!((on(&app, Side::Left), on(&app, Side::Right)), (vec![Launcher, Workspaces], vec![Tray, NewWindows, Sound, Volume, Brightness, Net, Bluetooth, Battery, System]));
+    drag(&mut app, System, (0.0, -8.0 * DOWN));
+    assert_eq!(on(&app, Side::Right), [System, Tray, NewWindows, Sound, Volume, Brightness, Net, Bluetooth, Battery]);
+    drag(&mut app, Tray, (0.0, 3.0 * DOWN));
+    assert_eq!(on(&app, Side::Right), [System, NewWindows, Sound, Volume, Tray, Brightness, Net, Bluetooth, Battery]);
     let across = -((Columns::below(0).w + APART) as f64);
-    drag(&mut app, Sound, (across, -DOWN));
-    assert_eq!((on(&app, Side::Left), on(&app, Side::Right).len()), (vec![Sound, Launcher, Workspaces, NewWindows], 7));
+    drag(&mut app, Sound, (across, -2.0 * DOWN));
+    assert_eq!((on(&app, Side::Left), on(&app, Side::Right).len()), (vec![Sound, Launcher, Workspaces], 8));
     // Far below the last of a side: at its end.
     drag(&mut app, Net, (across, 50.0 * DOWN));
-    assert_eq!(on(&app, Side::Left), [Sound, Launcher, Workspaces, NewWindows, Net]);
+    assert_eq!(on(&app, Side::Left), [Sound, Launcher, Workspaces, Net]);
     app.settings_press(Act::PartsUsual.target());
     assert_eq!(app.bar_prefs.of("A").parts, None);
 }
@@ -83,7 +83,7 @@ fn a_part_is_dragged_on_a_scrolled_page_too() {
     assert_eq!(row(&app, Part::Sound).y, before.y + 2 * PART_H);
     app.settings_drag_release();
     assert_eq!(row(&app, Part::Sound).y, before.y + 2 * PART_H);
-    assert_eq!(on(&app, Side::Right)[3], Part::Sound);
+    assert_eq!(on(&app, Side::Right)[4], Part::Sound);
 }
 
 #[test]

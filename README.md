@@ -86,12 +86,12 @@ If xic fails you are back where you started it. Logs are in
 | Keys | |
 |---|---|
 | Super+Return | terminal: hyq, ghostty or foot, the first there is |
-| Super+Backspace, or the x at the left of the bar | launcher; the settings are in there too |
+| Super alone, Super+Backspace, or the x at the left of the bar | launcher; the settings are in there too |
 | Super+Q | close the window |
 | Super+H/J/K/L or arrows | move the focus |
 | Super+arrows where windows float | maximize, its own size again, left and right half |
 | Super+Shift+H/J/K/L | move the window |
-| Super+1 to 0 | go to a workspace; with Shift, take the window along |
+| Super+1 to 0 | go to a workspace; with Shift, take the column along |
 | Super+R, Super+- and Super+= | width of the column |
 | Super+F, Super+Shift+F | full width, fullscreen |
 | Super+V | float the window, or put it back |
@@ -101,7 +101,8 @@ If xic fails you are back where you started it. Logs are in
 | Super+Ctrl+L, Super+Escape | lock, power menu |
 | Ctrl+Alt+Backspace | leave xic at once |
 
-All of them are in [xic/SPEC.md](xic/SPEC.md).
+The settings show all of them: press `?` there. They are also in
+[xic/SPEC.md](xic/SPEC.md).
 
 ## In this repo
 

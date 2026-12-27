@@ -105,3 +105,49 @@ fn consume_last_window_removes_column() {
     desk.act(Action::ConsumeOrExpel(Horizontal::Left));
     assert_eq!(desk.strip(1).len(), 1);
 }
+
+#[test]
+fn move_aside_takes_the_focused_window_out_of_its_stack() {
+    for (to, strip) in [(Horizontal::Left, [1, 0]), (Horizontal::Right, [0, 1])] {
+        let mut desk = Desk::new();
+        let all: [WindowId; 2] = desk.open_n();
+        desk.act(Action::ConsumeOrExpel(Horizontal::Left));
+        desk.act(Action::MoveAside(to));
+        assert_eq!(desk.strip(1), strip.map(|i: usize| [all[i]]));
+        assert_eq!(desk.focus(), Some(all[1]));
+        assert_eq!(all.map(|w| desk.width(w)), [HALF; 2], "side by side");
+    }
+}
+
+#[test]
+fn move_aside_moves_a_lone_window_past_a_stack_and_to_the_next_monitor() {
+    let mut desk = Desk::new();
+    let [a, b, c] = desk.open_n();
+    desk.act(Action::Activate(b));
+    desk.act(Action::ConsumeOrExpel(Horizontal::Left));
+    desk.act(Action::Activate(c));
+    desk.act(Action::MoveAside(Horizontal::Left));
+    assert_eq!(desk.strip(1), [vec![c], vec![a, b]]);
+    for _ in 0..2 {
+        desk.act(Action::MoveAside(Horizontal::Right));
+    }
+    assert_eq!(
+        (desk.strip(1), desk.strip(6)),
+        (vec![vec![a, b]], vec![vec![c]])
+    );
+    assert_eq!(desk.focus(), Some(c));
+    // As a whole a stack goes with the keys that say so.
+    desk.go(1);
+    move_column(&mut desk, Horizontal::Right, true);
+    assert_eq!(desk.strip(6)[0], [a, b]);
+}
+
+#[test]
+fn move_aside_nudges_a_float() {
+    let mut desk = Desk::new();
+    let window = desk.open();
+    desk.act(Action::ToggleFloating);
+    let x = desk.rect(window).loc.x;
+    desk.act(Action::MoveAside(Horizontal::Left));
+    assert_eq!(desk.rect(window).loc.x, x - 50);
+}

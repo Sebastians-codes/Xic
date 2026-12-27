@@ -31,8 +31,7 @@ fn accepts_focus_and_move_on_letters_and_arrows() {
     for (letter, arrow, to) in [(key::H, key::LEFT, Left), (key::L, key::RIGHT, Right)] {
         for code in [letter, arrow] {
             assert_eq!(layout(code, LOGO), Some(Action::FocusColumn(to)));
-            let moved = Action::MoveColumn { to, cross: true };
-            assert_eq!(layout(code, SHIFT), Some(moved));
+            assert_eq!(layout(code, SHIFT), Some(Action::MoveAside(to)));
         }
     }
     for (letter, arrow, to) in [(key::J, key::DOWN, Down), (key::K, key::UP, Up)] {

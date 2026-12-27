@@ -30,8 +30,9 @@ the M2 layout spec and the default `config.rs`.
 - Gaps 8, default column width ½, presets ⅓ · ½ · ⅔ · full (`Mod+R` cycles),
   `Mod+-` / `Mod+=` change width by 10%.
 - **Auto-full (replaces `autofull.py`):**
-  - A workspace with exactly one tiled window shows it full width.
-  - When a second window opens, windows that were full only because they were
+  - A workspace with a single column shows it full width, one window or a
+    stack of them.
+  - When a second column comes, windows that were full only because theirs was
     alone go back to the default width **in the same layout step as the new
     window appears**: no scroll-then-jump, so the old "prepare" hack is gone.
   - Widths the user set themselves are left alone.
@@ -84,10 +85,16 @@ the M2 layout spec and the default `config.rs`.
   the others and `new-windows` then do not reach. xiq has the one on its
   settings' Windows page, and an icon on each bar that turns the workspace it
   shows; Mod+V changes a single window as ever.
-- A workspace that turns from floats to tiles has its floats tiled, in the
-  order they were opened, but for those that float by themselves or by a rule
-  and the scratchpad's. The other way what is open stays a tile until it is
-  dragged or placed with an arrow, which has it float.
+- A workspace that turns from tiles to floats has its tiles float where they
+  lie and as large. One the strip had scrolled out of sight comes in to the
+  side it was at, beneath the others; one pinned to full width stays maximized;
+  one that covers the screen floats once it stops, one minimized as it comes
+  back.
+- One that turns from floats to tiles has its floats tiled: those that were
+  tiles go back beside the neighbours and at the width they had, the others
+  follow in the order they were opened.
+- Neither reaches those a rule or their own kind (dialogs, a fixed size) makes
+  the other, nor the scratchpad's.
 - On a workspace of floats Mod and an arrow place the focused window, which
   stays a float: ↑ on all of the work area, ←/→ on that half of it, ↓ where it
   lay before. Mod+H/J/K/L go among the windows there as ever, and so do the
@@ -327,9 +334,9 @@ the M2 layout spec and the default `config.rs`.
   on whichever monitor, in a column as wide as the one it left. Mod+V during
   the drag keeps it floating instead. At a monitor's left or right side the
   strip shows one column more every half second.
-- Where windows float (see Floating windows) a tile is not carried: it comes
-  loose at the size it has as a float, maximized or not, and is one from then
-  on. Esc puts it back as it was.
+- Where windows float (see Floating windows) a tile, as one put back with Mod+V,
+  is not carried: it comes loose at the size it has as a float, maximized or
+  not, and is one from then on. Esc puts it back as it was.
 - **Borders:** beside a window, up to 8 px from it, the pointer has the shape
   that resizes, and the left button drags the side it is by there, or both by a
   corner. Between two windows the nearer has it; a float has its own over what
@@ -464,11 +471,14 @@ single one, and its title over it. A minimized window's own icon has that one.
 
 ## Keybindings (Mod = Super)
 
+`shortcuts.txt` has them in a few plain words, for the page of them in xiq's
+settings; a test holds it against what the keys do.
+
 | Keys | Action |
 |---|---|
 | Mod+Return | terminal (hyq; ghostty, then foot, where it does not start) |
 | Mod+BackSpace | `xiq launcher toggle` |
-| Mod alone (`super-launcher`, off as shipped) | the same, once it is let go of within half a second with nothing else pressed |
+| Mod alone (`super-launcher`, on as shipped) | the same, once it is let go of within half a second with nothing else pressed |
 | Mod+W / Mod+Shift+W | `xiq wallpaper next` / `picker` |
 | Mod+Space | next keyboard layout |
 | Alt+Tab / Alt+Shift+Tab | to the window used last; with Alt held, further along all windows of every workspace and monitor, most recently used first / back |
@@ -490,10 +500,10 @@ single one, and its title over it. A minimized window's own icon has that one.
 | Mod+H/L, Mod+←/→ | focus column left/right, crossing to the next monitor at the strip's end |
 | Mod+J/K, Mod+↓/↑ | focus window down/up in the column, then the next/previous workspace, past the last/first one the monitor below/above |
 | Mod+↑/↓, Mod+←/→ where windows float | maximize the focused float / its own size again, put it on the left/right half |
-| Mod+Shift+H/L | move column left/right, crossing monitors at the edge |
+| Mod+Shift+H/L, Mod+Shift+←/→ | move the focused window left/right: out of a stack into a column of its own, else past the next column, crossing monitors at the edge |
 | Mod+Alt+H/L | consume into / expel from the neighbouring column |
 | Mod+Shift+J/K, Mod+Shift+↓/↑ | move window down/up in its column, then alone to the next/previous workspace or monitor, the focus with it |
-| Mod+Shift+, / . | move column left/right (no monitor crossing) |
+| Mod+Shift+, / . | move column left/right, a stack as a whole (no monitor crossing) |
 | Mod+R | cycle width preset |
 | Mod+- / Mod+= | width −10% / +10% |
 | Mod+F | pin full width, or a float to fill the screen (toggle) |

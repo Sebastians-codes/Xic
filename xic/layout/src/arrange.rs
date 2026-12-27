@@ -92,8 +92,7 @@ pub(crate) fn joined(
     window: WindowId,
 ) -> Option<Rect> {
     let column = ws.columns.get(index)?;
-    // With two windows it is not alone on its workspace.
-    let width = screen.column_width(column, false);
+    let width = screen.column_width(column, ws.is_alone());
     let (x, _) = screen.spans(ws).nth(index)?;
     let left = screen.work.loc.x + x - ws.view.offset;
     let (above, below) = column.windows.split_at_checked(row)?;

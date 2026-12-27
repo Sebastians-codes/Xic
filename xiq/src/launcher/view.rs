@@ -12,7 +12,7 @@
 //! accent colour, there's a real text cursor, and a long query scrolls to
 //! keep its end visible.
 
-use super::{Action, Launcher, Mode, Row};
+use super::{Launcher, Mode, Row};
 use crate::app::stand::{Apps, Panels, Place, Stand, Which};
 use crate::app::Hit;
 use crate::config as N;
@@ -296,12 +296,12 @@ pub fn items(
 
 /// A row's icon in `at`.
 fn picture(out: &mut Vec<Item>, row: &Row, at: Rect, icon: &mut impl FnMut(&str) -> Option<crate::launcher::icons::Pixels>) {
-    if let Action::Xiq(i) = row.action {
+    if let Some(drawn) = row.action.symbol() {
         // On a tile, as strong as the logos around it.
         let symbol = at.w * SYMBOL / ICON;
         let inset = (at.w - symbol) / 2;
         out.push(Item::Panel { rect: at, style: Style::default().bg(N::accent()).radius(at.w as f32 * 6.0 / ICON as f32), tag: None });
-        out.push(Item::Icon { rect: Rect::new(at.x + inset, at.y + inset, symbol, symbol), icon: N::ACTIONS[i].icon, color: N::on_accent() });
+        out.push(Item::Icon { rect: Rect::new(at.x + inset, at.y + inset, symbol, symbol), icon: drawn, color: N::on_accent() });
     } else if let Some(px) = icon(&row.icon) {
         out.push(Item::Image { rect: at, radius: 0.0, px });
     }
@@ -368,7 +368,7 @@ pub fn draw_content(b: &mut Buf, items: &[Item], seen: Rect, clip: Rect, fonts: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launcher::Row;
+    use crate::launcher::{Action, Row};
 
     fn fonts() -> FontSet {
         let p = || crate::ui::render::font::Painter::new(crate::config::MONO_FONTS[0]).unwrap();
@@ -458,22 +458,23 @@ mod tests {
         let f = fonts();
         let g = Geom::for_screen(SCREEN, &Panels::default());
         let mut l = launcher(0);
-        l.rows = (0..N::ACTIONS.len())
-            .map(|i| Row { title: "x".into(), sub: "sub".into(), icon: String::new(), hl: Vec::new(), action: Action::Xiq(i) })
-            .collect();
-        let a = Anim { ext: 1.0, body_h: g.body_h(&l), sel: 0.0 };
-        let (out, hits) = items(&g, &l, &a, &f, |_| None);
-        let icons: Vec<_> = out
-            .iter()
-            .filter_map(|i| match i {
-                Item::Icon { rect, icon, .. } => Some((*rect, *icon)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(icons.len(), N::ACTIONS.len());
-        for (k, ((r, icon), hit)) in icons.iter().zip(&hits).enumerate() {
-            assert!(Rect::intersect(*r, hit.area) == *r, "{r:?} is not in its row");
-            assert!(icons[..k].iter().all(|i| i.1 != *icon), "{icon:?} stands for two");
+        for actions in [(0..N::ACTIONS.len()).map(Action::Xiq).collect::<Vec<_>>(), (0..N::POWER.len()).map(Action::Power).collect()] {
+            let count = actions.len();
+            l.rows = actions.into_iter().map(|action| Row { title: "x".into(), sub: "sub".into(), icon: String::new(), hl: Vec::new(), action }).collect();
+            let a = Anim { ext: 1.0, body_h: g.body_h(&l), sel: 0.0 };
+            let (out, hits) = items(&g, &l, &a, &f, |_| None);
+            let icons: Vec<_> = out
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Icon { rect, icon, .. } => Some((*rect, *icon)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(icons.len(), count);
+            for (k, ((r, icon), hit)) in icons.iter().zip(&hits).enumerate() {
+                assert!(Rect::intersect(*r, hit.area) == *r, "{r:?} is not in its row");
+                assert!(icons[..k].iter().all(|i| i.1 != *icon), "{icon:?} stands for two");
+            }
         }
     }
 
@@ -496,8 +497,11 @@ mod tests {
                 let g = Geom::for_screen((w, h), &p);
                 let mut l = launcher(0);
                 l.rows = (0..60)
-                    .map(|i| (i % N::ACTIONS.len(), &N::ACTIONS[i % N::ACTIONS.len()]))
-                    .map(|(i, a)| Row { title: a.name.into(), sub: a.sub.into(), icon: String::new(), hl: Vec::new(), action: Action::Xiq(i) })
+                    .map(|i| match i % (N::POWER.len() + N::ACTIONS.len()) {
+                        i if i < N::POWER.len() => (Action::Power(i), N::POWER[i].name, N::POWER[i].sub),
+                        i => (Action::Xiq(i - N::POWER.len()), N::ACTIONS[i - N::POWER.len()].name, N::ACTIONS[i - N::POWER.len()].sub),
+                    })
+                    .map(|(action, title, sub)| Row { title: title.into(), sub: sub.into(), icon: String::new(), hl: Vec::new(), action })
                     .collect();
                 g.fit(&mut l);
                 l.sel = 1;

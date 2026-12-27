@@ -118,10 +118,19 @@ pub fn layout(v: &View, hover: Option<Target>, fonts: &FontSet, anim: &SetAnim, 
     items.push(Item::Panel { rect: out, style: Style::default().bg(bg).radius(16.0), tag: None });
     items.push(Item::Icon { rect: Rect::new(out.x + 10, out.y + 10, 12, 12), icon: Icon::Cross, color: N::fg() });
     hits.push(Hit { area: out, track: out, target: t });
+    let mut free = out.x - 14;
+    if let Some(keys) = keys_page(v.compositor()) {
+        let (r, t) = (Rect { x: out.x - 8 - out.w, ..out }, Act::Keys.target());
+        let bg = if hover == Some(t) || shown == keys { N::sel_tint() } else { N::hover_tint() };
+        items.push(Item::Panel { rect: r, style: Style::default().bg(bg).radius(16.0), tag: None });
+        items.push(rows::text(fonts, r, "?", N::fg(), 16.0, 0.0, HAlign::Center));
+        hits.push(Hit { area: r, track: r, target: t });
+        free = r.x - 14;
+    }
     if shown != PAGE_FOUND && PAGES[shown as usize].of_one && v.mons.len() > 1 {
         let names: Vec<&str> = v.mons.iter().map(|m| m.called.as_str()).collect();
         let mut c = Ctx::new(v, shown, hover, (fonts, anim), Rect::new(SIDE_W, 0, W - SIDE_W, h), 0);
-        (c.x1, c.items) = (out.x - 14, Vec::new());
+        (c.x1, c.items) = (free, Vec::new());
         // (Where it is drawn on the row is the page's own idea of one.)
         let y = (PAD + TITLE_H - 14) as i32 / 2 + PAD as i32 / 2 - ROW_I / 2;
         c.choice(y, &names, Some(v.sel), &|k| Act::Tab(k as u8));

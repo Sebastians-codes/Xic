@@ -39,7 +39,8 @@ fn with(desktop: &mut Desktop, between: &[Event], ms: u64) -> bool {
 }
 
 #[test]
-fn accepts_super_alone_where_that_was_chosen() {
+fn accepts_super_alone_unless_it_was_turned_off() {
+    assert!(with(&mut Desktop::new(Options::default()), &[], 100));
     assert!(with(&mut desktop(true), &[], 100));
     assert!(!with(&mut desktop(false), &[], 100));
     // The hand rests on the mouse meanwhile.

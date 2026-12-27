@@ -97,6 +97,7 @@ impl Desktop {
                 let moves = matches!(
                     action,
                     Action::MoveColumn { .. }
+                        | Action::MoveAside(_)
                         | Action::MoveWindow(_)
                         | Action::ConsumeOrExpel(_)
                         | Action::FillFloating { .. }

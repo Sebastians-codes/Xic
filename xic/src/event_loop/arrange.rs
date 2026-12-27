@@ -216,7 +216,7 @@ impl EventLoop {
         if self.server.take_pictured() {
             self.desktop.show_previews(self.server.pictures());
         }
-        self.desktop.tile_turned();
+        self.desktop.turn_windows();
         self.desktop.take_orders(&mut self.orders);
         news |= !self.orders.is_empty();
         for order in self.orders.drain(..) {

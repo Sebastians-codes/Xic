@@ -26,6 +26,7 @@ mod scratch;
 mod seat;
 mod snap;
 mod snapshot;
+mod turn;
 mod view;
 mod widths;
 mod workspaces;

@@ -60,14 +60,25 @@ pub enum Action {
     Nothing,
 }
 
+impl Action {
+    /// What is drawn beside it where it has no logo.
+    pub fn symbol(&self) -> Option<crate::ui::render::path::Icon> {
+        match *self {
+            Action::Xiq(i) => Some(C::ACTIONS[i].icon),
+            Action::Power(i) => Some(C::POWER[i].icon),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub title: String,
     pub sub: String,
     /// Icon name (theme name or absolute path). Only apps and windows have
-    /// one — their own logo. xiq's own things have a symbol it draws
-    /// (`XiqAction::icon`); the other rows (power, calculator, search, run,
-    /// files) stay text-only rather than borrow generic theme icons.
+    /// one — their own logo. xiq's own things and those of the session have a
+    /// symbol it draws (`Action::symbol`); the other rows (calculator, search,
+    /// run, files) stay text-only rather than borrow generic theme icons.
     pub icon: String,
     /// Char positions in `title` the query matched (highlighted).
     pub hl: Vec<usize>,

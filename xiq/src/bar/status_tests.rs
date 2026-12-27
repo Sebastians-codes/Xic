@@ -133,18 +133,21 @@ fn with_less_room_what_tells_least_goes_first() {
 fn what_new_windows_are_shows_where_it_can_be_chosen() {
     let mut bar = laptop();
     let mut parts = Parts::usual(crate::app::STYLE_FULL);
-    let left = |bar: &Bar, parts: &Parts| bar.items(parts, Side::Left, 2000).0;
+    let right = |bar: &Bar, parts: &Parts| bar.items(parts, Side::Right, 2000).0;
     let told = |items: &[Item]| said(items).contains(&"NewWindows".to_string());
-    assert!(!told(&left(&bar, &parts)), "the compositor does not say");
+    assert!(!told(&right(&bar, &parts)), "the compositor does not say");
     for (floats, icon, says) in [(false, Icon::Columns, "tiling"), (true, Icon::Floating, "floating")] {
         // The workspace that shows here is not as the others are.
         bar.model.comp.workspaces[1].name = "2".into();
         bar.model.comp.opens = Some(Opens { float: !floats, own: Some(vec![("2".into(), floats)]) });
-        let items = left(&bar, &parts);
-        assert!(told(&items) && icons(&items) == [Icon::MarkBehind, Icon::Mark, icon]);
+        let items = right(&bar, &parts);
+        assert!(told(&items) && icons(&items).contains(&icon));
+        let names = said(&items);
+        let at = |name: &str| names.iter().position(|n| n == name);
+        assert_eq!(at("NewWindows").map(|k| k + 1), at("Sound"), "{names:?}");
         assert!(!said(&items).contains(&says.to_string()));
         parts.change(Part::NewWindows, |s| s.text = true);
-        assert!(said(&left(&bar, &parts)).contains(&says.to_string()));
+        assert!(said(&right(&bar, &parts)).contains(&says.to_string()));
         parts.change(Part::NewWindows, |s| s.text = false);
     }
 }

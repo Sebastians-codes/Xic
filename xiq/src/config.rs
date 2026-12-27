@@ -180,6 +180,7 @@ pub struct PowerAction {
     /// What it is of the session: on xic, asked of the compositor in place of
     /// a command.
     pub session: Option<SessionAct>,
+    pub icon: Icon,
 }
 
 pub const POWER: [PowerAction; 5] = [
@@ -190,6 +191,7 @@ pub const POWER: [PowerAction; 5] = [
         niri: "$HOME/.config/niri/lock.py",
         hyprland: "$HOME/.config/hypr/lock.sh",
         session: Some(SessionAct::Lock),
+        icon: Icon::Lock,
     },
     PowerAction {
         name: "Logout",
@@ -198,6 +200,7 @@ pub const POWER: [PowerAction; 5] = [
         niri: "niri msg action quit --skip-confirmation",
         hyprland: "hyprctl dispatch 'hl.dsp.exit()'",
         session: Some(SessionAct::Quit),
+        icon: Icon::LogOut,
     },
     PowerAction {
         name: "Suspend",
@@ -206,6 +209,7 @@ pub const POWER: [PowerAction; 5] = [
         niri: "systemctl suspend",
         hyprland: "systemctl suspend",
         session: None,
+        icon: Icon::Moon,
     },
     PowerAction {
         name: "Reboot",
@@ -214,6 +218,7 @@ pub const POWER: [PowerAction; 5] = [
         niri: "systemctl reboot",
         hyprland: "systemctl reboot",
         session: None,
+        icon: Icon::Restart,
     },
     PowerAction {
         name: "Shutdown",
@@ -222,6 +227,7 @@ pub const POWER: [PowerAction; 5] = [
         niri: "systemctl poweroff",
         hyprland: "systemctl poweroff",
         session: None,
+        icon: Icon::Power,
     },
 ];
 

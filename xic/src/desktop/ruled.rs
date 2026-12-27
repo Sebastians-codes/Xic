@@ -27,9 +27,8 @@ impl Desktop {
         let set = about.set;
         self.clients.bars.rule(window, set.titlebar);
         self.clients.bars.owns(window, about.own_bar);
-        self.clients
-            .opens
-            .by_itself(window, set.floats(about.dialog));
+        let floats = set.floats(about.dialog).then_some(true);
+        self.clients.opens.by_itself(window, floats.or(set.float));
         let fullscreen = set.fullscreen.unwrap_or(fullscreen);
         let returned = self.come_back(window, &about);
         if !returned {
@@ -87,8 +86,8 @@ impl Desktop {
             place: set.place,
             on: dest(&set),
         };
-        if let Some(float) = to.float {
-            self.clients.opens.by_itself(client, float);
+        if to.float.is_some() {
+            self.clients.opens.by_itself(client, to.float);
         }
         self.apply(Action::Change { window, to });
         if let Some(on) = set.fullscreen {

@@ -254,6 +254,13 @@ for a person, on which page and under which heading; one that is missing there i
 on the Advanced page under xic's name, so a newer xic loses nothing. The control
 comes from the shape that xic tells.
 
+The Shortcuts page (`settings/shortcuts.rs`) has every key there is, in two
+columns of small cards that it draws itself. `?` goes there and back, as does the
+button beside the cross. The list is xic's (`../xic/shortcuts.txt`), held against
+xic's keys by a test there; the keys that the user chose are said as xic tells
+them, one whose purpose is switched off is not there, and the soundboard's keys
+come from it. On niri `?` shows its own page of binds.
+
 The Keyboard page (`settings/keyboard.rs`) has xic's `keyboard-layouts` as a
 list of languages by the names people know, from xkeyboard-config's `evdev.lst`,
 which is read as the panel opens and let go of as it closes. xic makes the
