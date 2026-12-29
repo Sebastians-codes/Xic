@@ -59,22 +59,45 @@ const fn bands(db: [f32; BANDS], q: f32, ends: f32) -> Bands {
 /// Changes nothing.
 pub const FLAT: Bands = bands([0.0; BANDS], 1.0, 0.7);
 
-/// (Wide bands make one smooth line.)
-const fn smooth(db: [f32; BANDS]) -> Bands {
-    bands(db, 0.6, 0.6)
+/// Bands of (Hz, dB, Q).
+const fn each(of: [(f32, f32, f32); BANDS]) -> Bands {
+    let mut all = FLAT;
+    let mut i = 0;
+    while i < BANDS {
+        (all[i].hz, all[i].db, all[i].q) = of[i];
+        i += 1;
+    }
+    all
 }
 
-/// Those that come with xiq. The user's choice is remembered by the number: it
-/// stays the same.
-const BUILT_IN: [(u32, &str, Bands); 8] = [
-    (1, "Bass", smooth([6.5, 4.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0])),
-    (2, "Warm", smooth([3.5, 2.0, 0.0, 0.0, -0.5, -0.5, -2.0, -3.5])),
-    (3, "Smile", smooth([5.5, 2.0, -0.5, -1.0, -1.5, -1.0, 2.5, 5.0])),
-    (4, "Bright", smooth([-1.0, -0.5, 0.0, 0.0, 0.0, 0.0, 2.5, 5.5])),
-    (5, "Voice", smooth([-7.0, -2.0, 0.0, 0.0, 1.5, 2.5, 1.0, -1.0])),
-    (6, "Footsteps", smooth([-6.5, -3.0, 0.0, 0.0, 0.5, 3.5, 3.0, 0.0])),
-    (7, "Soft", smooth([1.0, 0.5, 0.0, 0.0, 0.0, -1.5, -2.5, -2.5])),
-    (8, "Laptop", smooth([-9.0, 2.0, 2.0, -1.0, -0.5, 1.0, 0.5, -0.5])),
+/// Those that come with xiq, each by published numbers. The user's choice is
+/// remembered by the number of the curve: it stays the same, and none is used
+/// again (1 to 8 were).
+///
+/// "Harman" is what most listeners in Harman's tests of headphones had added to
+/// a neutral one: 6.4 dB below 105 Hz, and 1.4 dB less above 2.5 kHz. "Low
+/// volume" gives back what the ear loses at 60 phon of what was mixed at 80, by
+/// the equal loudness contours of ISO 226. The others are the presets of
+/// iTunes ("Vocals" its Vocal Booster, "Speech" its Spoken Word). Eight bands
+/// were fitted to its ten sliders, and are within 0.01 dB of each: that is what
+/// the crooked numbers are for.
+const BUILT_IN: [(u32, &str, Bands); 16] = [
+    (11, "Harman", each([(105.0, 6.4, 0.7), (160.0, 0.0, 1.0), (320.0, 0.0, 1.0), (640.0, 0.0, 1.0), (1300.0, 0.0, 1.0), (1900.0, 0.0, 1.0), (5000.0, 0.0, 1.0), (2500.0, -1.4, 0.7)])),
+    (12, "Low volume", each([(62.666, 11.791, 0.418), (107.4, 1.807, 0.367), (243.17, 0.84, 0.549), (769.27, -0.252, 1.399), (1388.6, -0.298, 2.941), (1971.1, -0.441, 1.15), (5140.6, -0.85, 0.73), (11937.0, 6.03, 0.67)])),
+    (13, "Bass boost", each([(51.101, 5.026, 0.713), (95.512, 3.139, 0.51), (261.01, 0.976, 0.713), (529.29, 0.552, 0.823), (861.01, -0.532, 1.107), (2126.3, -0.021, 0.985), (5142.3, -0.001, 0.794), (9997.5, 0.0, 0.805)])),
+    (14, "Less bass", each([(51.101, -5.026, 0.713), (95.512, -3.139, 0.51), (261.01, -0.976, 0.713), (529.29, -0.552, 0.823), (861.01, 0.532, 1.107), (2126.3, 0.021, 0.985), (5142.3, 0.001, 0.794), (9997.5, 0.0, 0.805)])),
+    (15, "Treble boost", each([(80.065, 0.0, 0.806), (153.82, -0.005, 0.723), (322.66, -0.059, 0.864), (574.44, -0.524, 1.228), (1132.2, 0.717, 0.627), (2420.4, 1.182, 0.618), (5623.7, 2.636, 0.535), (9606.4, 5.437, 0.626)])),
+    (16, "Less treble", each([(80.067, 0.0, 0.806), (153.82, 0.005, 0.723), (322.66, 0.059, 0.864), (574.44, 0.524, 1.228), (1132.2, -0.717, 0.627), (2420.4, -1.182, 0.618), (5623.7, -2.636, 0.535), (9606.4, -5.437, 0.626)])),
+    (17, "Vocals", each([(76.139, -0.728, 1.642), (128.25, -4.296, 0.6), (222.41, 1.645, 1.427), (407.84, 3.203, 0.746), (1117.9, 2.682, 0.583), (2456.1, 1.085, 0.81), (4353.4, 0.282, 1.065), (9935.0, -1.566, 0.745)])),
+    (18, "Speech", each([(47.705, -3.293, 1.01), (87.901, -0.542, 1.059), (439.32, 1.537, 1.818), (648.53, 1.656, 1.369), (1008.8, 1.888, 0.997), (1854.2, 2.394, 0.665), (4474.7, 3.116, 0.479), (10752.0, -0.35, 1.584)])),
+    (19, "Rock", each([(54.864, 4.751, 0.675), (99.606, 2.776, 0.538), (257.85, 0.772, 0.88), (481.92, -0.99, 0.731), (1094.1, -1.011, 1.033), (3556.9, 0.843, 0.891), (6013.8, 1.985, 0.607), (9265.1, 4.468, 0.626)])),
+    (20, "Pop", each([(87.72, -1.73, 0.505), (216.27, 0.512, 1.32), (412.42, 2.059, 0.924), (649.22, 1.738, 0.685), (1172.4, 2.393, 0.894), (2277.9, 0.55, 1.09), (5623.0, -0.561, 0.623), (8510.4, -1.519, 0.622)])),
+    (21, "Hip-Hop", each([(88.505, 4.921, 0.794), (183.94, 1.087, 1.879), (267.89, 3.126, 1.356), (468.27, -1.547, 1.333), (1085.3, -1.662, 1.004), (2012.9, 3.096, 0.922), (4845.4, -1.736, 0.487), (5448.7, 3.173, 0.906)])),
+    (22, "Electronic", each([(96.055, 4.191, 0.79), (201.44, 0.72, 0.882), (400.18, -1.095, 1.318), (547.27, -2.459, 1.412), (971.03, 2.885, 1.119), (3060.8, 0.364, 1.714), (6822.5, 1.709, 1.097), (7918.8, 4.795, 0.668)])),
+    (23, "Dance", each([(77.275, 2.024, 1.507), (103.9, 6.644, 0.712), (238.35, -2.767, 1.146), (688.34, 1.516, 0.636), (1774.1, 3.261, 0.673), (3943.2, 2.569, 0.59), (8475.2, 2.687, 1.172), (6952.2, -0.47, 1.765)])),
+    (24, "R&B", each([(70.18, 0.814, 2.608), (86.169, 6.774, 0.811), (173.51, 1.94, 0.876), (481.66, -2.788, 0.759), (1113.5, -1.828, 1.188), (1796.4, 2.082, 0.996), (4802.0, 2.152, 0.475), (9449.4, 3.739, 0.6)])),
+    (25, "Jazz", each([(82.439, 4.225, 0.627), (181.68, 0.705, 1.578), (271.65, 2.472, 1.299), (458.01, -1.744, 1.271), (1074.4, -1.638, 0.743), (2084.1, 0.394, 0.746), (6306.1, 1.689, 0.597), (9021.2, 3.742, 0.594)])),
+    (26, "Classical", each([(53.547, 4.506, 0.67), (98.681, 2.527, 0.504), (276.18, 2.368, 1.005), (442.33, -2.42, 1.138), (1059.7, -1.515, 0.768), (3573.3, 0.867, 1.072), (5916.4, 1.717, 0.691), (8294.0, 3.742, 0.606)])),
 ];
 
 /// What a band does to sound: over what came in, what comes out.
@@ -145,10 +168,28 @@ fn across(count: usize, db: impl Fn(f64) -> f64) -> Vec<f32> {
     (0..count).map(|i| db(f64::from(hz_at(i as f32 / last))) as f32).collect()
 }
 
-/// How much quieter all of it is played, in dB: as much as the curve's highest
-/// point is up, or the loudest sounds would be cut off there.
+/// How much each of [`LOUD`] tones across the graph adds to how loud music is:
+/// as much as there is of it in recordings (each octave has 2 dB less than the
+/// one below it, and little is under 60 Hz), as the ear weighs it by ITU-R
+/// BS.1770, which streams and broadcasts are evened out by.
+fn weights() -> &'static [f32] {
+    static WEIGHTS: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
+    WEIGHTS.get_or_init(|| {
+        let head = Filter { over: [1.53512485958697, -2.69169618940638, 1.19839281085285], under: [1.0, -1.69065929318241, 0.73248077421585] };
+        let low = Filter { over: [1.0, -2.0, 1.0], under: [1.0, -1.99004745483398, 0.99007225036621] };
+        let there = |hz: f64| -2.0 * (hz / 60.0).log2().abs() * if hz < 60.0 { 3.0 } else { 1.0 };
+        across(LOUD, |hz| 10f64.powf((there(hz) + head.db(hz) + low.db(hz)) / 10.0))
+    })
+}
+const LOUD: usize = 128;
+
+/// How much quieter all of it is played, in dB, for music to be as loud as it
+/// is without the curve. (One that only takes away is not made up for: there may
+/// be no room, and whoever pulls all of it down wants it quieter.)
 pub fn quieter(bands: &Bands) -> f32 {
-    curve(bands, 128).into_iter().fold(0.0, f32::max)
+    let (weights, curve) = (weights(), curve(bands, LOUD));
+    let played: f32 = weights.iter().zip(curve).map(|(w, db)| w * 10f32.powf(db / 10.0)).sum();
+    (10.0 * (played / weights.iter().sum::<f32>()).log10()).max(0.0)
 }
 
 #[derive(Clone, Debug, PartialEq)]

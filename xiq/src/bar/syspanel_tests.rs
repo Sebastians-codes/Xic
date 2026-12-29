@@ -415,7 +415,8 @@ mod equalizer {
         for (i, band) in FLAT.into_iter().enumerate() {
             let at = handle(plot, band);
             assert_eq!(nearest(plot, &FLAT, (at.0 + 5.0, at.1 - 30.0)), i);
-            let to = pulled(plot, band, (-9.0, -40.0));
+            assert_eq!(pulled(plot, band, (9.0, -40.0)).hz, band.hz, "all but straight up");
+            let to = pulled(plot, band, (-19.0, -40.0));
             let now = handle(plot, to);
             assert!((now.0 - at.0 + 9.0).abs() < 0.01 && (now.1 - at.1 + 40.0).abs() < 0.01, "{to:?}");
         }

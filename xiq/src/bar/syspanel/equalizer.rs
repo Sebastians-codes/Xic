@@ -87,7 +87,10 @@ pub fn handle(plot: Rect, band: eq::Band) -> (f32, f32) {
 pub fn pulled(plot: Rect, band: eq::Band, (dx, dy): (f32, f32)) -> eq::Band {
     /// Flat is easy to find again.
     const HOLDS: f32 = 0.35;
-    let hz = eq::hz_at(eq::place(band.hz) + dx / plot.w.max(1) as f32);
+    /// Up or down leaves the tone as it is: a hand never goes quite straight.
+    const STRAIGHT: f32 = 10.0;
+    let dx = dx - dx.clamp(-STRAIGHT, STRAIGHT);
+    let hz = if dx == 0.0 { band.hz } else { eq::hz_at(eq::place(band.hz) + dx / plot.w.max(1) as f32) };
     let db = (band.db - dy / plot.h.max(1) as f32 * 2.0 * GRAPH_DB).clamp(-DB, DB);
     eq::Band { hz, db: if db.abs() < HOLDS { 0.0 } else { db }, ..band }
 }

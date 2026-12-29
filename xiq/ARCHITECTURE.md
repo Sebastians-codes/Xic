@@ -221,8 +221,13 @@ would make everything one turn of the sound server later, 21 ms and more: too
 much for a game. PipeWire's filters forget what they heard whenever they are set
 anew, which clicks, so each output has two chains of them: the one that is not
 heard is set, settles, and is faded over to (`Chains`). A curve that is pulled
-at is followed that way as fast as the fades go. It is played as much quieter as
-its highest point is up, or loud sounds would be cut off. Each output has its
+at is followed that way as fast as the fades go. Music is
+played as loud with a curve as without, by the measure of streams and broadcasts
+(`quieter`), so a curve that goes up is played a little quieter as a whole. The
+loudest moments can still come out over what an output can play; those alone are
+turned down behind the chains (`HOLD`), where they would be cut off. The curves
+that come with xiq are published ones (`BUILT_IN` says which), fitted to eight
+bands within 0.01 dB: a new one needs a source, and its numbers in the tests. Each output has its
 own choice, kept with the user's curves in `$XDG_STATE_HOME/xiq/eq.json`; one
 that comes back is set again. What an output plays stays when xiq ends. The
 thread that does it talks to PipeWire's socket itself (`xic/pipewire`), and is
