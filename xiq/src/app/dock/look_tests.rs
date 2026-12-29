@@ -98,7 +98,7 @@ fn a_droplet_is_where_its_measures_have_it() {
     assert_eq!(p.surface(), (3 * 56 + 12 + 24, 60));
     assert_eq!([p.icon(0), p.icon(56)], [Rect::new(24, 8, 44, 44), Rect::new(80, 8, 44, 44)]);
     assert_eq!(p.shapes(1.0, GREY), [Item::Rise { x: 12.0, bottom: 60.0 + PAST, w: 180.0, ext: 60.0 + PAST, fillet: 12.0, radius: 18.0, color: GREY }]);
-    assert_eq!(p.on_screen(SCREEN, 0), Rect::new(870, 1020, 180, 60));
+    assert_eq!(p.on_screen(SCREEN, Kept::default()), Rect::new(870, 1020, 180, 60));
     let dot = |x: f32, color| Item::Pill { x, y: 54.0, w: 4.0, h: 4.0, color };
     assert_eq!(p.marks(p.icon(0), 1, true), [dot(44.0, N::accent())]);
 }
@@ -110,7 +110,7 @@ fn it_is_the_same_dock_at_every_edge() {
             // (As long, so that one that takes all of its edge compares too.)
             let p = Plan::new(look, Size::default(), edge, 4, 900, 28);
             let rects = [p.icon(0), p.icon(p.cell()), p.takes(2), p.seen(0.4), p.seen(1.0)];
-            (rects.map(|r| from_edge(&p, r)), p.on_screen((900, 900), 0).w.max(p.on_screen((900, 900), 0).h))
+            (rects.map(|r| from_edge(&p, r)), p.on_screen((900, 900), Kept::default()).w.max(p.on_screen((900, 900), Kept::default()).h))
         };
         for edge in Edge::ALL {
             assert_eq!(of(edge), of(Edge::Bottom), "{look:?} {edge:?}");
@@ -209,10 +209,11 @@ fn the_sides_beyond_the_screen_have_no_line() {
 fn one_as_long_as_its_edge_has_the_icons_in_the_middle() {
     let p = plan(DockLook::Full, Edge::Bottom, 3, 28);
     assert_eq!(p.surface().0, 1920, "and no room for a shadow beyond the screen");
-    assert_eq!(p.on_screen(SCREEN, 0), Rect::new(0, 1036, 1920, 44));
+    assert_eq!(p.on_screen(SCREEN, Kept::default()), Rect::new(0, 1036, 1920, 44));
     assert_eq!((p.icon(0).x + p.icon(2 * p.cell()).right()) / 2, 960);
     let side = Plan::new(DockLook::Full, Size::default(), Edge::Right, 3, 1040, 28);
-    assert_eq!((side.on_screen(SCREEN, 40), side.origin(SCREEN, 40).1), (Rect::new(1876, 40, 44, 1040), 40));
+    let bar = Kept { edge: Edge::Top, by: 40 };
+    assert_eq!((side.on_screen(SCREEN, bar), side.origin(SCREEN, bar).1), (Rect::new(1876, 40, 44, 1040), 40));
 }
 
 /// As the bar that is curved, and alike at both its ends.
@@ -221,7 +222,7 @@ fn the_ends_of_a_curved_one_run_on_into_the_screens_sides() {
     let fonts = fonts();
     for edge in Edge::ALL {
         let (p, full) = (plan(DockLook::Curved, edge, 3, 28), plan(DockLook::Full, edge, 3, 28));
-        assert_eq!((p.deep(), p.on_screen(SCREEN, 0)), (full.deep(), full.on_screen(SCREEN, 0)), "windows keep as clear of it");
+        assert_eq!((p.deep(), p.on_screen(SCREEN, Kept::default())), (full.deep(), full.on_screen(SCREEN, Kept::default())), "windows keep as clear of it");
         let on = covered(&p, 1.0, &fonts);
         let long = if edge.vertical() { SCREEN.1 } else { SCREEN.0 };
         // How deep it is there, along its edge.
@@ -306,7 +307,7 @@ fn dock_preview() {
         r.render(&shapes, &mut b);
         cache.over(&mut b, deco);
         r.render(&items, &mut b.clipped(p.seen(ext)));
-        let (ox, oy) = p.origin(cell, 0);
+        let (ox, oy) = p.origin(cell, Kept::default());
         let (ox, oy) = ((ox as f32 * sc) as i32, (oy as f32 * sc) as i32);
         let (cx, cy) = if edge.vertical() { (k as u32 * up(cell.0), 0) } else { (0, k as u32 * up(cell.1)) };
         for y in 0..up(cell.1) {

@@ -39,7 +39,7 @@ impl Bar {
         let ws = Default::default();
         let look = Look { alpha: 1.0, ws: &ws, vol: 0.4, bright: 0.7, mute: 0.0, night: 0.0, lit: self.lit };
         let title = (style != crate::app::STYLE_NOTCH).then_some("a window with a rather long title, as they are");
-        how(&Show { model: &self.model, look: &look, output: "A", stats: &self.stats, snap: &self.snap, tray: &self.tray, title, style, size: self.size, pinned: self.pinned, fonts: &fonts() })
+        how(&Show { model: &self.model, look: &look, output: "A", stats: &self.stats, snap: &self.snap, tray: &self.tray, title, style, size: self.size, at: ScreenEdge::Top, pinned: self.pinned, fonts: &fonts() })
     }
 
     fn items(&self, parts: &Parts, side: Side, room: u32) -> (Vec<Item>, u32) {
@@ -214,9 +214,9 @@ fn texts_tell_of_the_sound_and_the_device() {
 fn a_popup_hangs_under_the_middle_of_its_icon() {
     let bar = laptop();
     let (items, _) = bar.items(&Parts::usual(crate::app::STYLE_FULL), Side::Right, 2000);
-    assert_eq!(hangs_at(&items, Part::System), Some(2000 - 6));
-    assert!(hangs_at(&items, Part::Sound) < hangs_at(&items, Part::Net));
-    assert_eq!(hangs_at(&[], Part::System), None);
+    assert_eq!(hangs_at(&items, Part::System, ScreenEdge::Top), Some(2000 - 6));
+    assert!(hangs_at(&items, Part::Sound, ScreenEdge::Top) < hangs_at(&items, Part::Net, ScreenEdge::Top));
+    assert_eq!(hangs_at(&[], Part::System, ScreenEdge::Top), None);
 }
 
 #[test]

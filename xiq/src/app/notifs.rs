@@ -303,8 +303,8 @@ impl AppState {
         // climbs onto its flat face — whole, fillets included — or, if it
         // can't fit there, skips past the dock back to the screen edge. Never
         // half on, half off.
-        let face = self.dock_face(i);
-        let first = self.outs[i].bar_h() + BELOW_BAR;
+        let face = self.right_face(i);
+        let first = self.top_right(i, WIN_W) + BELOW_BAR;
         let base = first - F; // surface top, screen y
         let dock_px = face.map_or(0, |f| f.2);
         let win_w = WIN_W + dock_px;
@@ -341,7 +341,7 @@ impl AppState {
         // above them as far as the screen goes (`e`, past the fillet's `F`).
         let m = if N::shadows() { crate::ui::render::deco::SHADOW_MARGIN } else { 0 };
         let e = m.saturating_sub(F).min(first.saturating_sub(F));
-        let g = crate::bar::nowplaying::Geom { margin_left: 0, w: win_w + m, h: total_h + m + e, body_w: CARD_W };
+        let g = crate::bar::nowplaying::Geom { margin_left: 0, top: 0, past: 0, w: win_w + m, h: total_h + m + e, body_w: CARD_W };
         self.place_notes(i, g, (first - F - e) as i32, qh);
 
         // Per card: shape, content (card-relative -> surface), its clip.

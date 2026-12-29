@@ -4,13 +4,14 @@
 //! end, and *deep* into the screen from that edge, so that no look has to know
 //! which edge it is at.
 
+use super::joined::{Beside, Kept};
 use super::size::{Measures, Size};
 use super::{Edge, TRIGGER};
 use crate::bar::full::CURVE;
 use crate::config::{self as N, Look};
 use crate::ui::render::deco::{Open, PAST};
 use crate::ui::render::fb::Rect;
-use crate::ui::scene::{Item, ScreenEdge, Style};
+use crate::ui::scene::{Item, Style};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DockLook {
@@ -67,6 +68,12 @@ impl DockLook {
     fn in_pieces(self) -> bool {
         matches!(self, DockLook::Islands | DockLook::Tabs)
     }
+
+    /// The look that is most like it off the edge, for where there is nothing
+    /// for it to grow out of.
+    pub fn off_the_edge(self) -> Self {
+        if self.in_pieces() { DockLook::Islands } else { DockLook::Floating }
+    }
 }
 
 /// How many icons a dock has: of pinned apps, and after them of what else is
@@ -119,6 +126,10 @@ pub struct Plan {
     long: u32,
     /// Its surface has this much more around it for the shadow.
     room: u32,
+    /// The bar, where the two touch.
+    pub beside: Option<Beside>,
+    /// How large its surface is in whole pixels, which it is drawn to end with.
+    drawn: Option<(f32, f32)>,
 }
 
 impl Plan {
@@ -126,7 +137,7 @@ impl Plan {
     pub fn new(look: DockLook, size: Size, edge: Edge, icons: impl Into<Icons>, whole: u32, room: u32) -> Self {
         let icons = icons.into();
         let parted = (icons.pinned > 0 && icons.open > 0).then_some(icons.pinned as u32);
-        let mut plan = Plan { look, size, edge, icons: icons.all().max(1) as u32, parted, long: whole, room };
+        let mut plan = Plan { look, size, edge, icons: icons.all().max(1) as u32, parted, long: whole, room, beside: None, drawn: None };
         if !plan.stretches() {
             let m = plan.measures();
             plan.long = size.long(look, plan.row() + 2 * (m.pad + m.flare), whole);
@@ -134,8 +145,41 @@ impl Plan {
         plan
     }
 
+    /// The same beside that bar.
+    pub fn with(self, beside: Option<Beside>) -> Self {
+        Plan { beside, ..self }
+    }
+
+    /// The same on the surface that the compositor gave it, so many pixels
+    /// large, if that is the one meant for it.
+    pub fn on(self, size: Option<(u32, u32)>, scale: f32) -> Self {
+        let (w, h) = self.surface();
+        let near = |px: u32, v: u32| Some(px as f32 / scale).filter(|exact| (exact - v as f32).abs() < 1.0);
+        Plan { drawn: size.and_then(|s| near(s.0, w).zip(near(s.1, h))), ..self }
+    }
+
+    fn drawn(&self) -> (f32, f32) {
+        let (w, h) = self.surface();
+        self.drawn.unwrap_or((w as f32, h as f32))
+    }
+
     fn measures(&self) -> Measures {
         Measures::new(self.look, self.size)
+    }
+
+    /// The bar, if that is at the dock's own edge.
+    fn under(&self) -> Option<Beside> {
+        self.beside.filter(|b| b.edge == self.edge)
+    }
+
+    /// How far from its surface's edge it begins, as the bar is there.
+    pub fn from(&self) -> f32 {
+        self.under().map_or(0.0, |b| b.over.max(0.0))
+    }
+
+    /// The bar that it is one piece with, as long as something of it is out.
+    pub fn joined(&self, ext: f32) -> Option<(Beside, u32)> {
+        self.beside.filter(|_| ext > 0.0).and_then(|b| Some((b, b.one?)))
     }
 
     /// How large its icons are.
@@ -199,20 +243,26 @@ impl Plan {
         (m.off + m.thick).max(m.lift + m.icon + m.beside)
     }
 
+    /// The same from its surface's edge, with what a bar that hides has there.
+    pub fn reaches(&self) -> u32 {
+        self.from().round() as u32 + self.deep()
+    }
+
     /// The room for the shadow at both its ends: none beyond the screen.
-    fn beside(&self) -> u32 {
+    fn ends(&self) -> u32 {
         if self.stretches() { 0 } else { self.room }
     }
 
     /// Its surface, with the room for its shadow.
     pub fn surface(&self) -> (u32, u32) {
-        let (long, deep) = (self.long + 2 * self.beside(), self.deep() + self.look.curve() + self.room);
+        let most = self.under().map_or(0, |b| b.most);
+        let (long, deep) = (self.long + 2 * self.ends(), most + self.deep() + self.look.curve().max(self.beside.and_then(|b| b.one).unwrap_or(0)) + self.room);
         if self.edge.vertical() { (deep, long) } else { (long, deep) }
     }
 
     /// A part of it on its surface.
     fn at(&self, along: u32, deep: u32, long: u32, thick: u32) -> Rect {
-        let ((w, h), along) = (self.surface(), along + self.beside());
+        let ((w, h), along, deep) = (self.surface(), along + self.ends(), deep + self.from().round() as u32);
         match self.edge {
             Edge::Bottom => Rect::new(along, h - deep - thick, long, thick),
             Edge::Top => Rect::new(along, deep, long, thick),
@@ -242,7 +292,8 @@ impl Plan {
 
     /// What is uncovered of it then.
     pub fn seen(&self, ext: f32) -> Rect {
-        self.at(0, 0, self.long, self.out(ext) + self.curved(ext))
+        let on = if self.stretches() { self.joined(ext).map_or(0, |(_, curve)| curve) } else { 0 };
+        self.at(0, 0, self.long, self.out(ext) + self.curved(ext).max(on))
     }
 
     /// How far its ends run on then: they come and go with it.
@@ -270,63 +321,74 @@ impl Plan {
             DockLook::Droplet => vec![self.grown(from, long, self.out(ext) as f32, color)],
             DockLook::Shelf => vec![self.grown(from, long, (m.thick as f32 * ext).round(), color)],
             DockLook::Tabs => (0..self.icons).map(|k| self.grown(tile(k), m.icon + 2 * m.pad, self.out(ext) as f32, color)).collect(),
-            DockLook::Floating => vec![self.card(from + self.beside(), long, ext, color)],
-            DockLook::Islands => (0..self.icons).map(|k| self.card(tile(k) + self.beside(), m.icon + 2 * m.pad, ext, color)).collect(),
-            DockLook::Full => vec![self.strip(self.out(ext) as f32, color)],
-            DockLook::Curved => vec![self.bent(ext, color)],
+            DockLook::Floating => vec![self.card(from + self.ends(), long, ext, color)],
+            DockLook::Islands => (0..self.icons).map(|k| self.card(tile(k) + self.ends(), m.icon + 2 * m.pad, ext, color)).collect(),
+            DockLook::Full | DockLook::Curved => vec![self.whole(ext, color)],
         }
     }
 
     /// A piece that comes `ext` px out of the edge.
     fn grown(&self, along: u32, long: u32, ext: f32, color: N::Rgba) -> Item {
-        let ((w, h), m) = (self.surface(), self.measures());
-        let (at, long) = ((along + self.beside()) as f32, long as f32);
+        let ((w, h), m) = (self.drawn(), self.measures());
+        let (at, long) = ((along + self.ends()) as f32, long as f32);
         let (fillet, radius) = (m.flare as f32, m.round);
+        // (Out of the bar it grows from just where that ends.)
+        let past = if self.under().is_some() { -self.from() } else { PAST };
+        let bent = ext + past.max(0.0);
         match self.edge {
-            Edge::Bottom => Item::Rise { x: at, bottom: h as f32 + PAST, w: long, ext: ext + PAST, fillet, radius, color },
-            Edge::Top => Item::Droplet { x: at, y: 0.0, w: long, ext, fillet, radius, color },
-            Edge::Left => Item::SideDrop { edge: 0.0, top: at, h: long, ext, fillet, radius, color, left: true },
-            Edge::Right => Item::SideDrop { edge: w as f32 + PAST, top: at, h: long, ext: ext + PAST, fillet, radius, color, left: false },
+            Edge::Bottom => Item::Rise { x: at, bottom: h + past, w: long, ext: bent, fillet, radius, color },
+            Edge::Top => Item::Droplet { x: at, y: self.from(), w: long, ext, fillet, radius, color },
+            Edge::Left => Item::SideDrop { edge: self.from(), top: at, h: long, ext, fillet, radius, color, left: true },
+            Edge::Right => Item::SideDrop { edge: w + past, top: at, h: long, ext: bent, fillet, radius, color, left: false },
         }
     }
 
     /// A piece off the edge that begins `at` there on its surface, slid in as
     /// far as the dock is out.
     fn card(&self, at: u32, long: u32, ext: f32, color: N::Rgba) -> Item {
-        let ((w, h), m) = (self.surface(), self.measures());
-        let (at, long, thick, out) = (at as f32, long as f32, m.thick as f32, self.out(ext) as f32);
+        let ((w, h), m) = (self.drawn(), self.measures());
+        let (at, long, thick, out) = (at as f32, long as f32, m.thick as f32, self.out(ext) as f32 + self.from());
         let (x, y) = match self.edge {
-            Edge::Bottom => (at, h as f32 - out),
+            Edge::Bottom => (at, h - out),
             Edge::Top => (at, out - thick),
             Edge::Left => (out - thick, at),
-            Edge::Right => (w as f32 - out, at),
+            Edge::Right => (w - out, at),
         };
         let (w, h) = if self.edge.vertical() { (thick, long) } else { (long, thick) };
         Item::Card { x, y, w, h, fillet: 0.0, top_radius: m.round, radius: m.round, color }
     }
 
-    /// All along the edge, `ext` px of it out.
-    fn strip(&self, ext: f32, color: N::Rgba) -> Item {
-        let ((w, h), long) = (self.surface(), self.long as f32 + PAST);
+    /// All along the edge, its ends curving on into the screen's sides if that
+    /// is its look. Where it is one piece with the bar it begins at that one,
+    /// and curves as far as that one's ends would.
+    fn whole(&self, ext: f32, color: N::Rgba) -> Item {
+        let ((w, h), own) = (self.drawn(), self.curved(ext) as f32);
+        let joined = self.joined(ext).map(|(b, curve)| (b, own.max(curve as f32)));
+        let long = if self.edge.vertical() { h } else { w };
+        let (mut from, mut to, mut ends) = (-PAST, long + PAST, [(PAST, own); 2]);
+        match joined {
+            Some((b, curve)) if b.edge == self.edge => ends = [(PAST, curve); 2],
+            Some((b, curve)) => {
+                // (One that curves by itself does so at the screen's end too.)
+                let over = if own > 0.0 { b.over.max(0.0) } else { b.over };
+                if matches!(b.edge, Edge::Top | Edge::Left) {
+                    (from, ends[0]) = (over, (0.0, curve));
+                } else {
+                    (to, ends[1]) = (long - over, (0.0, curve));
+                }
+            }
+            None => {}
+        }
+        let under = if self.under().is_some() { self.from() } else { -PAST };
+        let (long, out) = (to - from, self.from() + self.out(ext) as f32);
+        let thick = out - under;
         let (x, y, w, h) = match self.edge {
-            Edge::Bottom => (0.0, h as f32 - ext, long, ext + PAST),
-            Edge::Top => (0.0, 0.0, long, ext),
-            Edge::Left => (0.0, 0.0, ext, long),
-            Edge::Right => (w as f32 - ext, 0.0, ext + PAST, long),
+            Edge::Bottom => (from, h - out, long, thick),
+            Edge::Top => (from, under, long, thick),
+            Edge::Left => (under, from, thick, long),
+            Edge::Right => (w - out, from, thick, long),
         };
-        Item::Card { x, y, w, h, fillet: 0.0, top_radius: 0.0, radius: 0.0, color }
-    }
-
-    /// The same with its ends curving on into the screen's sides.
-    fn bent(&self, ext: f32, color: N::Rgba) -> Item {
-        let at = match self.edge {
-            Edge::Bottom => ScreenEdge::Bottom,
-            Edge::Top => ScreenEdge::Top,
-            Edge::Left => ScreenEdge::Left,
-            Edge::Right => ScreenEdge::Right,
-        };
-        let rect = self.at(0, 0, self.long, self.out(ext));
-        Item::Curved { rect, at, drop: self.curved(ext) as f32, past: PAST, color }
+        Item::Curved { x, y, w, h, at: self.edge.side(), ends, color }
     }
 
     /// Which of its sides go on beyond the screen, and have no outline. (One
@@ -335,7 +397,7 @@ impl Plan {
         let m = self.measures();
         let (cut, ends) = (m.off == 0 || self.out(ext) < m.thick, self.stretches());
         let at = |edge: Edge| if edge.vertical() == self.edge.vertical() { cut && edge == self.edge } else { ends };
-        Open { top: at(Edge::Top), right: at(Edge::Right), bottom: at(Edge::Bottom), left: at(Edge::Left), top_row: 0 }
+        Open { top: at(Edge::Top), right: at(Edge::Right), bottom: at(Edge::Bottom), left: at(Edge::Left), ..Open::NONE }
     }
 
     /// What is behind an icon `at` its place, the dock so far out: its tile in
@@ -369,7 +431,7 @@ impl Plan {
         } else {
             (4.0, 4.0, 3.0)
         };
-        let ((w, h), deep) = (self.surface(), self.measures().mark);
+        let ((w, h), deep) = (self.surface(), self.measures().mark + self.from().round());
         let middle = if self.edge.vertical() { at.y } else { at.x } as f32 + self.side() as f32 / 2.0;
         let mark = |k: usize| {
             let along = middle + (k as f32 - (n - 1) as f32 / 2.0) * (long + apart);
@@ -386,28 +448,29 @@ impl Plan {
     }
 
     /// Where it is on a screen of that size, from the edge on and without its
-    /// flares; `above`: what a stretched one leaves free of a side over it.
-    pub fn on_screen(&self, (sw, sh): (u32, u32), above: u32) -> Rect {
+    /// flares, a bar having `kept` some of that.
+    pub fn on_screen(&self, (sw, sh): (u32, u32), kept: Kept) -> Rect {
         let ((_, long), deep) = (self.body(), self.deep());
-        let along = |all: u32| if self.stretches() { above } else { all.saturating_sub(long) / 2 };
+        let from = kept.at(self.edge) + self.from().round() as u32;
+        let along = |all: u32, first| if self.stretches() { kept.at(first) } else { all.saturating_sub(long) / 2 };
         match self.edge {
-            Edge::Bottom => Rect::new(along(sw), sh.saturating_sub(deep), long, deep),
-            Edge::Top => Rect::new(along(sw), 0, long, deep),
-            Edge::Left => Rect::new(0, along(sh), deep, long),
-            Edge::Right => Rect::new(sw.saturating_sub(deep), along(sh), deep, long),
+            Edge::Bottom => Rect::new(along(sw, Edge::Left), sh.saturating_sub(from + deep), long, deep),
+            Edge::Top => Rect::new(along(sw, Edge::Left), from, long, deep),
+            Edge::Left => Rect::new(from, along(sh, Edge::Top), deep, long),
+            Edge::Right => Rect::new(sw.saturating_sub(from + deep), along(sh, Edge::Top), deep, long),
         }
     }
 
     /// Where its surface begins there.
-    pub fn origin(&self, (sw, sh): (u32, u32), above: u32) -> (i32, i32) {
-        let (w, h) = self.surface();
+    pub fn origin(&self, (sw, sh): (u32, u32), kept: Kept) -> (i32, i32) {
+        let ((w, h), from) = (self.surface(), kept.at(self.edge) as i32);
         let (right, bottom) = (sw as i32 - w as i32, sh as i32 - h as i32);
-        let along = |rest: i32| if self.stretches() { above as i32 } else { rest / 2 };
+        let along = |rest: i32, first| if self.stretches() { kept.at(first) as i32 } else { rest / 2 };
         match self.edge {
-            Edge::Bottom => (along(right), bottom),
-            Edge::Top => (along(right), 0),
-            Edge::Left => (0, along(bottom)),
-            Edge::Right => (right, along(bottom)),
+            Edge::Bottom => (along(right, Edge::Left), bottom - from),
+            Edge::Top => (along(right, Edge::Left), from),
+            Edge::Left => (from, along(bottom, Edge::Top)),
+            Edge::Right => (right - from, along(bottom, Edge::Top)),
         }
     }
 

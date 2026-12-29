@@ -8,11 +8,13 @@
 //! Foundational primitive library — some ops exist for API completeness
 //! before callers need them, so dead-code lints are muted.
 
+use crate::ui::scene::ScreenEdge;
+
 /// A premultiplied ARGB pixel: `0xAARRGGBB`.
 pub type Premul = u32;
 
 /// An integer rectangle in surface coordinates. Used for layout and damage.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Rect {
     pub x: u32,
     pub y: u32,
@@ -119,6 +121,11 @@ impl<'a> Buf<'a> {
     /// A view over the whole of `px` (`w`×`h`, row stride `stride`).
     pub fn new(px: &'a mut [u32], w: u32, h: u32, stride: u32) -> Self {
         Self { px, w, h, stride, x0: 0, y0: 0, top: 0, s: 1.0 }
+    }
+
+    /// A view over the rows `from..to` of a surface `w` wide, which are `px`.
+    pub fn rows(px: &'a mut [u32], w: u32, from: u32, to: u32) -> Self {
+        Self { px, w, h: to, stride: w, x0: 0, y0: from, top: from, s: 1.0 }
     }
 
     /// The same view at UI scale `s`.
@@ -465,6 +472,35 @@ impl<'a> Buf<'a> {
         }
     }
 
+    /// Slide the whole image `by` towards that edge, as `shift_up` does it.
+    pub fn slide(&mut self, at: ScreenEdge, by: u32) {
+        let px = (by as f32 * self.s).round() as u32;
+        let (w, h, stride) = (self.w as usize, self.h as usize, self.stride as usize);
+        match at {
+            ScreenEdge::Top => self.shift_up(by),
+            ScreenEdge::Bottom => {
+                let rows = (px as usize).min(h);
+                for y in (rows..h).rev() {
+                    let from = (y - rows) * stride;
+                    self.px.copy_within(from..from + w, y * stride);
+                }
+                (0..rows).for_each(|y| self.px[y * stride..y * stride + w].fill(0));
+            }
+            ScreenEdge::Left | ScreenEdge::Right => {
+                let by = (px as usize).min(w);
+                for row in (0..h).map(|y| y * stride) {
+                    if at == ScreenEdge::Left {
+                        self.px.copy_within(row + by..row + w, row);
+                        self.px[row + w - by..row + w].fill(0);
+                    } else {
+                        self.px.copy_within(row..row + w - by, row + by);
+                        self.px[row..row + by].fill(0);
+                    }
+                }
+            }
+        }
+    }
+
     /// Source-over with an extra coverage multiplier (anti-aliased glyph
     /// pixels). `src` is a premultiplied color at full alpha; `cov` scales it.
     #[inline]
@@ -514,6 +550,10 @@ pub struct Framebuf {
 impl Framebuf {
     pub fn new(w: u32, h: u32) -> Self {
         Self { w, h, stride: w, data: vec![0; (w * h) as usize] }
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.w, self.h)
     }
 
     pub fn view(&mut self) -> Buf<'_> {
@@ -678,6 +718,24 @@ mod tests {
         // Overshifting clears everything without panicking.
         fb.view().shift_up(99);
         assert_eq!(fb.count_where(|p| p != 0), 0);
+    }
+
+    #[test]
+    fn sliding_moves_all_of_it_to_that_edge_and_clears_behind_it() {
+        for (at, kept, cleared) in [
+            (ScreenEdge::Top, (1, 1), (1, 3)),
+            (ScreenEdge::Bottom, (1, 3), (1, 1)),
+            (ScreenEdge::Left, (0, 2), (3, 2)),
+            (ScreenEdge::Right, (2, 2), (0, 2)),
+        ] {
+            let mut fb = Framebuf::new(4, 4);
+            fb.view().fill_rect(1, 2, 1, 1, 0xFF_AA_BB_CC);
+            fb.view().slide(at, 1);
+            assert_eq!((fb.pixel(kept.0, kept.1), fb.pixel(cleared.0, cleared.1)), (0xFF_AA_BB_CC, 0), "{at:?}");
+            assert_eq!(fb.count_where(|p| p != 0), 1, "{at:?}");
+            fb.view().slide(at, 99);
+            assert_eq!(fb.count_where(|p| p != 0), 0, "{at:?}: all of it is out of sight");
+        }
     }
 
     #[test]

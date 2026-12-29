@@ -10,7 +10,7 @@ pub(super) const PAGE: PageMod = PageMod { layout, press, key: super::no_key, dr
 /// Four of the styles in a row.
 const ACROSS: usize = 4;
 /// What is over the parts' own card: that of the styles, and both headings.
-pub(super) const ABOVE: u32 = 2 * GROUP_H + 3 * CARD_PAD as u32 + GROUP_GAP as u32 + ROW_H + tiles::height(BAR_STYLES.len(), ACROSS);
+pub(super) const ABOVE: u32 = 2 * GROUP_H + 3 * CARD_PAD as u32 + GROUP_GAP as u32 + 2 * ROW_H + tiles::height(BAR_STYLES.len(), ACROSS);
 
 fn widths(style: u8) -> Option<[u8; 4]> {
     match style {
@@ -40,6 +40,14 @@ fn layout(c: &mut Ctx, v: &View, m: &Mon) {
     c.y += ROW_I;
     let pictures: Vec<_> = BAR_STYLES.iter().zip(LOOKS).map(|(name, (_, picture))| (*name, tiles::Picture::Pieces(picture))).collect();
     c.tiles(ACROSS, &pictures, style, &Act::BarStyle);
+    if notch {
+        c.label(c.y, "Edge", "the notch hangs from the top");
+        c.y += ROW_I;
+    } else {
+        let on = Edge::ALL.iter().position(|e| *e == m.bar.edge);
+        c.choose("Edge", "", &Edge::ALL.map(|e| e.label()), on, &|e| Act::BarEdge(e as u8));
+    }
+    c.also("position place side top bottom left right move");
 
     c.group("What is on it");
     arrange::layout(c, v, m, ABOVE);
@@ -86,7 +94,7 @@ fn layout(c: &mut Ctx, v: &View, m: &Mon) {
     let can = m.bar.clock_mode == 0 && (!notch || m.bar.clock || m.bar.ws_drop);
     let why = match (notch, m.bar.clock, m.bar.clock_mode) {
         (_, _, 1..) => "only while it stays",
-        (false, ..) => "windows stay below the bar",
+        (false, ..) => "windows stay clear of the bar",
         (_, false, _) if !m.bar.ws_drop => "only with the clock or the workspace dots",
         (_, false, _) => "windows stay below the workspace dots",
         _ => "windows stay below the clock",
@@ -115,6 +123,7 @@ fn press(app: &mut AppState, act: Act, _i: usize, name: &str) -> bool {
         Act::BarClock => app.bar_prefs.edit(name, |b| b.clock = !b.clock),
         Act::BarDate => app.bar_prefs.edit(name, |b| b.date = !b.date),
         Act::ClockMode(m) => app.bar_prefs.edit(name, |b| b.clock_mode = m.min(2)),
+        Act::BarEdge(e) => app.bar_prefs.edit(name, |b| b.edge = Edge::ALL[e as usize % 4]),
         Act::BarStyle(s) => app.bar_prefs.edit(name, |b| b.style = s.min(BAR_STYLES.len() as u8 - 1)),
         Act::BarWidth(k) => {
             if let Some(widths) = widths(style) {

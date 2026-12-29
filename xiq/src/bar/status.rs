@@ -2,6 +2,10 @@
 //! title, the tray, the levels, and the icons that the popups hang under.
 //! Both kinds of bar draw theirs here.
 //!
+//! In a bar at the screen's side they stand on top of each other
+//! (`bar::upright`): what goes along the bar goes down the screen there, and a
+//! part is as long as it is high.
+//!
 //! Pure: display items in the bar's coordinates. What has no room beside the
 //! middle is left out, what tells least first ([`Show::fit`]).
 
@@ -16,19 +20,19 @@ use crate::services::sys::{Snapshot, Stats};
 use crate::ui::render::fb::Rect;
 use crate::ui::render::font::{Family, FontSet};
 use crate::ui::render::path::Icon;
-use crate::ui::scene::{Align, HAlign, Item, Style};
+use crate::ui::scene::{Align, HAlign, Item, ScreenEdge, Style};
 
-const ICON: u32 = 16;
-const MARK: u32 = 18;
-const TEXT: f32 = 12.0;
+pub(super) const ICON: u32 = 16;
+pub(super) const MARK: u32 = 18;
+pub(super) const TEXT: f32 = 12.0;
 /// Between two parts, between an icon and what belongs to it, and between
 /// two tray icons.
 const GAP: u32 = 18;
-const NEAR: u32 = 8;
-const TRAY_GAP: u32 = 10;
+pub(super) const NEAR: u32 = 8;
+pub(super) const TRAY_GAP: u32 = 10;
 /// The battery: its body, and the nub on its right.
-const BAT_W: u32 = 22;
-const BAT_H: u32 = 11;
+pub(super) const BAT_W: u32 = 22;
+pub(super) const BAT_H: u32 = 11;
 /// The longest a title gets, and the shortest that is worth showing.
 const TITLE_MAX: u32 = 420;
 const TITLE_MIN: u32 = 60;
@@ -46,13 +50,15 @@ pub struct Show<'a> {
     pub title: Option<&'a str>,
     pub style: u8,
     pub size: Size,
+    /// The screen's edge that the bar is at.
+    pub at: ScreenEdge,
     /// The icon whose popup stays open.
     pub pinned: Option<Part>,
     pub fonts: &'a FontSet,
 }
 
 /// Where a side is: the bar's top and height there, its outer end, and how
-/// far from that it may reach.
+/// far from that it may reach. (Of an upright bar, its left and its width.)
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
     pub y: u32,
@@ -90,7 +96,8 @@ impl Show<'_> {
 
     /// A side's parts that have something to show.
     fn there(&self, parts: &Parts, side: Side) -> Vec<Slot> {
-        let there = |s: &Slot| s.shown && s.part.fits(self.style) && self.width(*s, TITLE_MIN) > 0;
+        let fits = |part: Part| part.fits(self.style) && (part != Part::Title || !self.at.upright());
+        let there = |s: &Slot| s.shown && fits(s.part) && self.width(*s, TITLE_MIN) > 0;
         parts.on(side).filter(there).collect()
     }
 
@@ -140,6 +147,9 @@ impl Show<'_> {
 
     /// Draws a part from `x` on; how wide it is. 0: there is nothing to show.
     fn part(&self, out: &mut Vec<Item>, slot: Slot, x: u32, at: Place, title: u32) -> u32 {
+        if self.at.upright() {
+            return self.upright_part(out, slot, x, at);
+        }
         let from = out.len();
         let w = match slot.part {
             Part::Launcher => self.mark(out, x, at),
@@ -167,13 +177,9 @@ impl Show<'_> {
                 let (icon, on, says) = self.net();
                 self.told(out, x, at, icon, if on { N::fg() } else { N::dot() }, slot.text.then_some(says))
             }
-            Part::Bluetooth => match self.snap.bt_on {
+            Part::Bluetooth => match self.bluetooth() {
                 None => 0,
-                Some(on) => {
-                    let device = self.snap.bt.iter().find(|d| d.connected).filter(|_| on);
-                    let color = if device.is_some() { N::fg() } else if on { N::dim() } else { N::dot() };
-                    self.told(out, x, at, Icon::Bluetooth, color, device.filter(|_| slot.text).map(|d| d.name.clone()))
-                }
+                Some((color, device)) => self.told(out, x, at, Icon::Bluetooth, color, device.filter(|_| slot.text)),
             },
             Part::Battery => self.battery(out, x, at, slot.text),
             Part::System => self.dot(out, x, at),
@@ -301,9 +307,18 @@ impl Show<'_> {
         w
     }
 
+    /// Bluetooth's colour, where the machine has it, and the device that is
+    /// connected.
+    pub(super) fn bluetooth(&self) -> Option<([u8; 4], Option<String>)> {
+        let on = self.snap.bt_on?;
+        let device = self.snap.bt.iter().find(|d| d.connected).filter(|_| on);
+        let color = if device.is_some() { N::fg() } else if on { N::dim() } else { N::dot() };
+        Some((color, device.map(|d| d.name.clone())))
+    }
+
     /// How the machine is online: over a cable where the way out is one, else
     /// over the network it is connected to.
-    fn net(&self) -> (Icon, bool, String) {
+    pub(super) fn net(&self) -> (Icon, bool, String) {
         let route = self.stats.route.as_str();
         let cable = route.starts_with("en") || route.starts_with("eth");
         let network = self.snap.nets.iter().find(|n| n.connected).filter(|_| !cable);
@@ -351,19 +366,20 @@ impl Show<'_> {
     }
 }
 
-/// Where the popup of an icon among `items` is to hang: the icon's middle.
-pub fn hangs_at(items: &[Item], part: Part) -> Option<u32> {
+/// Where the popup of an icon among `items` is to hang: the icon's middle, along
+/// the bar.
+pub fn hangs_at(items: &[Item], part: Part, at: ScreenEdge) -> Option<u32> {
     items.iter().find_map(|it| match it {
-        Item::Panel { rect, tag: Some(Target::Open(p)), .. } if *p == part => Some(rect.x + rect.w / 2),
+        Item::Panel { rect, tag: Some(Target::Open(p)), .. } if *p == part => Some(if at.upright() { rect.y + rect.h / 2 } else { rect.x + rect.w / 2 }),
         _ => None,
     })
 }
 
-fn percent(v: f32) -> String {
+pub(super) fn percent(v: f32) -> String {
     format!("{}%", (v * 100.0).round() as u32)
 }
 
-fn panel(rect: Rect, color: Option<[u8; 4]>, radius: f32, tag: Option<Target>) -> Item {
+pub(super) fn panel(rect: Rect, color: Option<[u8; 4]>, radius: f32, tag: Option<Target>) -> Item {
     let mut style = Style::default().radius(radius);
     style.bg = color;
     Item::Panel { rect, style, tag }

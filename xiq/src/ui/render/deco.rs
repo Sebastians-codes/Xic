@@ -11,11 +11,14 @@
 //!   frame afterwards ([`Cache::over`]), by as much as each pixel's alpha
 //!   says the shapes leave of it, so it ends exactly at their edges. The
 //!   surface needs room for it ([`SHADOW_MARGIN`]).
+//!
+//! A shape can go on on another surface ([`Cache::beside`], [`Open::solid`]):
+//! each then draws its own part of what one surface would.
 
 use super::fb::{premul, Buf, Rect};
 use super::font::FontSet;
 use crate::config::border::{Line, ANGLE};
-use crate::ui::scene::Item;
+use crate::ui::scene::{Item, ScreenEdge};
 
 /// How a surface is decorated: its border and its shadow.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -67,6 +70,9 @@ pub struct Open {
     /// The open top edge's pixel row (the bar draws its frame lower and
     /// shifts it up while it slides): everything above counts as shape.
     pub top_row: u32,
+    /// The side where the shape goes on on another surface, and how many
+    /// pixels of this one are that one's: all there counts as shape.
+    pub solid: Option<(ScreenEdge, u32)>,
 }
 
 /// How far a shape goes on past the surface's end at the right or the bottom
@@ -75,8 +81,43 @@ pub struct Open {
 pub const PAST: f32 = 1.0;
 
 impl Open {
-    pub const NONE: Open = Open { top: false, right: false, bottom: false, left: false, top_row: 0 };
-    pub const TOP: Open = Open { top: true, right: false, bottom: false, left: false, top_row: 0 };
+    pub const NONE: Open = Open { top: false, right: false, bottom: false, left: false, top_row: 0, solid: None };
+    pub const TOP: Open = Open { top: true, ..Open::NONE };
+}
+
+/// What another surface draws of the shape that this one has a part of.
+#[derive(Default)]
+struct Other {
+    shapes: Vec<Item>,
+    scale: f32,
+    /// The pixels of this surface that may be the other's, and how much of
+    /// each is.
+    within: Rect,
+    cover: Vec<u8>,
+}
+
+impl Other {
+    fn at(&self, x: u32, y: u32) -> u8 {
+        let r = self.within;
+        if x < r.x || y < r.y || x >= r.right() || y >= r.bottom() {
+            return 0;
+        }
+        self.cover[((y - r.y) * r.w + x - r.x) as usize]
+    }
+
+    /// Calls `f` with each pixel that the other has some of, of a view.
+    fn each(&self, u: &mut Buf, mut f: impl FnMut(&mut u32, usize, u8)) {
+        let r = self.within;
+        for y in r.y.max(u.y0)..r.bottom().min(u.h) {
+            for x in r.x.max(u.x0)..r.right().min(u.w) {
+                let c = self.cover[((y - r.y) * r.w + x - r.x) as usize];
+                if c > 0 {
+                    let i = (y * u.stride + x) as usize;
+                    f(&mut u.px[i], i, c);
+                }
+            }
+        }
+    }
 }
 
 /// A surface's cached outline / shadow: the pixels each one touches (index
@@ -90,8 +131,11 @@ pub struct Cache {
     deco: Deco,
     open: Open,
     edge: Vec<(u32, u8)>,
-    /// What the shapes cover, which two colours run across.
+    /// What the shapes cover, which two colours run across; and what they run
+    /// across instead, where the shapes are a part of something larger.
     bounds: Option<BBox>,
+    across: Option<[f32; 4]>,
+    other: Other,
     shade: Vec<(u32, u8)>,
     sheen: Vec<(u32, u8)>,
     /// Reused scratch: the shapes' render and their coverage.
@@ -115,6 +159,44 @@ pub struct Cache {
 const Q: u32 = 4;
 
 impl Cache {
+    /// The line's two colours run across the box `whole`, in this surface's
+    /// pixels (from where, how large), rather than across its shapes.
+    pub fn across(&mut self, whole: Option<[f32; 4]>) {
+        self.across = whole;
+    }
+
+    /// Another surface draws `shapes`, as they lie on this one, `within` these
+    /// pixels of it: together with this one's they are one shape. Call before
+    /// [`Cache::under`]; and then draw all of the frame, if it answers that
+    /// they were others before.
+    pub fn beside(&mut self, b: &Buf, shapes: &[Item], within: Rect, fonts: &FontSet) -> bool {
+        let within = if shapes.is_empty() { Rect::default() } else { within };
+        if self.other.shapes == shapes && self.other.within == within && self.other.scale == b.s {
+            return false;
+        }
+        self.other = Other { shapes: shapes.to_vec(), scale: b.s, within, cover: Vec::with_capacity((within.w * within.h) as usize) };
+        self.key.clear();
+        if within.h > 0 {
+            self.px.clear();
+            self.px.resize((b.stride * within.h) as usize, 0);
+            let mut rows = Buf::rows(&mut self.px, b.stride, within.y, within.bottom()).with_scale(b.s);
+            crate::ui::scene::CpuRenderer::new(fonts).render(&opaque(shapes), &mut rows);
+            for row in self.px.chunks(b.stride as usize) {
+                self.other.cover.extend(row[within.x as usize..within.right() as usize].iter().map(|p| (p >> 24) as u8));
+            }
+        }
+        true
+    }
+
+    /// Takes away what of this frame's shapes is the other surface's to draw.
+    /// (After those, and before [`Cache::over`].)
+    pub fn leave(&self, b: &mut Buf) {
+        self.other.each(&mut b.unscaled(), |px, _, c| {
+            let left = 255 - u32::from(c);
+            *px = [0, 8, 16, 24].map(|by| ((*px >> by & 255) * left / 255) << by).iter().sum();
+        });
+    }
+
     /// Bring the cache up to date for `shapes` on buffer `b` (the whole
     /// surface: its stride × rows) — call after clearing, before the content.
     /// Nothing is drawn until [`Cache::over`].
@@ -158,6 +240,11 @@ impl Cache {
                     });
                 }
             }
+            let other = &self.other;
+            self.shade.retain_mut(|(i, v)| {
+                *v = (u32::from(*v) * u32::from(255 - other.at(*i % w, *i / w)) / 255) as u8;
+                *v > 0
+            });
             self.key = shapes.to_vec();
             self.size = (w, h);
             self.scale = b.s;
@@ -189,7 +276,12 @@ impl Cache {
         if self.edge_pending {
             self.edge_pending = false;
             let (w, h) = self.size;
-            if let Some(bb) = cover_from_frame(b, w, h, self.bg_alpha, &mut self.cover) {
+            if let Some(mut bb) = cover_from_frame(b, w, h, self.bg_alpha, &mut self.cover) {
+                let (cover, other) = (&mut self.cover, &self.other);
+                other.each(&mut b.unscaled(), |_, i, c| cover[i] = cover[i].saturating_add(c));
+                if other.within.h > 0 {
+                    bb = bbox_of(cover, w, h).unwrap_or(bb);
+                }
                 let sheen = deco.sheen.then_some(&mut self.sheen);
                 edge(&self.cover, w, h, self.open, bb, &mut self.edge, sheen);
                 // (Whole pixels: a line of one and a half is a blurred one.)
@@ -198,6 +290,9 @@ impl Cache {
                     self.edge.clear();
                     band(&self.cover, (w, h), self.open, bb, wide, &mut self.edge);
                 }
+                let own = |(i, _): &(u32, u8)| other.at(i % w, i / w) == 0;
+                self.edge.retain(own);
+                self.sheen.retain(own);
                 self.bounds = Some(bb);
             }
         }
@@ -213,7 +308,8 @@ impl Cache {
                 let one = premul(line.from);
                 paint(b, &self.edge, |_, _| one);
             } else {
-                paint(b, &self.edge, running(line, bb));
+                let of = [bb.x0, bb.y0, bb.x1 - bb.x0 + 1, bb.y1 - bb.y0 + 1].map(|v| v as f32);
+                paint(b, &self.edge, running(line, self.across.unwrap_or(of)));
             }
         }
     }
@@ -287,13 +383,12 @@ fn paint(b: &mut Buf, px: &[(u32, u8)], src: impl Fn(u32, u32) -> u32) {
     }
 }
 
-/// A line's colour at a pixel, running along [`ANGLE`] across `bb` as xic has
-/// it run across a window.
-fn running(line: Line, bb: BBox) -> impl Fn(u32, u32) -> u32 {
+/// A line's colour at a pixel, running along [`ANGLE`] across that box (from
+/// where, how large) as xic has it run across a window.
+fn running(line: Line, [x0, y0, w, h]: [f32; 4]) -> impl Fn(u32, u32) -> u32 {
     const STEPS: usize = 64;
     let (sin, cos) = (ANGLE as f32).to_radians().sin_cos();
-    let (w, h) = ((bb.x1 - bb.x0 + 1) as f32, (bb.y1 - bb.y0 + 1) as f32);
-    let (cx, cy) = (bb.x0 as f32 + w / 2.0, bb.y0 as f32 + h / 2.0);
+    let (cx, cy) = (x0 + w / 2.0, y0 + h / 2.0);
     let reach = (cos.abs() * w + sin.abs() * h).max(1.0);
     let colours: [u32; STEPS + 1] = std::array::from_fn(|k| {
         let t = k as f32 / STEPS as f32;
@@ -313,7 +408,7 @@ pub fn ring(b: &mut Buf, r: Rect, radius: f32, line: Line) {
     let (hw, hh) = (r.w as f32 / 2.0, r.h as f32 / 2.0);
     let radius = radius.min(hw).min(hh);
     let (cx, cy) = (r.x as f32 + hw, r.y as f32 + hh);
-    let colour = running(line, BBox { x0: r.x, y0: r.y, x1: r.right().max(1) - 1, y1: r.bottom().max(1) - 1 });
+    let colour = running(line, [r.x, r.y, r.w.max(1), r.h.max(1)].map(|v| v as f32));
     let near = line.width.max(radius).ceil() as u32 + 1;
     for y in r.y.max(u.y0)..r.bottom().min(u.h) {
         let mut x = r.x.max(u.x0);
@@ -464,11 +559,21 @@ fn mask(shapes: &[Item], w: u32, h: u32, s: f32, fonts: &FontSet, px: &mut Vec<u
 /// The mask, going on off an open side of the surface as it meets that edge
 /// (its row / column there extended outward), and nothing off a closed one:
 /// so a gap that narrows to the screen edge — between two droplets — is
-/// outlined right up to it, while a solid edge row gets no line.
+/// outlined right up to it, while a solid edge row gets no line. All that is
+/// another surface's is solid.
 fn beyond(m: &[u8], (w, h): (u32, u32), open: Open) -> impl Fn(i64, i64) -> u8 + '_ {
     let (wi, hi) = (w as i64, h as i64);
     let top_row = (open.top_row as i64).min(hi - 1).max(0);
+    let others = move |x: i64, y: i64| {
+        open.solid.is_some_and(|(side, by)| {
+            let from = match side { ScreenEdge::Top => y, ScreenEdge::Bottom => hi - 1 - y, ScreenEdge::Left => x, ScreenEdge::Right => wi - 1 - x };
+            from < i64::from(by)
+        })
+    };
     move |x, mut y| {
+        if others(x, y) {
+            return 255;
+        }
         if open.top && y < top_row {
             y = top_row;
         }
@@ -799,7 +904,7 @@ mod tests {
     #[test]
     fn two_colours_run_from_the_top_right_to_the_bottom_left() {
         let line = Line { from: [255, 0, 0, 255], to: [0, 0, 255, 255], width: 1.0 };
-        let colour = running(line, BBox { x0: 10, y0: 10, x1: 109, y1: 59 });
+        let colour = running(line, [10.0, 10.0, 100.0, 50.0]);
         assert_eq!((colour(109, 10), colour(10, 59)), (0xffff0000, 0xff0000ff));
         let middle = colour(60, 35).to_be_bytes();
         assert!(middle[1].abs_diff(middle[3]) < 12, "{middle:?}");

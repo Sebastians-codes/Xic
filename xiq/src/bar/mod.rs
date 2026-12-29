@@ -10,5 +10,6 @@ pub mod nowplaying;
 pub mod parts;
 pub mod size;
 pub mod status;
+pub mod upright;
 pub mod syspanel;
 pub mod notifs;

@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use super::*;
 use crate::bar::parts::Parts;
 use crate::bar::size::Size;
+use super::dock::Edge;
 
 /// The steps offered (settings panel, `xiq scale`).
 pub const STEPS: [f32; 7] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
@@ -63,11 +64,18 @@ pub struct BarMon {
     /// What is at the bar's sides; `None` = as usual for its style.
     pub parts: Option<Parts>,
     pub size: Size,
+    /// The screen's edge that a classic bar is at.
+    pub edge: Edge,
 }
 
 impl BarMon {
     pub fn arranged(&self) -> Parts {
         self.parts.unwrap_or_else(|| Parts::usual(self.style))
+    }
+
+    /// Where the bar is: the notch hangs from the top.
+    pub fn at(&self) -> Edge {
+        if self.style == STYLE_NOTCH { Edge::Top } else { self.edge }
     }
 
     /// What the file says of a monitor, on top of what holds for all. (One that
@@ -86,6 +94,7 @@ impl BarMon {
             // (One that says nothing of it was kept before that icon moved.)
             parts: Parts::from_json(&m["parts"], style).map(|p| if m["windows_by_sound"] == true { p } else { p.moved_on() }),
             size: Size::read(&m["size"]),
+            edge: Edge::ALL.into_iter().find(|e| m["edge"] == e.key()).unwrap_or(Edge::Top),
         }
     }
 
@@ -102,6 +111,7 @@ impl BarMon {
             "parts": self.parts.map(Parts::to_json),
             "windows_by_sound": true,
             "size": self.size.kept(),
+            "edge": self.edge.key(),
         })
     }
 }
@@ -122,7 +132,7 @@ pub const STYLE_COMPACT: u8 = 6;
 /// The curved bar, which windows stay clear of.
 impl Default for BarMon {
     fn default() -> Self {
-        Self { np: true, ws_drop: false, clock: true, clock_mode: 0, reserve: true, look: None, style: STYLE_CURVED, date: true, parts: None, size: Size::default() }
+        Self { np: true, ws_drop: false, clock: true, clock_mode: 0, reserve: true, look: None, style: STYLE_CURVED, date: true, parts: None, size: Size::default(), edge: Edge::Top }
     }
 }
 
@@ -267,8 +277,8 @@ impl AppState {
     }
 
     pub(super) fn clock_tucked(&self, i: usize) -> bool {
-        // (What hangs from the top edge would be on top of it.)
-        if self.panel_at(i, super::stand::Place::Top) {
+        // (What comes out of the same edge would be on top of it.)
+        if self.panel_at(i, super::stand::Place::by(self.bar_edge(i))) {
             return true;
         }
         if self.bar_style(i) != STYLE_NOTCH {
@@ -388,6 +398,11 @@ mod tests {
         kept.as_object_mut().unwrap().remove("windows_by_sound");
         let read = BarMon::read(&kept, &BarMon::default()).arranged();
         assert_eq!(read.of(Part::NewWindows).side, Side::Right);
+        for edge in Edge::ALL {
+            let bar = BarMon { edge, ..bar };
+            assert_eq!(BarMon::read(&bar.kept(), &BarMon::default()), bar);
+            assert_eq!((bar.at(), BarMon { style: STYLE_NOTCH, ..bar }.at()), (edge, Edge::Top), "the notch hangs from the top");
+        }
         // One kept before there was anything to arrange.
         let old = BarMon::read(&serde_json::json!({"style": 1, "clock_mode": 2}), &BarMon::default());
         assert_eq!(old, BarMon { style: STYLE_FULL, clock_mode: 2, ..Default::default() });

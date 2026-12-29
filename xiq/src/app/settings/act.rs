@@ -53,6 +53,8 @@ pub enum Act {
     ScreensOff(u8),
     /// The bar's style on this monitor (`BAR_STYLES`).
     BarStyle(u8),
+    /// The screen's edge that it is at: index into `Edge::ALL`.
+    BarEdge(u8),
     /// Show monitor k's page p (the sidebar).
     Nav(u8, u8),
     /// Another page, from a row that says where something is.
@@ -273,6 +275,7 @@ impl Act {
             Act::LockAfter(k) => (19, k, 0),
             Act::ScreensOff(k) => (20, k, 0),
             Act::BarStyle(s) => (21, s, 0),
+            Act::BarEdge(e) => (145, e, 0),
             Act::Nav(k, p) => (24, k, p),
             Act::Page(p) => (18, p, 0),
             Act::Snap => (25, 0, 0),
@@ -502,6 +505,7 @@ impl Act {
             142 => Act::DockIcons(a),
             143 => Act::DockWidth(a),
             144 => Act::Keys,
+            145 => Act::BarEdge(a),
             _ => return None,
         })
     }

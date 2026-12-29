@@ -113,7 +113,7 @@ fn asked() -> AppState {
     app.dock_scan = Some(Instant::now());
     app.dock.pinned = vec!["steam.desktop".into()];
     let plan = app.dock_plan(0, 1);
-    app.outs[0].dock.told = Some(Told { plan, reserve: false, above: 0 });
+    app.outs[0].dock.told = Some(Told { plan, reserve: false, kept: Default::default(), bar: 0 });
     app.dock_asked = Some(Asked { what: Opening::Dock { out: 0, key: ("steam.desktop".into(), true), at: (40.0, 40.0) }, until: Instant::now() + WAIT });
     app
 }

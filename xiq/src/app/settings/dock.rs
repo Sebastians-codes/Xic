@@ -30,7 +30,7 @@ fn picture(look: DockLook, size: Size, edge: Edge, color: N::Rgba) -> Vec<Item> 
     let bg = N::solid(N::menu_bg());
     let app = Style::default().bg(if look == DockLook::Shelf { mix(N::solid(color), bg, 0.45) } else { bg }).radius(plan.by_icon(10.0));
     items.extend((0..icons as u32).map(|k| Item::Panel { rect: plan.icon(plan.start(k)), style: app, tag: None }));
-    let (x, y) = plan.origin(screen, 0);
+    let (x, y) = plan.origin(screen, Default::default());
     crate::ui::scene::translate_items(&mut items, x.max(0) as u32, y.max(0) as u32);
     crate::ui::scene::scale_items(&mut items, SMALL);
     items

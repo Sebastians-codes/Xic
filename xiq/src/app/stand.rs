@@ -164,7 +164,7 @@ impl Stand {
     pub fn open(&self) -> deco::Open {
         let (place, joined) = (self.spot.place, !self.spot.off);
         let at = |edge| place == Place::Full || joined && place == edge;
-        deco::Open { top: at(Place::Top), right: at(Place::Right), bottom: at(Place::Bottom), left: at(Place::Left), top_row: 0 }
+        deco::Open { top: at(Place::Top), right: at(Place::Right), bottom: at(Place::Bottom), left: at(Place::Left), ..deco::Open::NONE }
     }
 
     /// Where on a screen of that size its surface begins.
@@ -397,6 +397,18 @@ impl Panels {
         let new = path.with_extension("json.tmp");
         if std::fs::write(&new, self.kept().to_string()).is_ok() {
             let _ = std::fs::rename(new, path);
+        }
+    }
+}
+
+impl Place {
+    /// What comes out of that edge.
+    pub fn by(edge: dock::Edge) -> Place {
+        match edge {
+            dock::Edge::Bottom => Place::Bottom,
+            dock::Edge::Top => Place::Top,
+            dock::Edge::Left => Place::Left,
+            dock::Edge::Right => Place::Right,
         }
     }
 }

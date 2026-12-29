@@ -120,7 +120,7 @@ pub fn geom_at(screen_w: u32, left: i32) -> Option<Geom> {
         return None;
     }
     let h = PAD_V + HEADER_H + GAP + WEEK_H + GAP + 6 * CELL_H + PAD_V;
-    Some(Geom { margin_left: left - F as i32, w: BODY_W + 2 * F, h, body_w: BODY_W })
+    Some(Geom { margin_left: left - F as i32, top: 0, past: 0, w: BODY_W + 2 * F, h, body_w: BODY_W })
 }
 
 /// Content origin (x of column 0) and the rows' y positions.

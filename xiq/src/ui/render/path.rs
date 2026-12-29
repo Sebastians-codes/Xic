@@ -310,28 +310,30 @@ pub fn fill_side_drop(buf: &mut Buf, edge: f32, top: f32, h: f32, ext: f32, fil:
     }
 }
 
-/// A bar at an edge of the screen whose corners away from it curve on into the
-/// sides `r` ends at, `drop` px along them. It goes on beyond its edge and its
-/// ends for `past` px.
-pub fn fill_curved(buf: &mut Buf, r: Rect, at: ScreenEdge, (drop, past): (f32, f32), color: [u8; 4]) {
+/// See `Item::Curved`: the box `r` (from where, and how large), at each of its
+/// ends so much of it beyond the side there, and running on along that so far.
+pub fn fill_curved(buf: &mut Buf, [x, y, w, h]: [f32; 4], at: ScreenEdge, ends: [(f32, f32); 2], color: [u8; 4]) {
     let upright = matches!(at, ScreenEdge::Left | ScreenEdge::Right);
-    let (long, thick) = if upright { (r.h as f32, r.w as f32) } else { (r.w as f32, r.h as f32) };
-    let d = drop.clamp(0.0, long / 2.0);
+    let (long, thick) = if upright { (h, w) } else { (w, h) };
+    let [(from, d0), (to, d1)] = ends.map(|(beyond, on)| (beyond, on.clamp(0.0, (long / 2.0).max(0.0))));
+    let to = long - to;
     // Along the edge, and away from it.
-    let end = thick + d;
-    let mut o: Vec<P> = vec![(-past, -past), (long + past, -past), (long + past, end), (long, end)];
-    arc(&mut o, (long - d, end), (long, end), (long - d, thick), 10);
-    o.push((d, thick));
-    arc(&mut o, (d, end), (d, thick), (0.0, end), 10);
-    o.push((-past, end));
-    let (x0, y0, x1, y1) = (r.x as f32, r.y as f32, r.right() as f32, r.bottom() as f32);
+    let mut o: Vec<P> = vec![(0.0, 0.0), (long, 0.0), (long, thick + d1), (to, thick + d1)];
+    if d1 > 0.0 {
+        arc(&mut o, (to - d1, thick + d1), (to, thick + d1), (to - d1, thick), 10);
+    }
+    o.push((from + d0, thick));
+    if d0 > 0.0 {
+        arc(&mut o, (from + d0, thick + d0), (from + d0, thick), (from, thick + d0), 10);
+    }
+    o.push((0.0, thick + d0));
     for p in &mut o {
         let (u, v) = *p;
         *p = match at {
-            ScreenEdge::Top => (x0 + u, y0 + v),
-            ScreenEdge::Bottom => (x0 + u, y1 - v),
-            ScreenEdge::Left => (x0 + v, y0 + u),
-            ScreenEdge::Right => (x1 - v, y0 + u),
+            ScreenEdge::Top => (x + u, y + v),
+            ScreenEdge::Bottom => (x + u, y + h - v),
+            ScreenEdge::Left => (x + v, y + u),
+            ScreenEdge::Right => (x + w - v, y + u),
         };
     }
     fill_outline(buf, &o, color);

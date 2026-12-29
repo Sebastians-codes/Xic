@@ -47,6 +47,7 @@ app/          orchestration
   control.rs  IPC command handling
   dock.rs     the dock of each monitor: its icons, how it comes and goes
   dock/       look.rs: its looks, and where everything is in each (pure);
+              joined.rs: the one piece that it and the bar are;
               more.rs: what an app itself offers in its menu (its tray menu,
               Steam's games)
   previews.rs an app's windows, small beside its icon in the dock: when they
@@ -258,9 +259,17 @@ the parts at its sides, and what hangs from it. Its styles (`BAR_STYLES`) are
 the notch and the classic bars of `bar/full.rs`; one of these can be in pieces
 (`Laid::shapes`), and then the pointer goes between them and what opens under
 it stands free below. `Out::bar_size` is what its
-surface is set up for; everything that hangs from the bar's lower edge goes by
-`Out::bar_h`. Settings → Bar changes them (`app/settings/bar.rs`; the parts are
+surface is set up for, and `Out::bar_edge` where. Settings → Bar changes them (`app/settings/bar.rs`; the parts are
 dragged about in `arrange.rs`). Tests neither read nor write that file.
+
+A classic bar may be at any edge (`BarMon::edge`; the notch is only at the top).
+Its shape is worked out as at the top and turned (`full::turn`). At the bottom it
+is the top one upside down; at a side its parts are stacked (`bar/upright.rs`):
+the clock's hours stand over its minutes, levels stand up, and what only text
+tells (the window's title, names beside icons) is left out. Panels come out of
+its inner side: where that is, `Out::hang` tells, and `Out::panel_from` where a
+panel is on the screen. `Out::free` is what the bar leaves of the screen. Moved,
+the bar has its surface unmapped and set up afresh (`bar_moves`).
 
 The bar begins with xic's mark (`Part::Launcher`), which opens the launcher on
 its monitor; it is moved and hidden as the other parts are.
@@ -439,6 +448,23 @@ one, change the other. The border and shadow are in no display list, so that
 `render` compares them itself (`Surf::redecorate`) and draws a surface anew
 whose border is no longer the theme's. A new kind of surface with one goes in
 the list there.
+
+## The bar and the dock as one piece
+
+A dock may be at any edge, the bar's own too. Where a bar that is one all along
+its edge (Full, Curved) and the dock touch, they are one shape: the dock's curve
+leads into the bar, and one line and one shadow go round both. They stay two
+surfaces. Each paints its own part, split at a whole pixel at the bar's inner
+side, and works its line and shadow out from the shapes of both
+(`deco::Cache::beside`; the dock's `Open::solid` for the bar's side). So neither
+paints what the other does, and nothing shows twice through a clear one. The bar
+is told of the dock's part in `Out::joined`, which `join_dock` renews before
+every frame, also while the dock or a hiding bar slides. Beside a bar in pieces
+the dock is a piece of its own (`DockLook::off_the_edge`).
+Where the two share an edge and both always stay, the bar's panels open past the
+dock as cards (`Geom::past`); a dock that hides makes way for them instead.
+`joined_tests.rs` compares the two surfaces with one that has it all, at every
+edge; `xic/scripts/frame.sh` takes real pictures and looks for a seam.
 
 ## Blur reality (Wayland constraint)
 

@@ -4,6 +4,7 @@
 
 use super::pairing::Adding;
 use super::password::Password;
+use super::dock::Edge;
 use super::popups::Keys;
 use super::*;
 use crate::bar::parts::{Part, Popup};
@@ -73,13 +74,18 @@ impl AppState {
         // bar spans the screen (its menu opens just under it).
         // (The notch's surface is narrower, and centred.)
         let Some(o) = self.outs.get(out) else { return };
-        let bar_h = o.bar_h() as i32;
         let (x, y) = if kind == Kind::Sys {
-            let ml = o.drop(Kind::Sys).geom.map_or(0, |g| g.margin_left);
-            (ml + px as i32, o.hang_y() as i32 + py as i32)
+            let (x, y) = o.drop(Kind::Sys).geom.map_or((0, 0), |g| o.panel_from(&g));
+            (x + px as i32, y + py as i32)
         } else {
-            let left = o.bar.conf.map_or(0, |(w, _)| (o.screen_w as i32 - w as i32) / 2);
-            (left + px as i32, bar_h + super::menu::NUDGE)
+            let ((x, y), (sw, sh)) = (o.bar_from(), o.screen());
+            let (x, y, off) = (x + px as i32, y + py as i32, o.bar_h() as i32 + super::menu::NUDGE);
+            match o.bar_edge {
+                Edge::Top => (x, off),
+                Edge::Bottom => (x, sh as i32 - off),
+                Edge::Left => (off, y),
+                Edge::Right => (sw as i32 - off, y),
+            }
         };
         self.tray_click = Some((out, x as f64, y as f64));
         if let Some(t) = self.tray.as_ref() {
@@ -464,12 +470,16 @@ impl AppState {
         else {
             return;
         };
+        let at = outs[i].bar_edge.side();
         let d = outs[i].drop_mut(Kind::Sys);
         let Some(g) = d.geom else {
             d.surf.change = Change::Nothing;
             return;
         };
-        let ext_h = ((body * ext.clamp(0.0, 1.0)).round() as u32).min(g.h);
+        let high = (body.round() as u32).min(g.h);
+        let shown = g.shown(at, high, ext);
+        // (How far out it is: 0 is all in.)
+        let ext_h = if at.upright() { shown.w } else { shown.h };
         if ext_h == 0 && d.drawn_h.is_none_or(|h| h == 0) {
             if d.drawn_h == Some(0) {
                 d.surf.unmap();
@@ -493,12 +503,13 @@ impl AppState {
         let view = View { popup, vol, muted, stats: sys_stats, battery, battery_apart, snap: sys_snap, night, hover, tray: &tray, page: *net_page, asking, adding, sure: *power_sure, eq: eq.view() };
         let lay = syspanel::layout(g.body_w, &view, fonts);
         let mut items = syspanel::items(&g, &lay, ext_h);
-        // (The background is drawn — and frosted — by the bar.)
-        if let Some(crate::ui::scene::Item::Droplet { color, .. }) = items.first_mut() {
-            *color = [0, 0, 0, 0];
-        }
         d.hits = lay.hits;
-        let input = if ext > 0.05 { vec![[crate::bar::nowplaying::F as i32, 0, g.body_w as i32, ext_h as i32]] } else { vec![] };
+        let sunk = g.sunk(at, high);
+        crate::ui::scene::translate_items(&mut items, 0, sunk);
+        d.hits.iter_mut().for_each(|h| (h.area.y, h.track.y) = (h.area.y + sunk, h.track.y + sunk));
+        // (The background is drawn — and frosted — by the bar.)
+        super::render::cut(&mut items, shown);
+        let input = if ext > 0.05 { vec![[shown.x as i32, shown.y as i32, shown.w as i32, shown.h as i32]] } else { vec![] };
         let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
             _ if keys_change => None, // (it rides on this commit)
             Some(r) => Some(r),
@@ -512,7 +523,7 @@ impl AppState {
         let frost: Option<Vec<[i32; 4]>> = None;
         d.surf.set_blur(blur.as_ref(), comp, qh, frost);
         let committed = d.surf.present(shm, comp, qh, sid(i, Kind::Sys), input, changed, |b, clip| {
-            crate::bar::nowplaying::draw(b, &items, ext_h, clip, fonts);
+            crate::bar::nowplaying::draw(b, &items, shown, clip, fonts);
         });
         if committed {
             d.drawn_h = Some(ext_h);
