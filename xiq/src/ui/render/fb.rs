@@ -12,7 +12,7 @@
 pub type Premul = u32;
 
 /// An integer rectangle in surface coordinates. Used for layout and damage.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Rect {
     pub x: u32,
     pub y: u32,
@@ -119,6 +119,11 @@ impl<'a> Buf<'a> {
     /// A view over the whole of `px` (`w`×`h`, row stride `stride`).
     pub fn new(px: &'a mut [u32], w: u32, h: u32, stride: u32) -> Self {
         Self { px, w, h, stride, x0: 0, y0: 0, top: 0, s: 1.0 }
+    }
+
+    /// A view over the rows `from..to` of a surface `w` wide, which are `px`.
+    pub fn rows(px: &'a mut [u32], w: u32, from: u32, to: u32) -> Self {
+        Self { px, w, h: to, stride: w, x0: 0, y0: from, top: from, s: 1.0 }
     }
 
     /// The same view at UI scale `s`.
@@ -514,6 +519,10 @@ pub struct Framebuf {
 impl Framebuf {
     pub fn new(w: u32, h: u32) -> Self {
         Self { w, h, stride: w, data: vec![0; (w * h) as usize] }
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.w, self.h)
     }
 
     pub fn view(&mut self) -> Buf<'_> {

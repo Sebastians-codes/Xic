@@ -551,12 +551,12 @@ impl AppState {
         use super::dock::Edge;
         // Dock surface origin on screen.
         let plan = self.dock_plan(out, icons);
-        let ((ox, oy), (dw, dh)) = (plan.origin((sw, sh), self.dock_above(out)), plan.surface());
+        let ((ox, oy), (dw, dh)) = (plan.origin((sw, sh), self.dock_kept(out)), plan.surface());
         let (sw, sh) = (sw as i32, sh as i32);
         let (mut x, mut y) = (ox + px as i32 - NUDGE, oy + py as i32 - NUDGE);
         // Open away from the dock's edge — from the dock itself, not from what
         // its surface has around it.
-        let deep = plan.deep() as i32;
+        let deep = plan.reaches() as i32;
         match plan.edge {
             Edge::Bottom => y = oy + dh as i32 - deep - mh as i32 - 6,
             Edge::Top => y = oy + deep + 6,

@@ -51,12 +51,10 @@ pub fn item_bounds(item: &Item, fonts: &FontSet) -> Rect {
         }
         Item::Droplet { x, y, w, ext, fillet, .. } => rect_f(x - fillet, *y, x + w + fillet, y + ext),
         Item::Card { x, y, w, h, fillet, .. } => rect_f(x - fillet, *y, x + w + fillet, y + h),
-        Item::Curved { rect, at, drop, past, .. } => {
-            let [x0, y0, x1, y1] = [rect.x, rect.y, rect.right(), rect.bottom()].map(|v| v as f32);
-            let of = |edge| if *at == edge { *past } else { *drop };
-            let along = matches!(at, ScreenEdge::Top | ScreenEdge::Bottom);
-            let (h, v) = if along { ([*past; 2], [of(ScreenEdge::Top), of(ScreenEdge::Bottom)]) } else { ([of(ScreenEdge::Left), of(ScreenEdge::Right)], [*past; 2]) };
-            rect_f(x0 - h[0], y0 - v[0], x1 + h[1], y1 + v[1])
+        Item::Curved { x, y, w, h, at, ends, .. } => {
+            // (They run on away from the edge.)
+            let on = |edge| if *at == edge { ends[0].1.max(ends[1].1) } else { 0.0 };
+            rect_f(x - on(ScreenEdge::Right), y - on(ScreenEdge::Bottom), x + w + on(ScreenEdge::Left), y + h + on(ScreenEdge::Top))
         }
         Item::Quad { at, within, .. } => {
             let ends = |of: fn(&(f32, f32)) -> f32| at.iter().map(of).fold((f32::MAX, f32::MIN), |(l, m), v| (l.min(v), m.max(v)));
@@ -227,7 +225,7 @@ impl<'a> CpuRenderer<'a> {
                     let clip = clip.then_some(*rect);
                     self.text(buf, *rect, text, *color, *size, *family, *tracking, *halign, *valign, clip)
                 }
-                Item::Curved { rect, at, drop, past, color } => crate::ui::render::path::fill_curved(buf, *rect, *at, (*drop, *past), *color),
+                Item::Curved { x, y, w, h, at, ends, color } => crate::ui::render::path::fill_curved(buf, [*x, *y, *w, *h], *at, *ends, *color),
                 Item::Disc { cx, cy, r, angle, size, px, alpha } => buf.blit_disc(*cx, *cy, *r, *angle, px, *size, *alpha),
                 Item::Rays { cx, cy, r0, width, lens, color } => {
                     crate::ui::render::path::fill_rays(buf, *cx, *cy, *r0, *width, lens, *color)
@@ -341,12 +339,12 @@ pub fn translate_items(items: &mut [Item], dx: u32, dy: u32) {
     };
     for it in items {
         match it {
-            Item::Panel { rect, .. } | Item::Text { rect, .. } | Item::Graph { rect, .. } | Item::Contour { rect, .. } | Item::Image { rect, .. } | Item::Icon { rect, .. } | Item::Curved { rect, .. } => r(rect),
+            Item::Panel { rect, .. } | Item::Text { rect, .. } | Item::Graph { rect, .. } | Item::Contour { rect, .. } | Item::Image { rect, .. } | Item::Icon { rect, .. } => r(rect),
             Item::Notch { bar, bump, .. } => {
                 r(bar);
                 r(bump);
             }
-            Item::Droplet { x, y, .. } | Item::Card { x, y, .. } | Item::Pill { x, y, .. } => {
+            Item::Droplet { x, y, .. } | Item::Card { x, y, .. } | Item::Curved { x, y, .. } | Item::Pill { x, y, .. } => {
                 *x += fx;
                 *y += fy;
             }
@@ -441,10 +439,10 @@ pub fn scale_items(items: &mut [Item], s: f32) {
                 *radius *= s;
                 rim.0 *= s;
             }
-            Item::Curved { rect, drop, past, .. } => {
-                r(rect);
-                *drop *= s;
-                *past *= s;
+            Item::Curved { x, y, w, h, ends, .. } => {
+                for v in [x, y, w, h].into_iter().chain(ends.iter_mut().flat_map(|(beyond, on)| [beyond, on])) {
+                    *v *= s;
+                }
             }
             Item::Contour { rect, width, .. } => {
                 r(rect);

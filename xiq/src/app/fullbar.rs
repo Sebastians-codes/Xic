@@ -54,6 +54,14 @@ impl AppState {
         }
     }
 
+    /// How far monitor `i`'s classic bar has slid out of sight (autohide or
+    /// dodge): the shadow under it goes too.
+    pub(super) fn bar_away(&self, i: usize) -> u32 {
+        let prefs = self.bar_prefs.of(&self.outs[i].name);
+        let all = crate::ui::render::deco::tucked_away(prefs.size.h() + full::below(prefs.style), N::shadows());
+        (self.tuck_of(i) * all as f32).round() as u32
+    }
+
     /// The style or the size changed: set the surface up afresh (anchors, size,
     /// the reserved space and where the panels hang are all re-sent).
     pub(super) fn bar_switch(&mut self, i: usize, style: u8, size: Size) {
@@ -94,8 +102,15 @@ impl AppState {
                 self.place_drop(i, Kind::Cal, g, qh);
             }
         }
-        // The popups: under their icons.
-        let room = full::room(self.outs[i].bar_style, sw, self.outs[i].bar_size);
+        // The popups: under their icons, and clear of a dock beside the bar.
+        let mut room = full::room(self.outs[i].bar_style, sw, self.outs[i].bar_size);
+        let icons = self.dock_count();
+        let clear = self.dock_plan(i, icons).out(self.outs[i].dock.ext()) as i32;
+        match self.dock_edge(i) {
+            super::dock::Edge::Left => room.0 += clear,
+            super::dock::Edge::Right => room.1 -= clear,
+            _ => {}
+        }
         self.place_popup(i, icon, room, qh);
     }
 
@@ -104,12 +119,9 @@ impl AppState {
         let name = self.outs[i].name.clone();
         let prefs = self.bar_prefs.of(&name);
         let size = prefs.size;
-        // Slid up out of sight by this much (autohide / dodge): the shadow
-        // under it goes too.
-        let away = crate::ui::render::deco::tucked_away(size.h() + full::below(style), N::shadows());
-        let shift = (self.tuck_of(i) * away as f32).round() as u32;
+        let shift = self.bar_away(i);
         let tray = self.tray_icons();
-        let Laid { mut items, shapes: bar_shapes, holds, middle, np_zone } = {
+        let Laid { mut items, shapes: mut bar_shapes, holds, middle, np_zone } = {
             let look = self.look(1.0);
             let focused = self.model.comp.focused_output == name || self.model.comp.focused_output.is_empty();
             let show = Show {
@@ -128,6 +140,14 @@ impl AppState {
             let song = (self.model.np.song.as_str(), if prefs.np { self.drop_reveal.value() } else { 0.0 });
             full::layout(&show, &prefs.arranged(), Middle { clock: prefs.clock, date: prefs.date, song: Some(song) }, w)
         };
+        // As one with the dock, if that is at one of its ends or its edge; and
+        // to whole pixels.
+        if let (Some(on), Some(at)) = (full::whole(style), self.bar_at(i)) {
+            let ends = self.outs[i].joined.ends.map(|docks| if docks { 0.0 } else { on as f32 });
+            let shape = full::along(at.edge.side(), (at.surface.0 as f32 / at.scale, at.surface.1 as f32 / at.scale), at.deep as f32 / at.scale, ends, N::bar_bg());
+            (items[0], bar_shapes[0]) = (shape.clone(), shape);
+        }
+        let (at, across) = (self.bar_at(i), self.frame_across(i, Kind::Bar));
         let left = (sw as f32 - w as f32) / 2.0;
         let icon = hangs_at(&items, self.popups.from()).map(|x| x as i32 + left as i32);
         self.place_classic_panels(i, sw, (middle.0 as i32 + left as i32, middle.1), icon, qh);
@@ -213,16 +233,21 @@ impl AppState {
             crate::ui::render::deco::Open::NONE
         };
         let mut deco_c = out.bar.deco.take_out();
+        deco_c.across(across);
+        let joined = std::mem::take(&mut out.joined);
+        let docks = at.map(|at| at.beside()).unwrap_or_default();
         let committed = out.bar.present(shm, comp, qh, sid(i, Kind::Bar), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
+            deco_c.beside(b, &joined.shapes, docks, fonts);
             deco_c.under(&mut b.clipped(clip), &shapes, deco, open, fonts);
             crate::ui::scene::CpuRenderer::new(fonts).render(&items, &mut b.clipped(clip));
+            deco_c.leave(&mut b.clipped(clip));
             deco_c.over(&mut b.clipped(clip), deco);
             if shift > 0 {
                 b.shift_up(shift);
             }
         });
-        out.bar.deco = deco_c;
+        (out.bar.deco, out.joined) = (deco_c, joined);
         if committed {
             out.bar.prev_items = items;
             out.bar.prev_slide = Some(shift);

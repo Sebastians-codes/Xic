@@ -47,6 +47,7 @@ app/          orchestration
   control.rs  IPC command handling
   dock.rs     the dock of each monitor: its icons, how it comes and goes
   dock/       look.rs: its looks, and where everything is in each (pure);
+              joined.rs: the one piece that it and the bar are;
               more.rs: what an app itself offers in its menu (its tray menu,
               Steam's games)
   previews.rs an app's windows, small beside its icon in the dock: when they
@@ -439,6 +440,21 @@ one, change the other. The border and shadow are in no display list, so that
 `render` compares them itself (`Surf::redecorate`) and draws a surface anew
 whose border is no longer the theme's. A new kind of surface with one goes in
 the list there.
+
+## The bar and the dock as one piece
+
+A dock may be at any edge, the bar's own too. Where a bar that is one all along
+its edge (Full, Curved) and the dock touch, they are one shape: the dock's curve
+leads into the bar, and one line and one shadow go round both. They stay two
+surfaces. Each paints its own part, split at a whole pixel at the bar's inner
+side, and works its line and shadow out from the shapes of both
+(`deco::Cache::beside`; the dock's `Open::solid` for the bar's side). So neither
+paints what the other does, and nothing shows twice through a clear one. The bar
+is told of the dock's part in `Out::joined`, which `join_dock` renews before
+every frame, also while the dock or a hiding bar slides. Beside a bar in pieces
+the dock is a piece of its own (`DockLook::off_the_edge`).
+`joined_tests.rs` compares the two surfaces with one that has it all, at every
+edge; `xic/scripts/frame.sh` takes real pictures and looks for a seam.
 
 ## Blur reality (Wayland constraint)
 

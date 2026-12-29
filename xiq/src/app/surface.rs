@@ -592,6 +592,9 @@ pub struct Out {
     /// The bar's exclusive zone last sent (space reserved for it).
     pub bar_zone: i32,
     pub dock: super::dock::DockOut,
+    /// What the dock has of the one piece that it and the bar are, as the bar
+    /// was drawn with it.
+    pub joined: super::dock::Joined,
     /// Launcher surface geometry last sent, and whether it currently has
     /// exclusive keyboard focus.
     pub launcher_geom: Option<crate::launcher::view::Geom>,
@@ -657,6 +660,7 @@ impl Out {
             peeked: false,
             bar_zone: -1,
             dock: Default::default(),
+            joined: Default::default(),
             launcher_geom: None,
             launcher_kb: false,
             hits: Vec::new(),

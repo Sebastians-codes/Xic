@@ -98,10 +98,11 @@ pub enum Item {
     /// bite into the edge above and below, the free end rounds by `radius`.
     /// `left`: attached to a left edge instead, growing rightward.
     SideDrop { edge: f32, top: f32, h: f32, ext: f32, fillet: f32, radius: f32, color: Rgba, left: bool },
-    /// A bar along all of the screen's edge `at`, `rect`, whose ends run on
-    /// along the screen's sides for `drop` px, curving away from it. It goes on
-    /// for `past` px beyond the screen.
-    Curved { rect: Rect, at: ScreenEdge, drop: f32, past: f32, color: Rgba },
+    /// A bar along all of the screen's edge `at` whose ends run on along what
+    /// is there, the screen's sides or another bar, curving away from it. Of
+    /// each of the `ends` (the left or the top one, and the other): how much
+    /// of it lies beyond that side, and how far it runs on.
+    Curved { x: f32, y: f32, w: f32, h: f32, at: ScreenEdge, ends: [(f32, f32); 2], color: Rgba },
     /// A picture or a colour on a card turned or tilted in space, whose left
     /// top, right top, right bottom and left bottom corners are at `at`,
     /// rounded by `radius`, a rim so wide in that colour along its inside; what

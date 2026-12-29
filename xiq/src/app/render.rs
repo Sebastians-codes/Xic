@@ -138,6 +138,7 @@ impl AppState {
             for kind in [Kind::Carousel, Kind::Xlip, Kind::Xsboard, Kind::Settings, Kind::Dock, Kind::Previews, Kind::Notifs, Kind::Menu, Kind::Launcher] {
                 self.outs[i].drop_mut(kind).surf.redecorate(deco);
             }
+            self.join_dock(i);
             if self.outs[i].bar.ready() {
                 self.render_bar(i, qh);
             }

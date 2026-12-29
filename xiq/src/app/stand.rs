@@ -164,7 +164,7 @@ impl Stand {
     pub fn open(&self) -> deco::Open {
         let (place, joined) = (self.spot.place, !self.spot.off);
         let at = |edge| place == Place::Full || joined && place == edge;
-        deco::Open { top: at(Place::Top), right: at(Place::Right), bottom: at(Place::Bottom), left: at(Place::Left), top_row: 0 }
+        deco::Open { top: at(Place::Top), right: at(Place::Right), bottom: at(Place::Bottom), left: at(Place::Left), ..deco::Open::NONE }
     }
 
     /// Where on a screen of that size its surface begins.

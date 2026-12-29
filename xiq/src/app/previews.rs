@@ -274,11 +274,11 @@ impl AppState {
         let entries = self.dock_entries();
         let k = entries.iter().position(|e| e.key == on.key)?;
         let dock = self.dock_plan(on.out, dock::count(&entries));
-        let ((ox, oy), icon) = (dock.origin(self.outs[on.out].screen(), self.dock_above(on.out)), dock.icon(dock.start(k as u32)));
+        let ((ox, oy), icon) = (dock.origin(self.outs[on.out].screen(), self.dock_kept(on.out)), dock.icon(dock.start(k as u32)));
         let column = dock.edge.vertical();
         let middle = if column { oy + (icon.y + icon.h / 2) as i32 } else { ox + (icon.x + icon.w / 2) as i32 };
         // (Its shadow may lie on the dock.)
-        let (off, room) = (dock.deep() + AWAY, dock::dock_room());
+        let (off, room) = (self.dock_kept(on.out).at(dock.edge) + dock.reaches() + AWAY, dock::dock_room());
         let from = off.saturating_sub(room);
         let deep = off - from + plan::deepest(column) + room;
         let scale = self.outs[on.out].ui_scale();

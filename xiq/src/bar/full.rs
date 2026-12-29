@@ -8,13 +8,14 @@
 //! panels (now playing, calendar, the popups) hang from its bottom edge, as
 //! they do from the notch.
 
-use crate::app::{STYLE_COMPACT, STYLE_CURVED, STYLE_FLOAT, STYLE_ISLANDS, STYLE_TABS};
+use crate::app::{STYLE_COMPACT, STYLE_CURVED, STYLE_FLOAT, STYLE_FULL, STYLE_ISLANDS, STYLE_TABS};
 use crate::bar::notch::{fade, recorded_w};
 use crate::bar::parts::{Parts, Side};
 use crate::bar::size::Size;
 use crate::bar::status::{Place, Show};
 use crate::config as N;
 use crate::model::{BarModel, Target};
+use crate::ui::render::deco::PAST;
 use crate::ui::render::fb::Rect;
 use crate::ui::render::font::{Family, FontSet};
 use crate::ui::scene::{Align, HAlign, Item, ScreenEdge, Style};
@@ -134,7 +135,31 @@ pub fn free(style: u8) -> u32 {
 
 /// How far the bar's shape reaches below the bar.
 pub fn below(style: u8) -> u32 {
-    if style == STYLE_CURVED { CURVE } else { 0 }
+    whole(style).unwrap_or(0)
+}
+
+/// Of a bar that is in one piece all along its edge, how far its ends run down
+/// the screen's sides.
+pub fn whole(style: u8) -> Option<u32> {
+    match style {
+        STYLE_FULL => Some(0),
+        STYLE_CURVED => Some(CURVE),
+        _ => None,
+    }
+}
+
+/// Such a bar's shape at that edge of its surface, which is so large: so deep,
+/// its ends (the left or the top one, and the other) running on so far.
+pub fn along(at: ScreenEdge, (w, h): (f32, f32), deep: f32, ends: [f32; 2], color: [u8; 4]) -> Item {
+    // (Beyond the screen on three sides, so that no pixel there is half full.)
+    let (long, thick) = (2.0 * PAST, deep + PAST);
+    let (x, y, w, h) = match at {
+        ScreenEdge::Top => (-PAST, -PAST, w + long, thick),
+        ScreenEdge::Bottom => (-PAST, h - deep, w + long, thick),
+        ScreenEdge::Left => (-PAST, -PAST, thick, h + long),
+        ScreenEdge::Right => (w - deep, -PAST, thick, h + long),
+    };
+    Item::Curved { x, y, w, h, at, ends: ends.map(|on| (PAST, on)), color }
 }
 
 /// Where what opens under the bar may be, from left to right.
@@ -308,8 +333,8 @@ pub fn layout(v: &Show, parts: &Parts, middle: Middle, w: u32) -> Laid {
             }
         };
         (there.iter().zip(&pieces).map(shape).collect(), there)
-    } else if v.style == STYLE_CURVED {
-        (vec![Item::Curved { rect: bar, at: ScreenEdge::Top, drop: CURVE as f32, past: 0.0, color: bg }], vec![bar])
+    } else if let Some(on) = whole(v.style) {
+        (vec![along(ScreenEdge::Top, (w as f32, bar.h as f32), bar.h as f32, [on as f32; 2], bg)], vec![bar])
     } else {
         (vec![panel(bar, Some(bg), radius, None)], vec![bar])
     };
@@ -329,7 +354,6 @@ fn tab(r: Rect, w: u32, color: [u8; 4]) -> Item {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::STYLE_FULL;
     use crate::bar::notch::Look;
     use crate::bar::parts::Part;
     use crate::bar::syspanel::TrayIcon;

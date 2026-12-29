@@ -304,7 +304,7 @@ impl AppState {
         // can't fit there, skips past the dock back to the screen edge. Never
         // half on, half off.
         let face = self.dock_face(i);
-        let first = self.outs[i].bar_h() + BELOW_BAR;
+        let first = self.top_right(i, WIN_W) + BELOW_BAR;
         let base = first - F; // surface top, screen y
         let dock_px = face.map_or(0, |f| f.2);
         let win_w = WIN_W + dock_px;

@@ -18,10 +18,12 @@ use crate::launcher::desktop::App;
 use crate::ui::anim::Tween;
 use crate::ui::scene::{Item, Style};
 
+mod joined;
 mod look;
 pub(super) mod more;
 mod size;
 
+pub use joined::{Joined, Kept};
 pub use look::{DockLook, Icons, Plan};
 pub use size::{ICONS, Size};
 
@@ -334,14 +336,14 @@ pub fn dock_room() -> u32 {
 pub struct Told {
     plan: Plan,
     reserve: bool,
-    /// Left free of its edge above it.
-    above: u32,
+    /// The bar has this of the screen.
+    kept: Kept,
 }
 
 /// Tells the compositor where a dock's surface goes and how large it is; the
 /// bar keeps `bar` of the screen for itself.
 fn tell(layer: &wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, told: &Told, bar: u32, scale: f32) {
-    let Told { plan, reserve, above } = told;
+    let Told { plan, reserve, kept } = told;
     layer.set_layer(Layer::Top);
     let (edge, ends) = plan.edge.anchors();
     let (w, h) = plan.surface();
@@ -354,9 +356,9 @@ fn tell(layer: &wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surfa
         layer.set_anchor(edge);
         layer.set_size(w, h);
     }
-    // (One that reserves is put below what the bar does.)
-    let above = if *reserve { above.saturating_sub(bar) } else { *above };
-    layer.set_margin(crate::app::up(above, scale) as i32, 0, 0, 0);
+    // (One that reserves is put beside what the bar does.)
+    let off = |edge| crate::app::up(if *reserve { kept.at(edge).saturating_sub(bar) } else { kept.at(edge) }, scale) as i32;
+    layer.set_margin(off(Edge::Top), off(Edge::Right), off(Edge::Bottom), off(Edge::Left));
     // Reserved: windows keep clear of its edge, by as much as it is deep.
     layer.set_exclusive_zone(if *reserve { crate::app::up(plan.deep(), scale) as i32 } else { -1 });
     layer.set_keyboard_interactivity(KeyboardInteractivity::None);
@@ -371,6 +373,8 @@ pub struct DockOut {
     /// Windows were on the dock at the last look (dodge).
     covered: bool,
     pub told: Option<Told>,
+    /// The bar that it was drawn beside.
+    beside: Option<joined::Beside>,
 }
 
 impl DockOut {
@@ -503,40 +507,24 @@ impl AppState {
         self.outs.get(i).map_or(self.dock.look, |o| self.dock.look_of(&o.name))
     }
 
-    /// What a dock as long as the side it is at leaves free over it: a classic
-    /// bar that stays.
-    pub(super) fn dock_above(&self, i: usize) -> u32 {
-        let o = &self.outs[i];
-        let stays = self.bar_style(i) != STYLE_NOTCH && self.bar_prefs.of(&o.name).clock_mode == 0;
-        if stays && self.dock_look(i).stretches() && self.dock_edge(i).vertical() { o.hang_y() } else { 0 }
-    }
-
-    /// The dock on output `i`, with `n` icons.
-    pub(super) fn dock_plan(&self, i: usize, n: impl Into<Icons>) -> Plan {
-        let o = &self.outs[i];
-        let (look, edge, (sw, sh)) = (self.dock_look(i), self.dock_edge(i), o.screen());
-        // One as long as its edge has the length that the compositor gave it,
-        // once it has: others may keep some of the edge for themselves.
-        let given = o.dock.told.filter(|t| t.plan.stretches() && t.plan.edge == edge).and(o.drop(Kind::Dock).surf.conf);
-        let whole = match given {
-            Some((w, h)) => if edge.vertical() { h } else { w },
-            None => if edge.vertical() { sh.saturating_sub(self.dock_above(i)) } else { sw },
-        };
-        Plan::new(look, self.dock.size_of(&o.name), edge, n, whole, dock_room())
-    }
-
     /// The dock's screen rect on output `i` (fully out), for `n` icons.
-    fn dock_screen_rect(&self, i: usize, n: impl Into<Icons>) -> Rect {
-        self.dock_plan(i, n).on_screen(self.outs[i].screen(), self.dock_above(i))
+    pub(super) fn dock_screen_rect(&self, i: usize, n: impl Into<Icons>) -> Rect {
+        self.dock_plan(i, n).on_screen(self.outs[i].screen(), self.dock_kept(i))
     }
 
     /// Does the dock on output `i` have to make way for xiq itself?
     fn dock_blocked(&self, i: usize) -> bool {
+        // The bar's panels come out of it where the dock does.
+        let panels = [&self.np_ext, &self.cal_ext, &self.sys_ext];
+        if self.bar_style(i) != STYLE_NOTCH && self.bar_edge(i) == self.dock_edge(i) && i == self.active_out && panels.iter().any(|t| t.target() > 0.0 || t.value() > 0.001) {
+            return true;
+        }
         match self.dock_edge(i) {
             Edge::Bottom => self.panel_at(i, stand::Place::Bottom),
-            // The bar (and its panels) unroll from the top edge.
+            // The notch (and its panels) unroll from the top edge.
             Edge::Top => {
                 i == self.active_out
+                    && self.bar_style(i) == STYLE_NOTCH
                     && (self.bar_wants || self.reveal_of(i) > 0.001)
                     || self.panel_at(i, stand::Place::Top)
             }
@@ -636,7 +624,9 @@ impl AppState {
         }
         let round = self.dock_plan(i, n).flat()?;
         let r = self.dock_screen_rect(i, n);
-        Some((r.y + round, r.bottom().saturating_sub(round), self.dock_plan(i, n).out(ext)))
+        let plan = self.dock_plan(i, n);
+        let out = self.dock_kept(i).at(Edge::Right) + plan.from().round() as u32 + plan.out(ext);
+        Some((r.y + round, r.bottom().saturating_sub(round), out))
     }
 
     /// Click on dock icon `k` of output `out`.
@@ -872,7 +862,7 @@ impl AppState {
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
-        let told = Told { plan, reserve: self.dock_reserve(i), above: self.dock_above(i) };
+        let told = Told { plan: plan.at_rest(), reserve: self.dock_reserve(i), kept: self.dock_kept(i) };
         {
             let o = &mut self.outs[i];
             let d = &mut o.drops[Kind::Dock.drop_idx()];
@@ -952,7 +942,7 @@ impl AppState {
         let vis = plan.seen(ext);
         let input = vec![plan.input(ext)];
         let moving = self.outs[i].dock.ext.as_ref().is_some_and(|t| t.is_active());
-        let blur = self.blur();
+        let (blur, across) = (self.blur(), self.frame_across(i, Kind::Dock));
         let frosted = AppState::frost_theme();
         let AppState { fonts, outs, shm, .. } = self;
         let (Some(fonts), Some(shm)) = (fonts.as_ref(), shm.as_ref()) else { return };
@@ -979,10 +969,12 @@ impl AppState {
         // (Round the background alone: under the icons, some of which stand
         // out of it.)
         let deco = N::chrome_deco();
-        let open = plan.open(ext);
+        let (open, free) = (plan.sides(ext, d.surf.sc()), plan.free());
         let mut dc = d.surf.deco.take_out();
+        dc.across(across);
         let committed = d.surf.present(shm, &comp, qh, sid(i, Kind::Dock), input, changed, |b, clip| {
             b.clipped(clip).fill(0);
+            let clip = Rect::intersect(clip, free);
             dc.under(&mut b.clipped(clip), &items[..shapes], deco, open, fonts);
             let r = crate::ui::scene::CpuRenderer::new(fonts);
             r.render(&items[..shapes], &mut b.clipped(clip));
@@ -1076,7 +1068,7 @@ mod tests {
             let r = app.dock_screen_rect(0, 3);
             assert_eq!((r.x, r.y, r.bottom()), (0, if above { app.outs[0].bar_h() } else { 0 }, 1080));
             app.dock.set_look("A", DockLook::Floating);
-            assert_eq!(app.dock_above(0), 0, "the others are in the middle of it");
+            assert_eq!(app.dock_kept(0).by, 0, "the others are in the middle of it");
         }
     }
 }

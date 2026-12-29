@@ -313,7 +313,7 @@ fn on_screen(d: &mut Desk, size: (u32, u32), k: u32) -> (Rect, Rect) {
         Edge::Right => (x + 1920 - told.from - told.deep, y),
     };
     let icons = d.app.dock_count();
-    (Rect::new(x, y, size.0, size.1), d.app.dock_plan(0, icons).on_screen((1920, 1080), d.app.dock_above(0)))
+    (Rect::new(x, y, size.0, size.1), d.app.dock_plan(0, icons).on_screen((1920, 1080), d.app.dock_kept(0)))
 }
 
 #[test]
