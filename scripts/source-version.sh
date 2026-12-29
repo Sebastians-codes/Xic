@@ -16,10 +16,11 @@ xic)
         xic/clip xic/layout xic/wire xic/dbus xic/pipewire xic/protocols xic/keymaps
     ;;
 xiq)
-    # xiq generates its side of xic's protocols from them, and shows its
+    # xiq generates its side of xic's protocols from them, speaks to PipeWire
+    # as xic does, and shows its
     # shortcuts.
     set -- xiq/build.rs xiq/Cargo.toml xiq/Cargo.lock xiq/.cargo xiq/src xic/protocols \
-        xic/shortcuts.txt
+        xic/pipewire xic/shortcuts.txt
     ;;
 *)
     echo "usage: source-version.sh xic|xiq [--paths]" >&2

@@ -54,6 +54,10 @@ impl Writer {
         });
     }
 
+    pub fn float(&mut self, value: f32) {
+        self.value(kind::FLOAT, |w| w.word(value.to_bits()));
+    }
+
     /// Text up to its first zero byte, which would end it for the reader.
     pub fn string(&mut self, value: &str) {
         let text = value.split('\0').next().unwrap_or("");

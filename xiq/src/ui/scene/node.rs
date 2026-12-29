@@ -64,6 +64,10 @@ pub enum Item {
     /// `step` px apart, the newest at the right edge plus `shift` px (it
     /// scrolls in as `shift` eases to 0). A `line` stroke over a `fill`.
     Graph { rect: Rect, values: std::sync::Arc<Vec<f32>>, step: f32, shift: f32, line: Rgba, fill: Rgba },
+    /// A curve of `values` across all of `rect`, up and down from its middle,
+    /// which are `most` away from that at its edges: a stroke `width` thick,
+    /// with `fill` between it and the middle.
+    Contour { rect: Rect, values: std::sync::Arc<Vec<f32>>, most: f32, width: f32, line: Rgba, fill: Rgba },
     /// Pictures side by side along `rect`, which cuts them off at its ends.
     Film { rect: Rect, radius: f32, film: crate::ui::render::film::Film },
     /// And bars.

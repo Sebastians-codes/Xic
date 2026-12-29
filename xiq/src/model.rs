@@ -115,6 +115,8 @@ pub enum Target {
     Clip(ClipAct),
     /// The soundboard.
     Board(BoardAct),
+    /// The sound popup's equalizer.
+    Eq(EqAct),
     /// A notification card (index into its monitor's stack).
     Notif(u8),
     /// Button b of notification card k (as `Notif`).
@@ -135,6 +137,34 @@ impl From<BoardAct> for Target {
     fn from(act: BoardAct) -> Self {
         Target::Board(act)
     }
+}
+
+impl From<EqAct> for Target {
+    fn from(act: EqAct) -> Self {
+        Target::Eq(act)
+    }
+}
+
+/// What can be pressed of the equalizer, whose curves go by their numbers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EqAct {
+    /// Whether the output is played through its curve.
+    On,
+    /// It is played through that one.
+    Pick(u32),
+    /// The next few of them.
+    More,
+    /// The chosen one is changed, or a new one drawn.
+    Edit,
+    New,
+    /// Of the one that is changed: its name, its bands on the graph, how wide
+    /// the one picked is, and all of them flat.
+    Name,
+    Graph,
+    Width,
+    Flat,
+    Delete,
+    Done,
 }
 
 /// What can be pressed on the soundboard, whose sounds go by their numbers.

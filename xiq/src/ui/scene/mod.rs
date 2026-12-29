@@ -64,7 +64,7 @@ pub fn item_bounds(item: &Item, fonts: &FontSet) -> Rect {
             let (from, to) = (within.from, within.to);
             rect_f(x0.max(from.0), y0.max(from.1), x1.min(to.0).max(from.0), y1.min(to.1).max(from.1))
         }
-        Item::Graph { rect, .. } => *rect,
+        Item::Graph { rect, .. } | Item::Contour { rect, .. } => *rect,
         Item::Cover { rect, .. } | Item::Film { rect, .. } | Item::Bars { rect, .. } | Item::Glow { rect, .. } => *rect,
         Item::SideDrop { edge, top, h, ext, fillet, left, .. } => {
             if *left {
@@ -239,6 +239,9 @@ impl<'a> CpuRenderer<'a> {
                 Item::Graph { rect, values, step, shift, line, fill } => {
                     crate::ui::render::path::fill_graph(&mut buf.clipped(*rect), *rect, values, *step, *shift, *line, *fill)
                 }
+                Item::Contour { rect, values, most, width, line, fill } => {
+                    crate::ui::render::path::fill_contour(&mut buf.clipped(*rect), *rect, values, *most, *width, (*line, *fill))
+                }
                 Item::Arc { cx, cy, r, width, start, sweep, color } => {
                     crate::ui::render::path::fill_arc(buf, *cx, *cy, *r, *width, *start, *sweep, *color)
                 }
@@ -315,7 +318,7 @@ pub fn map_colors(items: &mut [Item], f: impl Fn([u8; 4]) -> [u8; 4]) {
             | Item::Line { color, .. }
             | Item::Pill { color, .. }
             | Item::Icon { color, .. } => *color = f(*color),
-            Item::Graph { line, fill, .. } => {
+            Item::Graph { line, fill, .. } | Item::Contour { line, fill, .. } => {
                 *line = f(*line);
                 *fill = f(*fill);
             }
@@ -338,7 +341,7 @@ pub fn translate_items(items: &mut [Item], dx: u32, dy: u32) {
     };
     for it in items {
         match it {
-            Item::Panel { rect, .. } | Item::Text { rect, .. } | Item::Graph { rect, .. } | Item::Image { rect, .. } | Item::Icon { rect, .. } | Item::Curved { rect, .. } => r(rect),
+            Item::Panel { rect, .. } | Item::Text { rect, .. } | Item::Graph { rect, .. } | Item::Contour { rect, .. } | Item::Image { rect, .. } | Item::Icon { rect, .. } | Item::Curved { rect, .. } => r(rect),
             Item::Notch { bar, bump, .. } => {
                 r(bar);
                 r(bump);
@@ -442,6 +445,10 @@ pub fn scale_items(items: &mut [Item], s: f32) {
                 r(rect);
                 *drop *= s;
                 *past *= s;
+            }
+            Item::Contour { rect, width, .. } => {
+                r(rect);
+                *width *= s;
             }
             Item::Graph { rect, step, shift, .. } => {
                 r(rect);
@@ -576,7 +583,9 @@ mod tests {
             Item::Pill { x: 1.0, y: 2.0, w: 3.0, h: 4.0, color: [0; 4] },
             Item::Rise { x: 1.0, bottom: 10.0, w: 3.0, ext: 4.0, fillet: 1.0, radius: 1.0, color: [0; 4] },
         ];
+        v.push(Item::Contour { rect: Rect::new(1, 2, 3, 4), values: Default::default(), most: 1.0, width: 2.0, line: [0; 4], fill: [0; 4] });
         translate_items(&mut v, 5, 7);
+        assert!(matches!(v[3], Item::Contour { rect, .. } if rect == Rect::new(6, 9, 3, 4)));
         assert!(matches!(v[0], Item::Panel { rect, .. } if rect == Rect::new(6, 9, 3, 4)));
         assert!(matches!(v[1], Item::Pill { x, y, .. } if x == 6.0 && y == 9.0));
         assert!(matches!(v[2], Item::Rise { x, bottom, .. } if x == 6.0 && bottom == 17.0));

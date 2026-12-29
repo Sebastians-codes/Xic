@@ -108,7 +108,7 @@ impl AppState {
         let (asking, adding) = (self.password.as_ref().map(Password::shown), self.adding.as_ref().map(Adding::shown));
         let (popup, vol, muted) = (self.popups.shown(), self.vol_disp.value(), self.model.muted);
         let (battery, battery_apart) = (self.battery_more, self.battery_apart());
-        let v = View { popup, vol, muted, stats: &self.sys_stats, battery, battery_apart, snap: &self.sys_snap, night, hover: None, tray: &tray, page: self.net_page, asking, adding, sure: None };
+        let v = View { popup, vol, muted, stats: &self.sys_stats, battery, battery_apart, snap: &self.sys_snap, night, hover: None, tray: &tray, page: self.net_page, asking, adding, sure: None, eq: self.eq.view() };
         syspanel::panel_h(syspanel::layout(400, &v, fonts).content_h)
     }
 
@@ -178,6 +178,7 @@ impl AppState {
             let h = self.sys_panel_h() as f32;
             self.sys_body.set(h);
         }
+        let eq_moved = self.step_eq(dt);
         if self.sys_visible() {
             let h = self.sys_panel_h() as f32;
             if self.sys_ext.value() < 0.001 {
@@ -195,7 +196,7 @@ impl AppState {
         if let Some(n) = self.night.as_mut() {
             n.tick(); // a debounced apply that's due (sys_active keeps us awake)
         }
-        let moved = [self.sys_ext.step(dt), self.sys_body.step(dt)].contains(&true);
+        let moved = [self.sys_ext.step(dt), self.sys_body.step(dt), eq_moved].contains(&true);
         if moved {
             self.dirty_drop(Kind::Sys);
         }
@@ -211,12 +212,13 @@ impl AppState {
     }
 
     pub(super) fn sys_active(&self) -> bool {
-        self.sys_ext.is_active() || self.sys_body.is_active() || self.night.as_ref().is_some_and(|n| n.pending())
+        self.sys_ext.is_active() || self.sys_body.is_active() || self.eq.is_active() || self.night.as_ref().is_some_and(|n| n.pending())
     }
 
     /// 1 Hz: machine stats every 2 s while the panel is open or a widget
     /// graphs them.
     pub(super) fn sys_tick(&mut self) {
+        self.eq.save();
         if self.sys_ext.target() > 0.0 && self.ticks.is_multiple_of(2) {
             self.look_at_battery();
         }
@@ -259,7 +261,7 @@ impl AppState {
 
     /// Whether the panel is to have the keyboard: something is typed into it.
     pub(super) fn sys_wants_keys(&self) -> bool {
-        self.pairing_wants_keys() || self.password_wants_keys()
+        self.pairing_wants_keys() || self.password_wants_keys() || self.eq.naming()
     }
 
     pub(super) fn sys_has_keys(&self) -> bool {
@@ -271,6 +273,8 @@ impl AppState {
             self.pairing_key(k);
         } else if self.password_wants_keys() {
             self.password_key(k);
+        } else if self.eq.editing() {
+            self.eq_key(k);
         } else if k == crate::launcher::Key::Escape {
             self.close_popup();
         }
@@ -282,6 +286,7 @@ impl AppState {
             self.leave_pairing();
         }
         self.password_left(true);
+        self.eq_named();
     }
 
     fn sys_act(&mut self, a: SysAction) {
@@ -354,6 +359,7 @@ impl AppState {
                 self.set_level(Target::Volume, slider_frac(track, x));
             }
             Target::SysMute => self.toggle_mute(),
+            Target::Eq(act) => self.eq_press(act, track, x),
             Target::SysSink(i) => {
                 if let Some(d) = snap.sinks.get(i as usize) {
                     snap.sink = d.name.clone();
@@ -453,7 +459,7 @@ impl AppState {
         let keys = if i == self.active_out { self.popup_keys() } else { Keys::None };
         let has_keys = self.keys_on == Some(sid(i, Kind::Sys));
         let (battery, battery_apart) = (self.battery_more, self.battery_apart());
-        let AppState { fonts, outs, shm, comp, drop_hover_target, trim_due, sys_stats, sys_snap, night, net_page, password, adding, power_sure, sys_gives_keys, popups, vol_disp, model, .. } = self;
+        let AppState { fonts, outs, shm, comp, drop_hover_target, trim_due, sys_stats, sys_snap, night, net_page, password, adding, power_sure, eq, sys_gives_keys, popups, vol_disp, model, .. } = self;
         let (Some(fonts), Some(shm), Some(comp), Some(night)) = (fonts.as_ref(), shm.as_ref(), comp.as_ref(), night.as_ref())
         else {
             return;
@@ -484,7 +490,7 @@ impl AppState {
         let hover = drop_hover_target.filter(|_| ext >= 0.99);
         let (asking, adding) = (password.as_ref().map(Password::shown), adding.as_ref().map(Adding::shown));
         let (popup, vol, muted) = (popups.shown(), vol_disp.value(), model.muted);
-        let view = View { popup, vol, muted, stats: sys_stats, battery, battery_apart, snap: sys_snap, night, hover, tray: &tray, page: *net_page, asking, adding, sure: *power_sure };
+        let view = View { popup, vol, muted, stats: sys_stats, battery, battery_apart, snap: sys_snap, night, hover, tray: &tray, page: *net_page, asking, adding, sure: *power_sure, eq: eq.view() };
         let lay = syspanel::layout(g.body_w, &view, fonts);
         let mut items = syspanel::items(&g, &lay, ext_h);
         // (The background is drawn — and frosted — by the bar.)

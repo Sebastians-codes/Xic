@@ -1,5 +1,6 @@
 //! PipeWire's native protocol, as much of it as a program that offers a
-//! video stream or listens to others' sound needs. Pure: bytes in, bytes out. Sockets, shared memory and
+//! video stream, listens to others' sound or sets what an output does to it
+//! needs. Pure: bytes in, bytes out. Sockets, shared memory and
 //! file descriptors are the caller's; a descriptor value is its index among
 //! those sent with the message.
 
@@ -9,6 +10,7 @@ pub mod capture;
 pub mod event;
 pub mod graph;
 pub mod message;
+pub mod outputs;
 pub mod parameter;
 pub mod pod;
 pub mod pool;
