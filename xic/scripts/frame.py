@@ -164,6 +164,29 @@ class Frame(xlip.Xlip):
                 raise e2e.Failed(f"nothing opened past the dock at the {bar}")
             time.sleep(1.4)
 
+    def menus(self):
+        """The bar's menu and a notification are beside the bar, on the screen,
+        with everything drawn larger too."""
+        def at(v):
+            return int(v * 1.25)
+
+        for bar, spot, menu, card in (
+            ("bottom", (500, HIGH - 18), (540, HIGH - at(BAR) - 40), (WIDE - 60, 30)),
+            ("left", (18, 320), (at(BAR) + 60, 400), (WIDE - 60, 30)),
+            ("right", (WIDE - 18, 320), (WIDE - at(BAR) - 60, 400), (WIDE - at(BAR) - 60, 30)),
+        ):
+            before = self.looks(f"large-{bar}", bar=bar, dock="bottom" if bar != "bottom" else "left", scale=1.25)
+            self.press(spot, RIGHT_BUTTON)
+            shot = self.shot(f"menu-{bar}")
+            if self.pixel(shot, menu) == self.pixel(before, menu):
+                raise e2e.Failed(f"no menu beside the bar at the {bar}")
+            self.press((WIDE // 2, HIGH // 2))
+            subprocess.run(["notify-send", "-t", "4000", "A message", "It is beside the bar."], check=True, timeout=5)
+            time.sleep(1.2)
+            shot = self.shot(f"told-{bar}")
+            if self.pixel(shot, card) == self.pixel(before, card):
+                raise e2e.Failed(f"no notification with the bar at the {bar}")
+
     def moves(self):
         """The bar goes to another edge as that is chosen, and opens there."""
         self.looks("before", bar="top", dock="top")
@@ -234,4 +257,4 @@ class Frame(xlip.Xlip):
 
 
 if __name__ == "__main__":
-    xlip.drive("frame", Frame, ["corner", "under", "sides", "panels", "past", "moves", "hides"], prepare)
+    xlip.drive("frame", Frame, ["corner", "under", "sides", "panels", "past", "menus", "moves", "hides"], prepare)

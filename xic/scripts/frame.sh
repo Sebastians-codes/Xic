@@ -22,7 +22,7 @@ if [[ $# -gt 0 ]]; then
     exit
 fi
 runs=()
-for one in corner under sides panels past moves hides; do
+for one in corner under sides panels past menus moves hides; do
     part "$one" &
     runs+=($!)
 done
