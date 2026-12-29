@@ -291,6 +291,7 @@ impl AppState {
     pub(crate) fn screen_lies(&mut self, i: usize, at: Option<(i32, i32)>, size: Option<(u32, u32)>) {
         let Some(o) = self.outs.get_mut(i) else { return };
         (o.lies, o.logical) = (at.unwrap_or(o.lies), size.unwrap_or(o.logical));
+        o.is_large(size.unwrap_or((0, 0)));
         self.settings_screens.put = None;
         self.dirty_settings();
     }

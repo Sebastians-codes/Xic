@@ -1,12 +1,14 @@
-//! The classic bars (Settings → Bar → Style): a full-width strip along the
-//! top edge, or a floating rounded one inset from it. Unlike the notch they
+//! The classic bars (Settings → Bar → Style): a full-width strip along an
+//! edge, or a floating rounded one inset from it. Unlike the notch they
 //! are always there (reserving their space) and show what a desktop bar is
 //! expected to: the song and the clock in the middle, and at its sides what
 //! the user arranged there (`bar::status`).
 //!
 //! Pure: the display list and where things are. `app` presents it; the
-//! panels (now playing, calendar, the popups) hang from its bottom edge, as
-//! they do from the notch.
+//! panels (now playing, calendar, the popups) come out of its inner side, as
+//! they do from the notch. Everything is worked out as for a bar at the top;
+//! [`turn`] has it at the others. What is in one at the screen's sides stands on
+//! top of each other instead (`bar::upright`).
 
 use crate::app::{STYLE_COMPACT, STYLE_CURVED, STYLE_FLOAT, STYLE_FULL, STYLE_ISLANDS, STYLE_TABS};
 use crate::bar::notch::{fade, recorded_w};
@@ -93,11 +95,11 @@ pub fn refresh_gaps() -> bool {
 }
 /// Content padding from the bar's ends, and what is kept free beside the
 /// middle and the song.
-const PAD: u32 = 16;
+pub(super) const PAD: u32 = 16;
 const APART: u32 = 24;
-const CLOCK_SIZE: f32 = 15.0;
+pub(super) const CLOCK_SIZE: f32 = 15.0;
 const TEXT: f32 = 12.0;
-const CLOCK_GAP: u32 = 12;
+pub(super) const CLOCK_GAP: u32 = 12;
 /// The pieces of a bar in pieces: how far they are apart, how those at the top
 /// edge flare into it, and how round they are below.
 const BETWEEN: u32 = 8;
@@ -107,13 +109,24 @@ const TAB_R: f32 = 14.0;
 pub const CURVE: u32 = 16;
 /// How far below a bar in pieces that hangs which opens under it: a piece is
 /// narrower than that, so it stands by itself.
-const FREE: u32 = 8;
+pub const FREE: u32 = 8;
 /// The longest the song gets, and the shortest that is worth showing.
 const SONG_MAX: u32 = 300;
 const SONG_MIN: u32 = 60;
 
+/// Where that rectangle of a bar at the top is in one at `at`, both in what is
+/// `deep` from the screen's edge on.
+pub fn turn(at: ScreenEdge, deep: u32, r: Rect) -> Rect {
+    match at {
+        ScreenEdge::Top => r,
+        ScreenEdge::Bottom => Rect::new(r.x, deep.saturating_sub(r.bottom()), r.w, r.h),
+        ScreenEdge::Left => Rect::new(r.y, r.x, r.h, r.w),
+        ScreenEdge::Right => Rect::new(deep.saturating_sub(r.bottom()), r.x, r.h, r.w),
+    }
+}
+
 /// The bar's own rectangle on a surface `w` wide, and its corner radius; of a
-/// bar in pieces, all that they may take.
+/// bar in pieces, all that they may take. (As one at the top has it.)
 pub fn frame(style: u8, w: u32, size: Size) -> (Rect, f32) {
     let floats = [STYLE_FLOAT, STYLE_ISLANDS, STYLE_COMPACT].contains(&style);
     if !floats {
@@ -170,7 +183,7 @@ pub fn room(style: u8, w: u32, size: Size) -> (i32, i32) {
 }
 
 /// What is kept free between the middle and the sides.
-fn apart(style: u8) -> u32 {
+pub(super) fn apart(style: u8) -> u32 {
     match style {
         STYLE_ISLANDS => 2 * PAD + BETWEEN,
         STYLE_TABS => 2 * (PAD + FLARE),
@@ -226,27 +239,32 @@ pub struct Laid {
     /// The bar's background, in one piece or more (decorated and frosted): the
     /// first of the items.
     pub shapes: Vec<Item>,
-    /// Where it takes the pointer.
+    /// Where it takes the pointer: as if it were at the top.
     pub holds: Vec<Rect>,
-    /// Where the clock and the date are: from where, and how wide.
+    /// Where the clock and the date are along it: from where, and how long.
     pub middle: (u32, u32),
     /// Where the song is: hovering it opens the now-playing panel.
     pub np_zone: Option<Rect>,
 }
 
-fn text(rect: Rect, s: String, color: [u8; 4], size: f32, family: Family, tracking: f32, tag: Option<Target>) -> Item {
+pub(super) fn text(rect: Rect, s: String, color: [u8; 4], size: f32, family: Family, tracking: f32, tag: Option<Target>) -> Item {
     Item::Text { rect, text: s, color, size, family, tracking, halign: HAlign::Left, valign: Align::Center, clip: false, tag }
 }
 
-fn panel(rect: Rect, color: Option<[u8; 4]>, radius: f32, tag: Option<Target>) -> Item {
+pub(super) fn panel(rect: Rect, color: Option<[u8; 4]>, radius: f32, tag: Option<Target>) -> Item {
     let mut style = Style::default().radius(radius);
     style.bg = color;
     Item::Panel { rect, style, tag }
 }
 
+/// The bar on what is so deep from the screen's edge on as it is, and `w` long.
 pub fn layout(v: &Show, parts: &Parts, middle: Middle, w: u32) -> Laid {
+    if v.at.upright() {
+        return super::upright::layout(v, parts, middle, w);
+    }
     let (model, size, fonts, a) = (v.model, v.size, v.fonts, v.look.alpha);
-    let (mut bar, radius) = frame(v.style, w, size);
+    let (flat, radius) = frame(v.style, w, size);
+    let mut bar = turn(v.at, size.h(), flat);
     let mut items = Vec::new();
     let apart = apart(v.style);
     let cw = middle.width(model, size, fonts);
@@ -320,35 +338,55 @@ pub fn layout(v: &Show, parts: &Parts, middle: Middle, w: u32) -> Laid {
     items.extend(right);
 
     // ---- under it all, the bar.
-    let bg = N::bar_bg();
-    let (shapes, holds) = if v.style == STYLE_ISLANDS || v.style == STYLE_TABS {
-        pieces.extend([(outer, lw, 1.0), (end - rw, rw, 1.0)]);
-        pieces.retain(|p| p.1 > 0);
-        let there: Vec<Rect> = pieces.iter().map(|(x, w, _)| row(x - PAD, w + 2 * PAD)).collect();
-        let shape = |(r, p): (&Rect, &(u32, u32, f32))| {
-            if v.style == STYLE_ISLANDS {
-                panel(*r, Some(fade(bg, p.2)), radius, None)
-            } else {
-                tab(*r, w, fade(bg, p.2))
-            }
-        };
-        (there.iter().zip(&pieces).map(shape).collect(), there)
-    } else if let Some(on) = whole(v.style) {
-        (vec![along(ScreenEdge::Top, (w as f32, bar.h as f32), bar.h as f32, [on as f32; 2], bg)], vec![bar])
-    } else {
-        (vec![panel(bar, Some(bg), radius, None)], vec![bar])
-    };
+    pieces.extend([(outer, lw, 1.0), (end - rw, rw, 1.0)]);
+    let (shapes, holds) = body(v, w, (Rect { x: bar.x, w: bar.w, ..flat }, radius), pieces);
     items.splice(0..0, shapes.iter().cloned());
     Laid { items, shapes, holds, middle: (cx0, cw), np_zone }
 }
 
-/// A piece that hangs from the top edge; one at the screen's side comes out of
-/// that too, so its corner there is out of sight.
-fn tab(r: Rect, w: u32, color: [u8; 4]) -> Item {
+/// The bar itself, `long` as its surface is: its shapes, and where it takes the
+/// pointer. `flat` is all of it, and how round, and `pieces` are what a bar in
+/// pieces has one for each of: from where along it, how long, and how much of it
+/// there is.
+pub(super) fn body(v: &Show, long: u32, (flat, radius): (Rect, f32), mut pieces: Vec<(u32, u32, f32)>) -> (Vec<Item>, Vec<Rect>) {
+    let (bg, deep) = (N::bar_bg(), v.size.h());
+    if v.style != STYLE_ISLANDS && v.style != STYLE_TABS {
+        let shape = match whole(v.style) {
+            Some(on) => {
+                let (long, deep) = (long as f32, deep as f32);
+                along(v.at, if v.at.upright() { (deep, long) } else { (long, deep) }, deep, [on as f32; 2], bg)
+            }
+            None => panel(turn(v.at, deep, flat), Some(bg), radius, None),
+        };
+        return (vec![shape], vec![flat]);
+    }
+    pieces.retain(|p| p.1 > 0);
+    let there: Vec<Rect> = pieces.iter().map(|(from, long, _)| Rect::new(from - PAD, flat.y, long + 2 * PAD, flat.h)).collect();
+    let shape = |(r, p): (&Rect, &(u32, u32, f32))| {
+        if v.style == STYLE_ISLANDS {
+            panel(turn(v.at, deep, *r), Some(fade(bg, p.2)), radius, None)
+        } else {
+            tab(v.at, deep, *r, long, fade(bg, p.2))
+        }
+    };
+    (there.iter().zip(&pieces).map(shape).collect(), there)
+}
+
+/// A piece that comes out of the screen's edge; one at that edge's end comes out
+/// of the side there too, so its corner there is out of sight.
+fn tab(at: ScreenEdge, deep: u32, r: Rect, long: u32, color: [u8; 4]) -> Item {
     let hidden = 2.0 * TAB_R;
     let from = if r.x == 0 { -hidden } else { r.x as f32 };
-    let to = if r.right() >= w { w as f32 + hidden } else { r.right() as f32 };
-    Item::Droplet { x: from, y: r.y as f32, w: to - from, ext: r.h as f32, fillet: FLARE as f32, radius: TAB_R, color }
+    let to = if r.right() >= long { long as f32 + hidden } else { r.right() as f32 };
+    let (long, ext, fillet, radius) = (to - from, r.h as f32, FLARE as f32, TAB_R);
+    // (At the far end of a surface a little beyond it: see `PAST`.)
+    let (end, past) = (deep as f32 + PAST, ext + PAST);
+    match at {
+        ScreenEdge::Top => Item::Droplet { x: from, y: r.y as f32, w: long, ext, fillet, radius, color },
+        ScreenEdge::Bottom => Item::Rise { x: from, bottom: end, w: long, ext: past, fillet, radius, color },
+        ScreenEdge::Left => Item::SideDrop { edge: 0.0, top: from, h: long, ext, fillet, radius, color, left: true },
+        ScreenEdge::Right => Item::SideDrop { edge: end, top: from, h: long, ext: past, fillet, radius, color, left: false },
+    }
 }
 
 #[cfg(test)]
@@ -367,11 +405,15 @@ mod tests {
     const SONG: &str = "Artist — Song";
 
     fn laid_at(stats: &Stats, tray: &[TrayIcon], style: u8, w: u32, size: Size, parts: Parts) -> Laid {
+        laid_by(ScreenEdge::Top, stats, tray, style, w, size, parts)
+    }
+
+    fn laid_by(at: ScreenEdge, stats: &Stats, tray: &[TrayIcon], style: u8, w: u32, size: Size, parts: Parts) -> Laid {
         let model = BarModel { clock: "21:30".into(), date: "WED · NOV 25".into(), has_backlight: stats.battery.is_some(), vol: 0.5, ..Default::default() };
         let ws = Default::default();
         let look = Look { alpha: 1.0, ws: &ws, vol: 0.5, bright: 0.7, mute: 0.0, night: 0.0, lit: Default::default() };
         let (fonts, snap) = (fonts(), Default::default());
-        let v = Show { model: &model, look: &look, output: "A", stats, snap: &snap, tray, title: Some("a window"), style, size, pinned: None, fonts: &fonts };
+        let v = Show { model: &model, look: &look, output: "A", stats, snap: &snap, tray, title: Some("a window"), style, size, at, pinned: None, fonts: &fonts };
         layout(&v, &parts, Middle { clock: true, date: true, song: Some((SONG, 1.0)) }, w)
     }
 
@@ -500,6 +542,52 @@ mod tests {
             for bar in &l.holds {
                 let middle = (bar.y + bar.h / 2) as i32;
                 assert!((bar.x as i32 + 1..bar.right() as i32 - 1).all(|x| at(x, middle)), "{style}: {bar:?} of {blurred:?}");
+            }
+        }
+    }
+
+    const STYLES: [u8; 6] = [STYLE_FULL, STYLE_FLOAT, STYLE_ISLANDS, STYLE_TABS, STYLE_COMPACT, STYLE_CURVED];
+
+    /// What is on a bar at the bottom is where it is on one at the top, only
+    /// that much further down as the bar itself is.
+    #[test]
+    fn a_bar_at_the_bottom_is_the_one_at_the_top_mirrored() {
+        for style in STYLES {
+            let of = |at| laid_by(at, &Stats::default(), &[], style, 1920, Size::default(), Parts::usual(style));
+            let (top, bottom) = (of(ScreenEdge::Top), of(ScreenEdge::Bottom));
+            assert_eq!((top.middle, top.np_zone, &top.holds), (bottom.middle, bottom.np_zone, &bottom.holds), "{style}");
+            let down = |l: &Laid| match &l.items[l.shapes.len()] {
+                Item::Text { rect, .. } => rect.y,
+                it => panic!("{it:?}"),
+            };
+            let hold = top.holds[0];
+            assert_eq!(down(&top), hold.y);
+            assert_eq!(down(&bottom), turn(ScreenEdge::Bottom, Size::default().h(), hold).y, "{style}");
+        }
+    }
+
+    /// All that a bar takes the pointer in is its own shape, at every edge, and
+    /// one that is at the screen's edge begins right there.
+    #[test]
+    fn a_bar_is_drawn_where_it_takes_the_pointer_at_every_edge() {
+        let (fonts, size) = (fonts(), Size::default());
+        let (deep, long) = (size.h(), 900);
+        for at in [ScreenEdge::Top, ScreenEdge::Bottom, ScreenEdge::Left, ScreenEdge::Right] {
+            for style in STYLES {
+                let l = laid_by(at, &Stats::default(), &[], style, long, size, Parts::usual(style));
+                let surface = if at.upright() { (deep, long) } else { (long, deep) };
+                let drawn = crate::app::trace(&l.shapes, surface, 1.0, &fonts);
+                let there = |x: u32, y: u32| drawn.iter().any(|r| (r[0]..r[0] + r[2]).contains(&(x as i32)) && (r[1]..r[1] + r[3]).contains(&(y as i32)));
+                for hold in &l.holds {
+                    let r = turn(at, deep, *hold);
+                    assert!(r.right() <= surface.0 && r.bottom() <= surface.1, "{at:?} {style}: {r:?}");
+                    let (cx, cy) = (r.x + r.w / 2, r.y + r.h / 2);
+                    assert!(there(cx, cy), "{at:?} {style}");
+                    // Its two long sides, which are as far off the edge as they
+                    // are at the top.
+                    let ends = if at.upright() { [(r.x, cy), (r.right() - 1, cy)] } else { [(cx, r.y), (cx, r.bottom() - 1)] };
+                    assert!(ends.iter().all(|(x, y)| there(*x, *y)), "{at:?} {style}: {r:?} of {drawn:?}");
+                }
             }
         }
     }

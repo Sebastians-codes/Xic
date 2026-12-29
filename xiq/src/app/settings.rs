@@ -878,7 +878,7 @@ impl AppState {
         // Shadows on: room around the panel for its shadow (it's centred,
         // so the margin just grows the surface evenly).
         let m = if N::shadows() { crate::ui::render::deco::SHADOW_MARGIN } else { 0 };
-        let g = crate::bar::nowplaying::Geom { margin_left: 0, w: W + 2 * m, h: h + 2 * m, body_w: W };
+        let g = crate::bar::nowplaying::Geom { margin_left: 0, top: 0, past: 0, w: W + 2 * m, h: h + 2 * m, body_w: W };
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();

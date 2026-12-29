@@ -80,11 +80,11 @@ const SNAP: i32 = 12;
 /// and below the bar; one `gap` beside, above or below another card (or
 /// lined up with its edges) when they're side by side / one above the
 /// other. Each axis on its own; (0, 0) when nothing is near.
-pub fn snap(card: Rect, sw: u32, sh: u32, top: u32, gap: u32, others: &[Rect]) -> (i32, i32) {
+pub fn snap(card: Rect, free: Rect, gap: u32, others: &[Rect]) -> (i32, i32) {
     let (x, y, w, h) = (card.x as i32, card.y as i32, card.w as i32, card.h as i32);
-    let (g, sw, sh, top) = (gap as i32, sw as i32, sh as i32, top as i32);
-    let mut xs = vec![g, sw - g - w];
-    let mut ys = vec![top + g, sh - g - h];
+    let g = gap as i32;
+    let mut xs = vec![free.x as i32 + g, free.right() as i32 - g - w];
+    let mut ys = vec![free.y as i32 + g, free.bottom() as i32 - g - h];
     for o in others {
         let (ox, oy, ow, oh) = (o.x as i32, o.y as i32, o.w as i32, o.h as i32);
         // Side by side (their heights overlap, or nearly): beside it, or
@@ -140,11 +140,11 @@ impl Preset {
     /// already there (`others`, screen coordinates) are respected: the top
     /// presets stack downward below them, the bottom ones upward, center
     /// steps down past them. Returns the card's top-left corner.
-    /// `g`: the gap (the compositor's, as snapping uses); `bar`: the top
-    /// px the bar reserves.
-    pub fn place(self, sw: i32, sh: i32, bw: i32, h: i32, others: &[Rect], g: i32, bar: i32) -> (i32, i32) {
-        let (left, right) = (g, sw - g - bw);
-        let (top, bottom) = (bar + g, sh - g - h);
+    /// `g`: the gap (the compositor's, as snapping uses); `free`: what the bar
+    /// leaves of the screen.
+    pub fn place(self, (sw, sh): (i32, i32), (bw, h): (i32, i32), others: &[Rect], g: i32, free: Rect) -> (i32, i32) {
+        let (left, right) = (free.x as i32 + g, free.right() as i32 - g - bw);
+        let (top, bottom) = (free.y as i32 + g, free.bottom() as i32 - g - h);
         let (x, mut y) = match self {
             Preset::TopLeft => (left, top),
             Preset::TopRight => (right, top),
@@ -163,7 +163,7 @@ impl Preset {
             });
             let Some(o) = hit else { return (x, y) };
             y = if down { o.y as i32 + o.h as i32 + g } else { o.y as i32 - g - h };
-            if y < g || y + h > sh - g {
+            if y < top || y > bottom {
                 break;
             }
         }
@@ -394,7 +394,8 @@ impl AppState {
         let (Some(&w), Some(g)) = (kind.widgets().first(), self.outs.get(out).and_then(|o| o.drop(kind).geom)) else {
             return;
         };
-        self.add_widget(w, out, g.margin_left, self.outs[out].hang_y() as i32);
+        let (x, y) = self.outs[out].panel_from(&g);
+        self.add_widget(w, out, x, y);
         // Peeled off the bar: the song droplet goes with it (Settings can
         // put it back; the applet doesn't hide it by itself).
         if w == W::Np {
@@ -407,7 +408,8 @@ impl AppState {
     /// sys panel coordinates) into its widget, at that spot.
     pub(super) fn detach_section(&mut self, w: W, out: usize, area: Rect) {
         let Some(g) = self.outs.get(out).and_then(|o| o.drop(Kind::Sys).geom) else { return };
-        self.add_widget(w, out, g.margin_left + area.x as i32 - F as i32, self.outs[out].hang_y() as i32 + area.y as i32);
+        let (x, y) = self.outs[out].panel_from(&g);
+        self.add_widget(w, out, x + area.x as i32 - F as i32, y + area.y as i32);
     }
 
     /// A new backdrop on output `out`, in the middle of the screen (the
@@ -420,7 +422,7 @@ impl AppState {
         }
         let (bw, _) = crate::widgets::body_size(W::Ws, 0, &crate::widgets::Ctx { ws: &[], ..self.widget_ctx() });
         let x = o.screen_w as i32 / 2 - bw as i32 / 2 - F as i32;
-        self.add_widget(W::Ws, out, x, o.bar_h() as i32 + 40);
+        self.add_widget(W::Ws, out, x, o.at_top() as i32 + 40);
         true
     }
 
@@ -500,14 +502,14 @@ impl AppState {
             let others = self.cards_except(i, &members);
             crate::bar::full::refresh_gaps();
             let gap = crate::bar::full::gaps().0 as i32;
-            let (bx, y) = preset.place(o.screen_w as i32, sh as i32, b.w as i32, b.h as i32, &others, gap, o.bar_zone.max(0));
+            let (bx, y) = preset.place((o.screen_w as i32, sh as i32), (b.w as i32, b.h as i32), &others, gap, o.free());
             return self.shift_group(i, &members, bx - b.x as i32, y - b.y as i32);
         }
         let Some(me) = self.card_at(wk, i, 0, 0) else { return };
         let others = self.cards_except(i, &[wk]);
         crate::bar::full::refresh_gaps();
         let gap = crate::bar::full::gaps().0 as i32;
-        let (bx, y) = preset.place(o.screen_w as i32, sh as i32, me.w as i32, me.h as i32, &others, gap, o.bar_zone.max(0));
+        let (bx, y) = preset.place((o.screen_w as i32, sh as i32), (me.w as i32, me.h as i32), &others, gap, o.free());
         // Only this monitor's copy: a preset is about this screen.
         let fx = self.widgets.get(wk, &o.name).map_or(F as i32, |w| (F as f32 * w.scale).round() as i32);
         let (Kind::W(w), name) = (wk, o.name.clone()) else { return };
@@ -762,7 +764,7 @@ impl AppState {
         let dy = (y.round() as i32 - cur.1).clamp(-by, (sh - bb).max(-by));
         let moved = Rect::new((bx + dx) as u32, (by + dy) as u32, b.w, b.h);
         let (sx, sy) = if N::snap_on() {
-            snap(moved, o.screen_w, sh as u32, o.bar_zone.max(0) as u32, crate::bar::full::gaps().0, &self.cards_except(out, members))
+            snap(moved, o.free(), crate::bar::full::gaps().0, &self.cards_except(out, members))
         } else {
             (0, 0)
         };
@@ -846,9 +848,8 @@ impl AppState {
         let mut nx = (x.round() as i32).clamp(-fx, (sw - g.w as i32 + fx).max(-fx));
         let mut ny = (y.round() as i32).clamp(0, (sh as i32 - g.h as i32).max(0));
         if let Some(card) = self.card_at(kind, out, nx, ny).filter(|_| N::snap_on()) {
-            // (What the bar reserves at the top: below it.)
-            let top = o.bar_zone.max(0) as u32;
-            let (dx, dy) = snap(card, o.screen_w, sh, top, crate::bar::full::gaps().0, &self.cards_except(out, &[kind]));
+            // (Beside what the bar reserves.)
+            let (dx, dy) = snap(card, o.free(), crate::bar::full::gaps().0, &self.cards_except(out, &[kind]));
             nx += dx;
             ny += dy;
         }
@@ -920,7 +921,7 @@ impl AppState {
                     let ws = if w_kind == W::Ws { self.ws_views(i, w.scale) } else { Vec::new() };
                     crate::widgets::body_size(w_kind, w.style, &crate::widgets::Ctx { ws: &ws, ..self.widget_ctx() })
                 };
-                Some(crate::bar::nowplaying::Geom { margin_left: 0, w: bw + 2 * F, h, body_w: bw })
+                Some(crate::bar::nowplaying::Geom { margin_left: 0, top: 0, past: 0, w: bw + 2 * F, h, body_w: bw })
             }
         };
         let Some(g) = geom else { return };
@@ -928,7 +929,7 @@ impl AppState {
         // surface it ends up on).
         let sc = w.scale;
         let sz = |v: u32| (v as f32 * sc).round() as u32;
-        let gs = crate::bar::nowplaying::Geom { margin_left: 0, w: sz(g.w), h: sz(g.h), body_w: sz(g.body_w) };
+        let gs = crate::bar::nowplaying::Geom { margin_left: 0, top: 0, past: 0, w: sz(g.w), h: sz(g.h), body_w: sz(g.body_w) };
         if w_kind == W::Np {
             let size = match w.style {
                 0 => crate::bar::nowplaying::art_size(&g), // the panel's own check
@@ -1198,7 +1199,7 @@ mod tests {
         for (k, (x, y)) in [(W::Clock, (100, 100)), (W::Cal, (100, 306)), (W::Stats, (900, 600))] {
             app.widgets.0.insert((k, "A".into()), w(x, y));
             let d = app.outs[0].drop_mut(Kind::W(k));
-            d.geom = Some(crate::bar::nowplaying::Geom { margin_left: 0, w: 200 + 2 * F, h: 200, body_w: 200 });
+            d.geom = Some(crate::bar::nowplaying::Geom { margin_left: 0, top: 0, past: 0, w: 200 + 2 * F, h: 200, body_w: 200 });
             d.pos = Some((x, y));
             d.drawn_h = Some(200);
         }
@@ -1264,43 +1265,48 @@ mod tests {
     #[test]
     fn presets_use_one_gap_everywhere_and_stack() {
         let (sw, sh, bw, h) = (1920, 1080, 300, 200);
-        let g = 24;
-        assert_eq!(Preset::TopLeft.place(sw, sh, bw, h, &[], g, 0), (g, g));
-        assert_eq!(Preset::TopRight.place(sw, sh, bw, h, &[], g, 0), (sw - g - bw, g));
-        assert_eq!(Preset::BottomLeft.place(sw, sh, bw, h, &[], g, 0), (g, sh - g - h));
-        assert_eq!(Preset::BottomRight.place(sw, sh, bw, h, &[], g, 0), (sw - g - bw, sh - g - h));
+        let (g, all) = (24, Rect::new(0, 0, 1920, 1080));
+        // Beside a bar, wherever that is.
+        let free = Rect::new(36, 0, 1920 - 36, 1080 - 44);
+        assert_eq!(Preset::TopLeft.place((sw, sh), (bw, h), &[], g, free), (36 + g, g));
+        assert_eq!(Preset::BottomRight.place((sw, sh), (bw, h), &[], g, free), (sw - g - bw, sh - 44 - g - h));
+        assert_eq!(Preset::TopLeft.place((sw, sh), (bw, h), &[], g, all), (g, g));
+        assert_eq!(Preset::TopRight.place((sw, sh), (bw, h), &[], g, all), (sw - g - bw, g));
+        assert_eq!(Preset::BottomLeft.place((sw, sh), (bw, h), &[], g, all), (g, sh - g - h));
+        assert_eq!(Preset::BottomRight.place((sw, sh), (bw, h), &[], g, all), (sw - g - bw, sh - g - h));
         // A card already top-left: the next stacks below it, one gap apart.
         let a = Rect::new(g as u32, g as u32, 280, 150);
-        assert_eq!(Preset::TopLeft.place(sw, sh, bw, h, &[a], g, 0), (g, g + 150 + g));
+        assert_eq!(Preset::TopLeft.place((sw, sh), (bw, h), &[a], g, all), (g, g + 150 + g));
         // Two there: below both.
         let b = Rect::new(g as u32, (g + 150 + g) as u32, 300, 100);
-        assert_eq!(Preset::TopLeft.place(sw, sh, bw, h, &[a, b], g, 0), (g, g + 150 + g + 100 + g));
+        assert_eq!(Preset::TopLeft.place((sw, sh), (bw, h), &[a, b], g, all), (g, g + 150 + g + 100 + g));
         // Bottom presets stack upward.
         let c = Rect::new((sw - g - 300) as u32, (sh - g - 120) as u32, 300, 120);
-        assert_eq!(Preset::BottomRight.place(sw, sh, bw, h, &[c], g, 0), (sw - g - bw, sh - g - 120 - g - h));
+        assert_eq!(Preset::BottomRight.place((sw, sh), (bw, h), &[c], g, all), (sw - g - bw, sh - g - 120 - g - h));
         // No room left: the plain spot rather than off screen.
         let tall = Rect::new(g as u32, g as u32, 300, (sh - 2 * g) as u32);
-        assert_eq!(Preset::TopLeft.place(sw, sh, bw, h, &[tall], g, 0), (g, g));
+        assert_eq!(Preset::TopLeft.place((sw, sh), (bw, h), &[tall], g, all), (g, g));
     }
 
     #[test]
     fn dragged_cards_snap_one_gap_from_everything() {
-        let (sw, sh, g) = (1920, 1080, 4);
+        let g = 4;
+        let (all, below) = (Rect::new(0, 0, 1920, 1080), Rect::new(0, 44, 1920, 1080 - 44));
         // Near the top-left corner, under a 44 px bar: onto the gaps.
-        assert_eq!(snap(Rect::new(9, 55, 200, 100), sw, sh, 44, g, &[]), (4 - 9, 48 - 55));
+        assert_eq!(snap(Rect::new(9, 55, 200, 100), below, g, &[]), (4 - 9, 48 - 55));
         // Far from everything: left alone.
-        assert_eq!(snap(Rect::new(400, 400, 200, 100), sw, sh, 44, g, &[]), (0, 0));
+        assert_eq!(snap(Rect::new(400, 400, 200, 100), below, g, &[]), (0, 0));
         // Just below another card: one gap under it, its left edge lined up.
         let a = Rect::new(4, 48, 260, 300);
-        assert_eq!(snap(Rect::new(10, 360, 260, 100), sw, sh, 44, g, &[a]), (-6, 352 - 360));
+        assert_eq!(snap(Rect::new(10, 360, 260, 100), below, g, &[a]), (-6, 352 - 360));
         // Beside it: one gap right of it, tops lined up.
-        assert_eq!(snap(Rect::new(270, 52, 200, 100), sw, sh, 44, g, &[a]), (268 - 270, -4));
+        assert_eq!(snap(Rect::new(270, 52, 200, 100), below, g, &[a]), (268 - 270, -4));
         // A card in the same column far below: lined up with it (columns
         // stay straight), but not pulled up against it.
         let far = Rect::new(600, 900, 200, 100);
-        assert_eq!(snap(Rect::new(590, 300, 200, 100), sw, sh, 0, g, &[far]), (10, 0));
+        assert_eq!(snap(Rect::new(590, 300, 200, 100), all, g, &[far]), (10, 0));
         // Off to the side and far: nothing.
-        assert_eq!(snap(Rect::new(1200, 300, 200, 100), sw, sh, 0, g, &[far]), (0, 0));
+        assert_eq!(snap(Rect::new(1200, 300, 200, 100), all, g, &[far]), (0, 0));
     }
 
     #[test]

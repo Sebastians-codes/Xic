@@ -89,7 +89,8 @@ pub(super) fn layout(c: &mut Ctx, v: &View, m: &Mon, above: u32) {
     let columns = Columns::below(above);
     let shown = now(m, v.carry.as_ref(), c.scroll, above);
     let top = y + (ROW_H + HEAD_H) as i32;
-    for (side, name) in [(Side::Left, "Left side"), (Side::Right, "Right side")] {
+    let names = if m.bar.at().vertical() { ["Upper end", "Lower end"] } else { ["Left side", "Right side"] };
+    for (side, name) in Side::BOTH.into_iter().zip(names) {
         let x = columns.x[side as usize];
         if let Some(r) = c.vr(x + 8, y + ROW_I, columns.w - 8, HEAD_H) {
             c.text(r, &name.to_uppercase(), N::small_on(&[]), 11.0, 1.5, HAlign::Left);

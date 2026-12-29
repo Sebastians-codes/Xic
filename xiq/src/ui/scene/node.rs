@@ -27,6 +27,13 @@ pub enum ScreenEdge {
     Right,
 }
 
+impl ScreenEdge {
+    /// What lies along it runs down the screen.
+    pub fn upright(self) -> bool {
+        matches!(self, ScreenEdge::Left | ScreenEdge::Right)
+    }
+}
+
 /// A positioned drawing primitive emitted by layout. Renderers consume a flat
 /// list of these — the scene tree never reaches the pixel code directly.
 #[derive(Clone, Debug, PartialEq)]

@@ -3,6 +3,7 @@
 //! opens under the pointer; it closes on a choice or when the pointer
 //! leaves it.
 
+use super::dock::Edge;
 use super::fold::from;
 use super::widget::{Preset, Widget};
 use super::*;
@@ -514,13 +515,19 @@ impl AppState {
     /// Right-click on the bar of output `out` at bar-surface point (px, py).
     pub(super) fn open_bar_menu(&mut self, out: usize, px: f64, py: f64) {
         let Some(o) = self.outs.get(out) else { return };
-        let (mw, _) = size(&Content::Bar, self.fonts.as_ref().unwrap());
-        // The bar surface is centred on the screen.
-        let bar_w = o.bar.conf.map_or(o.screen_w, |(w, _)| w) as i32;
-        let left = (o.screen_w as i32 - bar_w) / 2;
-        let x = (left + px as i32 - NUDGE).clamp(0, (o.screen_w as i32 - mw as i32).max(0));
-        let y = (py as i32 + 8).max(0);
-        self.show_menu(Menu { widget: Kind::Bar, tray: false, picker: false, out, x, y, out_of: 0 });
+        let (mw, mh) = size(&Content::Bar, self.fonts.as_ref().unwrap());
+        let ((left, top), (sw, sh)) = (o.bar_from(), o.screen());
+        let (px, py) = (left + px as i32, top + py as i32);
+        // Away from the bar's edge.
+        let (x, y) = match o.bar_edge {
+            Edge::Top => (px - NUDGE, py + 8),
+            Edge::Bottom => (px - NUDGE, py - 8 - mh as i32),
+            Edge::Left => (px + 8, py - NUDGE),
+            Edge::Right => (px - 8 - mw as i32, py - NUDGE),
+        };
+        let x = x.clamp(0, (sw as i32 - mw as i32).max(0));
+        let y = if o.bar_edge == Edge::Top { y.max(0) } else { y.clamp(0, (sh as i32 - mh as i32).max(0)) };
+        self.show_menu(Menu { widget: Kind::Bar, tray: false, picker: false, out, x, y, out_of: from(py, y, mh) });
     }
 
     /// An app's menu arrived (after a right-click on its tray icon): open
@@ -531,8 +538,13 @@ impl AppState {
         let Some(o) = self.outs.get(out) else { return };
         let (mw, mh) = size(&Content::Tray(&entries), self.fonts.as_ref().unwrap());
         let sh = o.screen().1 as i32;
-        let x = (sx as i32 - NUDGE).clamp(0, (o.screen_w as i32 - mw as i32).max(0));
-        let y = (sy as i32 - NUDGE).clamp(0, (sh - mh as i32).max(0));
+        // (From a bar at the far side it goes back from there.)
+        let at_bar = |edge, off: f64, side: i32| o.bar_edge == edge && off as i32 >= side - o.bar_h() as i32 - NUDGE;
+        let (back_x, back_y) = (at_bar(Edge::Right, sx, o.screen_w as i32), at_bar(Edge::Bottom, sy, sh));
+        let x = if back_x { sx as i32 + NUDGE - mw as i32 } else { sx as i32 - NUDGE };
+        let y = if back_y { sy as i32 + NUDGE - mh as i32 } else { sy as i32 - NUDGE };
+        let x = x.clamp(0, (o.screen_w as i32 - mw as i32).max(0));
+        let y = y.clamp(0, (sh - mh as i32).max(0));
         self.tray_menu = Some((key, entries));
         self.show_menu(Menu { widget: Kind::Sys, tray: true, picker: false, out, x, y, out_of: from(sy as i32, y, mh) });
     }
@@ -548,7 +560,6 @@ impl AppState {
         let icons = self.dock_count();
         let (sw, sh) = self.outs[out].screen();
         let (mw, mh) = size(&Content::Dock(&dm), self.fonts.as_ref().unwrap());
-        use super::dock::Edge;
         // Dock surface origin on screen.
         let plan = self.dock_plan(out, icons);
         let ((ox, oy), (dw, dh)) = (plan.origin((sw, sh), self.dock_kept(out)), plan.surface());
@@ -897,7 +908,7 @@ impl AppState {
                 surface.commit();
             }
             d.pos = Some((m.x, m.y));
-            d.geom = Some(crate::bar::nowplaying::Geom { margin_left: 0, w: sw_, h: sh_, body_w: mw });
+            d.geom = Some(crate::bar::nowplaying::Geom { margin_left: 0, top: 0, past: 0, w: sw_, h: sh_, body_w: mw });
         }
         if d.surf.request_map() {
             return;

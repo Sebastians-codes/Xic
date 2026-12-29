@@ -1,7 +1,9 @@
 //! Layer surfaces: which surface is which (`Kind`, `sid`), and `Surf` —
 //! buffers, frame pacing, input region, presenting a frame.
 
+use super::dock::Edge;
 use super::*;
+use crate::ui::scene::ScreenEdge;
 
 /// Which of an output's surfaces something refers to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -398,10 +400,21 @@ impl Surf {
         Some(self.blur_traced.clone())
     }
 
-    /// The same for a bar that is drawn `shift` lower than it shows.
-    pub(super) fn frost_slid(&mut self, on: bool, shapes: &[crate::ui::scene::Item], shift: u32, fonts: &FontSet) -> Option<Vec<[i32; 4]>> {
-        let up = up(shift, self.sc()) as i32;
-        let slid = |[x, y, w, h]: [i32; 4]| (y + h > up).then(|| [x, (y - up).max(0), w, y + h - up.max(y)]);
+    /// The same for a bar at `at` that shows `shift` nearer to that than it is
+    /// drawn.
+    pub(super) fn frost_slid(&mut self, on: bool, shapes: &[crate::ui::scene::Item], (at, shift): (ScreenEdge, u32), fonts: &FontSet) -> Option<Vec<[i32; 4]>> {
+        let (w, h) = self.conf_px.map(|(w, h)| (w as i32, h as i32))?;
+        let by = up(shift, self.sc()) as i32;
+        let (dx, dy) = match at {
+            ScreenEdge::Top => (0, -by),
+            ScreenEdge::Bottom => (0, by),
+            ScreenEdge::Left => (-by, 0),
+            ScreenEdge::Right => (by, 0),
+        };
+        let slid = |[x, y, rw, rh]: [i32; 4]| {
+            let (x0, y0, x1, y1) = ((x + dx).max(0), (y + dy).max(0), (x + rw + dx).min(w), (y + rh + dy).min(h));
+            (x1 > x0 && y1 > y0).then_some([x0, y0, x1 - x0, y1 - y0])
+        };
         Some(self.frost(on, shapes, fonts)?.into_iter().filter_map(slid).collect())
     }
 
@@ -605,8 +618,9 @@ pub struct Out {
     pub np_zone: Option<Rect>,
     /// The bar style the bar surface is set up for (`scale::BAR_STYLES`).
     pub bar_style: u8,
-    /// The size it is set up for.
+    /// The size it is set up for, and the screen's edge that it is at.
     pub bar_size: crate::bar::size::Size,
+    pub bar_edge: Edge,
 }
 
 impl Out {
@@ -620,9 +634,48 @@ impl Out {
         self.bar_size.h()
     }
 
-    /// How far down the screen what opens under the bar begins.
-    pub fn hang_y(&self) -> u32 {
+    /// How far from the bar's edge of the screen what opens out of it begins.
+    pub fn hang(&self) -> u32 {
         self.bar_h() + crate::bar::full::free(self.bar_style)
+    }
+
+    /// How far down the screen the bar reaches, where it is at the top.
+    pub fn at_top(&self) -> u32 {
+        if self.bar_edge == Edge::Top { self.bar_h() } else { 0 }
+    }
+
+    /// The screen without what the bar reserves of it.
+    pub fn free(&self) -> Rect {
+        let ((w, h), kept) = (self.screen(), self.bar_zone.max(0) as u32);
+        match self.bar_edge {
+            Edge::Top => Rect::new(0, kept, w, h.saturating_sub(kept)),
+            Edge::Bottom => Rect::new(0, 0, w, h.saturating_sub(kept)),
+            Edge::Left => Rect::new(kept, 0, w.saturating_sub(kept), h),
+            Edge::Right => Rect::new(0, 0, w.saturating_sub(kept), h),
+        }
+    }
+
+    /// Where on the screen the surface of the bar's panel `g` begins.
+    pub fn panel_from(&self, g: &crate::bar::nowplaying::Geom) -> (i32, i32) {
+        let ((sw, sh), hang, f) = (self.screen(), (self.hang() + g.past) as i32, crate::bar::nowplaying::F as i32);
+        match self.bar_edge {
+            Edge::Top => (g.margin_left, hang),
+            Edge::Bottom => (g.margin_left, sh as i32 - hang - g.h as i32),
+            Edge::Left => (hang - f, g.top),
+            Edge::Right => (sw as i32 - hang - g.body_w as i32 - f, g.top),
+        }
+    }
+
+    /// Where on the screen the bar's own surface begins. (The notch's is in the
+    /// middle.)
+    pub fn bar_from(&self) -> (i32, i32) {
+        let ((sw, sh), (w, h)) = (self.screen(), self.bar.conf.unwrap_or((self.screen_w, 0)));
+        match self.bar_edge {
+            Edge::Top => ((sw as i32 - w as i32) / 2, 0),
+            Edge::Bottom => (0, sh as i32 - h as i32),
+            Edge::Left => (0, 0),
+            Edge::Right => (sw as i32 - w as i32, 0),
+        }
     }
 
     /// The bar's surface at rest: the bar, and what hangs from it.
@@ -667,6 +720,7 @@ impl Out {
             np_zone: None,
             bar_style: 0,
             bar_size: Default::default(),
+            bar_edge: Edge::Top,
         }
     }
 
@@ -773,10 +827,10 @@ mod tests {
         let mut s = Surf { conf_px: Some((250, 150)), scale: 1.25, ..Default::default() };
         let area = |r: Vec<[i32; 4]>| r.iter().map(|r| r[2] * r[3]).sum::<i32>();
         let all = s.frost(true, &half_out(40.0), &fonts).unwrap();
-        assert_eq!(s.frost_slid(true, &half_out(40.0), 0, &fonts), Some(all.clone()));
-        let slid = s.frost_slid(true, &half_out(40.0), 20, &fonts).unwrap();
+        assert_eq!(s.frost_slid(true, &half_out(40.0), (ScreenEdge::Top, 0), &fonts), Some(all.clone()));
+        let slid = s.frost_slid(true, &half_out(40.0), (ScreenEdge::Top, 20), &fonts).unwrap();
         assert!(slid.iter().all(|r| r[1] >= 0 && r[3] > 0) && area(slid) < area(all));
-        assert_eq!(s.frost_slid(true, &half_out(40.0), 200, &fonts), Some(vec![]));
+        assert_eq!(s.frost_slid(true, &half_out(40.0), (ScreenEdge::Top, 200), &fonts), Some(vec![]));
         assert_eq!(s.frost(false, &half_out(40.0), &fonts), None);
     }
 

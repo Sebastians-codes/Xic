@@ -289,6 +289,73 @@ fn the_dock_begins_after_a_bar_that_stays_and_follows_one_that_hides() {
     }
 }
 
+/// What opens out of the bar begins at its inner side, and what is left of the
+/// screen is the rest of it.
+#[test]
+fn panels_and_applets_are_beside_the_bar_at_every_edge() {
+    use crate::bar::nowplaying::{Geom, F};
+    let mut app = crate::app::input::tests::two_monitors(STYLE_FULL, 0);
+    let o = &mut app.outs[0];
+    (o.geom_w, o.geom_h, o.bar_style, o.bar_zone) = (1920, 1080, STYLE_FULL, 44);
+    let g = Geom { margin_left: 700, top: 300, past: 0, w: 380 + 2 * F, h: 480, body_w: 380 };
+    let (body, bar, f) = (380, o.bar_h() as i32, F as i32);
+    for edge in Edge::ALL {
+        o.bar_edge = edge;
+        let ((x, y), free) = (o.panel_from(&g), o.free());
+        let (at, left) = match edge {
+            Edge::Top => ((700, bar), Rect::new(0, 44, 1920, 1036)),
+            Edge::Bottom => ((700, 1080 - bar - 480), Rect::new(0, 0, 1920, 1036)),
+            Edge::Left => ((bar - f, 300), Rect::new(44, 0, 1876, 1080)),
+            Edge::Right => ((1920 - bar - body - f, 300), Rect::new(0, 0, 1876, 1080)),
+        };
+        assert_eq!(((x, y), free), (at, left), "{edge:?}");
+    }
+}
+
+/// A panel of the bar opens past a dock that always is under the bar, and one
+/// that is not in its way, or makes way itself, leaves it at the bar.
+#[test]
+fn a_panel_opens_past_a_dock_that_stays_at_the_bar_s_edge() {
+    use crate::bar::nowplaying::{Geom, F};
+    let mut app = crate::app::input::tests::two_monitors(STYLE_CURVED, 0);
+    (app.outs[0].geom_w, app.outs[0].geom_h, app.outs[0].bar_style) = (1920, 1080, STYLE_CURVED);
+    app.dock.set_on("A", true);
+    app.dock.launcher = true;
+    let g = Geom { margin_left: 1500, top: 700, past: 0, w: 300 + 2 * F, h: 200, body_w: 300 };
+    for edge in Edge::ALL {
+        app.bar_prefs.monitors.get_mut("A").unwrap().edge = edge;
+        app.outs[0].bar_edge = edge;
+        let (bar, other) = (app.outs[0].bar_h(), if edge == Edge::Top { Edge::Left } else { Edge::Top });
+        let mut past = |at: Edge, look: DockLook, mode: super::super::Mode| {
+            app.dock.set_edge("A", at);
+            app.dock.set_look("A", look);
+            app.dock.set_mode("A", mode);
+            let n = app.dock_count();
+            (app.dock_between(0, &g), app.dock_plan(0, n).deep())
+        };
+        let always = super::super::Mode::Always;
+        let (by, deep) = past(edge, DockLook::Curved, always);
+        assert!(deep > 0 && bar + by == bar + deep + full::FREE, "{edge:?}: {by} past a dock {deep} deep");
+        assert_eq!(past(edge, DockLook::Droplet, always).0, 0, "{edge:?}: the short one is in the middle, beside it");
+        assert_eq!(past(edge, DockLook::Curved, super::super::Mode::Autohide).0, 0, "{edge:?}: it makes way");
+        assert_eq!(past(other, DockLook::Curved, always).0, 0, "{edge:?}: it is elsewhere");
+    }
+}
+
+/// A bar at the right has notifications come out of it.
+#[test]
+fn notifications_come_out_of_a_bar_at_the_right() {
+    let mut app = crate::app::input::tests::two_monitors(STYLE_FULL, 0);
+    (app.outs[0].geom_w, app.outs[0].geom_h, app.outs[0].bar_style) = (1920, 1080, STYLE_FULL);
+    app.dock.set_on("A", false);
+    assert_eq!(app.right_face(0), None);
+    app.bar_prefs.monitors.get_mut("A").unwrap().edge = Edge::Right;
+    let bar = app.outs[0].bar_h();
+    assert_eq!(app.right_face(0), Some((0, 1080, bar)));
+    app.bar_prefs.monitors.get_mut("A").unwrap().clock_mode = 1;
+    assert_eq!(app.right_face(0), None, "one that hides is not to be counted on");
+}
+
 /// The first notification is under the bar, and under a dock that lies there
 /// and is long enough to be in its way.
 #[test]

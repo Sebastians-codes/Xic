@@ -16,7 +16,7 @@ use crate::ui::render::fb::Rect;
 use crate::ui::render::font::{Family, FontSet};
 use crate::ui::render::path::Icon;
 use crate::config as N;
-use crate::ui::scene::{Align, HAlign, Item, Style};
+use crate::ui::scene::{Align, HAlign, Item, ScreenEdge, Style};
 use crate::services::NowPlaying;
 
 /// Top fillet bending into the bar (Droplet.qml `f`).
@@ -41,8 +41,15 @@ use crate::config::TRACK;
 /// Where the panel sits and how big it is, for one output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Geom {
-    /// Layer-surface left margin (screen-absolute body left minus `F`).
+    /// Layer-surface left margin (screen-absolute body left minus `F`): where
+    /// it is along a bar at the top or the bottom.
     pub margin_left: i32,
+    /// How far down the screen it begins, where it comes out of a bar at the
+    /// screen's side.
+    pub top: i32,
+    /// How far past where the bar's panels begin it does: beyond a dock that is
+    /// between.
+    pub past: u32,
     /// Surface size: body plus a fillet on each side; full panel height.
     pub w: u32,
     pub h: u32,
@@ -69,12 +76,27 @@ impl Geom {
         let body_w = body_w as u32;
         let cw = body_w - 2 * PAD_X;
         let h = PAD_V + cw + GAP + line_h + GAP + line_h + GAP + SEEK_H + GAP + TRANSPORT_H + PAD_V;
-        Some(Self { margin_left: left - F as i32, w: body_w + 2 * F, h, body_w })
+        Some(Self { margin_left: left - F as i32, top: 0, past: 0, w: body_w + 2 * F, h, body_w })
     }
 
-    /// Unrolled height in whole pixels (Droplet.qml rounds for crispness).
-    pub fn ext_h(&self, ext: f32) -> u32 {
-        (self.h as f32 * ext.clamp(0.0, 1.0)).round() as u32
+    /// Which part of its surface shows, `ext` of the way out of a bar at `at`,
+    /// of a panel that is `high` when it is all out: whole pixels, for a crisp
+    /// edge.
+    pub fn shown(&self, at: ScreenEdge, high: u32, ext: f32) -> Rect {
+        let (ext, high) = (ext.clamp(0.0, 1.0), high.min(self.h));
+        let out = |whole: u32| (whole as f32 * ext).round() as u32;
+        let (w, h) = if at.upright() { (out(self.body_w), high) } else { (self.body_w, out(high)) };
+        match at {
+            ScreenEdge::Top | ScreenEdge::Left => Rect::new(F, 0, w, h),
+            ScreenEdge::Bottom => Rect::new(F, self.h - h, w, h),
+            ScreenEdge::Right => Rect::new(F + self.body_w - w, 0, w, h),
+        }
+    }
+
+    /// Where the panel's top is on its surface: one that comes up from a bar at
+    /// the bottom ends with it.
+    pub fn sunk(&self, at: ScreenEdge, high: u32) -> u32 {
+        if at == ScreenEdge::Bottom { self.h.saturating_sub(high) } else { 0 }
     }
 }
 
@@ -224,13 +246,13 @@ pub fn items(
 }
 
 /// Repaint `clip` of a droplet panel: clear it, then draw the items, but
-/// only in the unrolled rows — content is cut at the descending edge
-/// (Droplet.qml `clip: true`) and nothing below it is drawn at all, so early
+/// only where it is out (`shown`) — content is cut at the edge that moves
+/// (Droplet.qml `clip: true`) and nothing beyond it is drawn at all, so early
 /// frames of the roll (and partial redraws) are cheap.
-pub fn draw(b: &mut crate::ui::render::fb::Buf, items: &[Item], ext_h: u32, clip: Rect, fonts: &FontSet) {
+pub fn draw(b: &mut crate::ui::render::fb::Buf, items: &[Item], shown: Rect, clip: Rect, fonts: &FontSet) {
     b.clipped(clip).fill(0);
-    let visible = Rect::new(clip.x, clip.y, clip.w, ext_h.saturating_sub(clip.y).min(clip.h));
-    if visible.h == 0 {
+    let visible = Rect::intersect(clip, shown);
+    if visible.w == 0 || visible.h == 0 {
         return;
     }
     crate::ui::scene::CpuRenderer::new(fonts).render(items, &mut b.clipped(visible));
@@ -257,12 +279,27 @@ mod tests {
         assert!(Geom::new(400, 380, 103, 18).is_none());
     }
 
+    /// Out of the bar's side of it, and never beyond its body.
     #[test]
-    fn ext_h_is_whole_pixels() {
-        let g = Geom::new(1920, 1050, 103, 18).unwrap();
-        assert_eq!(g.ext_h(0.0), 0);
-        assert_eq!(g.ext_h(1.0), g.h);
-        assert_eq!(g.ext_h(0.5), (g.h as f32 * 0.5).round() as u32);
+    fn a_panel_comes_out_of_the_bar_s_edge() {
+        let g = Geom { margin_left: 0, top: 0, past: 0, w: 400 + 2 * F, h: 500, body_w: 400 };
+        for at in [ScreenEdge::Top, ScreenEdge::Bottom, ScreenEdge::Left, ScreenEdge::Right] {
+            let shown = |ext| g.shown(at, 300, ext);
+            let all = Rect::new(F, g.sunk(at, 300), 400, 300);
+            assert_eq!((shown(1.0), shown(9.0)), (all, all), "{at:?}");
+            let none = shown(0.0);
+            assert_eq!(none.w * none.h, 0, "{at:?}");
+            let half = shown(0.5);
+            assert_eq!(half.w * half.h * 2, all.w * all.h, "{at:?}");
+            // The side at the bar stays where it is.
+            let side = |r: Rect| match at {
+                ScreenEdge::Top => r.y,
+                ScreenEdge::Bottom => r.bottom(),
+                ScreenEdge::Left => r.x,
+                ScreenEdge::Right => r.right(),
+            };
+            assert_eq!((side(half), side(none)), (side(all), side(all)), "{at:?}");
+        }
     }
 
     #[test]

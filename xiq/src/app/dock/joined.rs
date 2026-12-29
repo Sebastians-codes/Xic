@@ -165,8 +165,8 @@ impl Plan {
 
 impl AppState {
     /// Which edge monitor `i`'s bar is at.
-    pub(in crate::app) fn bar_edge(&self, _i: usize) -> Edge {
-        Edge::Top
+    pub(in crate::app) fn bar_edge(&self, i: usize) -> Edge {
+        self.outs.get(i).map_or(Edge::Top, |o| self.bar_prefs.of(&o.name).at())
     }
 
     /// The look that monitor `i`'s dock has: the chosen one, or beside a bar at
@@ -185,9 +185,33 @@ impl AppState {
         (touch && self.bar_style(i) != STYLE_NOTCH).then(|| self.bar_prefs.of(&self.outs[i].name).clock_mode == 0)
     }
 
+    /// Monitor `i`'s dock is at the bar's own edge, and both always stay there.
+    pub(in crate::app) fn dock_stays_at_bar(&self, i: usize) -> bool {
+        self.dock_at_bar(i) == Some(true) && self.bar_edge(i) == self.dock_edge(i) && self.dock_mode(i) == super::Mode::Always
+    }
+
+    /// How far monitor `i`'s dock has the bar's panel `g` begin past where it
+    /// would: beyond the dock, where that stays between the two.
+    pub(in crate::app) fn dock_between(&mut self, i: usize, g: &crate::bar::nowplaying::Geom) -> u32 {
+        let icons = self.dock_count();
+        if !self.dock_stays_at_bar(i) || !self.dock_on(i) || icons.all() == 0 {
+            return 0;
+        }
+        let (dock, (sw, sh), f) = (self.dock_screen_rect(i, icons), self.outs[i].screen(), crate::bar::nowplaying::F as i32);
+        let (inner, from, to) = match self.bar_edge(i) {
+            Edge::Top => (dock.bottom(), dock.x, dock.right()),
+            Edge::Bottom => (sh.saturating_sub(dock.y), dock.x, dock.right()),
+            Edge::Left => (dock.right(), dock.y, dock.bottom()),
+            Edge::Right => (sw.saturating_sub(dock.x), dock.y, dock.bottom()),
+        };
+        let (start, long) = if self.bar_edge(i).vertical() { (g.top, g.h) } else { (g.margin_left + f, g.body_w) };
+        let meet = start < to as i32 && (from as i32) < start + long as i32;
+        if meet { (inner + full::FREE).saturating_sub(self.outs[i].hang()) } else { 0 }
+    }
+
     /// What the bar keeps of the screen from monitor `i`'s dock.
     pub(in crate::app) fn dock_kept(&self, i: usize) -> Kept {
-        let by = if self.dock_at_bar(i) == Some(true) { self.outs[i].hang_y() } else { 0 };
+        let by = if self.dock_at_bar(i) == Some(true) { self.outs[i].hang() } else { 0 };
         Kept { edge: self.bar_edge(i), by }
     }
 
@@ -199,8 +223,8 @@ impl AppState {
             return None;
         }
         let s = o.ui_scale();
-        let shows = up(o.hang_y(), s) as f32 - up(self.bar_away(i), s) as f32;
-        let (over, most) = if stays { (0.0, 0) } else { (shows / s, o.hang_y()) };
+        let shows = up(o.hang(), s) as f32 - up(self.bar_away(i), s) as f32;
+        let (over, most) = if stays { (0.0, 0) } else { (shows / s, o.hang()) };
         Some(Beside { edge, over, most, one })
     }
 
@@ -222,7 +246,7 @@ impl AppState {
     /// How far down monitor `i`'s screen the bar and a dock that stays reach,
     /// where what hangs at its right side is, which is `wide`.
     pub(in crate::app) fn top_right(&mut self, i: usize, wide: u32) -> u32 {
-        let (bar, sw) = (self.outs[i].bar_h(), self.outs[i].screen_w);
+        let (bar, sw) = (self.outs[i].at_top(), self.outs[i].screen_w);
         let stays = self.dock_on(i) && self.dock_edge(i) == Edge::Top && self.dock.mode_of(&self.outs[i].name) == super::Mode::Always;
         let icons = self.dock_count();
         if !stays || icons.all() == 0 {
@@ -281,8 +305,8 @@ impl AppState {
         let (x, y) = if of == Kind::Bar {
             let (w, h) = (bar.surface.0 as f32, bar.surface.1 as f32);
             match bar.edge {
-                Edge::Bottom => (0.0, h - sh),
-                Edge::Right => (w - sw, 0.0),
+                Edge::Bottom => (0.0, h - sh - bar.away as f32),
+                Edge::Right => (w - sw - bar.away as f32, 0.0),
                 // (It is drawn as if it had not slid away.)
                 Edge::Top => (0.0, bar.away as f32),
                 Edge::Left => (bar.away as f32, 0.0),

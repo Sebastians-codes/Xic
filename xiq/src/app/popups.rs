@@ -8,6 +8,7 @@
 //! there or Escape. What is typed or asked in one holds it too.
 
 use super::*;
+use crate::bar::nowplaying::Geom;
 use crate::bar::parts::{Part, Popup};
 use crate::bar::syspanel;
 
@@ -180,7 +181,8 @@ impl AppState {
     /// Whether another panel would lie on the popup that is held open.
     pub(super) fn popup_in_the_way(&self, of: Kind) -> bool {
         let Some(o) = self.outs.get(self.active_out).filter(|_| self.popup_held() && self.sys_ext.target() > 0.0) else { return false };
-        let span = |kind: Kind| o.drop(kind).geom.map(|g| (g.margin_left, g.margin_left + g.w as i32));
+        let along = |g: Geom| if o.bar_edge.vertical() { (g.top, g.top + g.h as i32) } else { (g.margin_left, g.margin_left + g.w as i32) };
+        let span = |kind: Kind| o.drop(kind).geom.map(along);
         let (Some(a), Some(b)) = (span(Kind::Sys), span(of)) else { return false };
         a.0 < b.1 && b.0 < a.1
     }
@@ -196,8 +198,9 @@ impl AppState {
         }
     }
 
-    /// Hangs the panel under the middle of its icon, within `room`, both on
-    /// the screen; where the icon is not on the bar, at the room's end.
+    /// Hangs the panel under the middle of its icon, or beside it, within
+    /// `room`, both on the screen; where the icon is not on the bar, at the
+    /// room's end.
     pub(super) fn place_popup(&mut self, i: usize, middle: Option<i32>, room: (i32, i32), qh: &QueueHandle<AppState>) {
         if i != self.active_out || self.sys_body.target() <= 0.0 {
             // What is still drawn on a monitor that was left goes from there.
@@ -206,14 +209,18 @@ impl AppState {
             }
             return;
         }
-        let left = syspanel::left_of(middle.unwrap_or(room.1), room) as f32;
+        let (upright, middle) = (self.outs[i].bar_edge.vertical(), middle.unwrap_or(room.1));
+        let high = self.sys_body.target() as i32;
+        let left = if upright { (middle - high / 2).clamp(room.0, (room.1 - high).max(room.0)) } else { syspanel::left_of(middle, room) } as f32;
         if self.sys_ext.value() < 0.001 {
             self.popups.left.set(left);
         } else {
             self.popups.left.to(left);
         }
         let left = self.popups.left.value().round() as i32;
-        if let Some(g) = syspanel::geom(left, room, self.sys_surf_h()) {
+        let surf_h = self.sys_surf_h();
+        let g = if upright { syspanel::geom_span(0, syspanel::BODY_W, surf_h).map(|g| Geom { top: left, ..g }) } else { syspanel::geom(left, room, surf_h) };
+        if let Some(g) = g {
             self.place_drop(i, Kind::Sys, g, qh);
         }
     }

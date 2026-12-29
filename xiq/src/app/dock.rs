@@ -5,7 +5,8 @@
 //! the edge to bring it back); **dodge** (there until a window on that
 //! monitor would cover it). It also makes way for the rest of xiq: at the
 //! bottom it dives before the launcher rises (which waits for it), at the
-//! top before the bar unrolls; on the right, notifications attach to it.
+//! top before the bar unrolls, and at the bar's own edge before a panel does,
+//! unless both always stay; on the right, notifications attach to it.
 //!
 //! How it looks is `look`'s; `more` is what an app's right-click menu has of
 //! the app's own.
@@ -336,14 +337,14 @@ pub fn dock_room() -> u32 {
 pub struct Told {
     plan: Plan,
     reserve: bool,
-    /// The bar has this of the screen.
+    /// The bar has this of the screen, and reserves so much of it.
     kept: Kept,
+    bar: u32,
 }
 
-/// Tells the compositor where a dock's surface goes and how large it is; the
-/// bar keeps `bar` of the screen for itself.
-fn tell(layer: &wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, told: &Told, bar: u32, scale: f32) {
-    let Told { plan, reserve, kept } = told;
+/// Tells the compositor where a dock's surface goes and how large it is.
+fn tell(layer: &wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, told: &Told, scale: f32) {
+    let Told { plan, reserve, kept, bar } = told;
     layer.set_layer(Layer::Top);
     let (edge, ends) = plan.edge.anchors();
     let (w, h) = plan.surface();
@@ -357,7 +358,7 @@ fn tell(layer: &wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surfa
         layer.set_size(w, h);
     }
     // (One that reserves is put beside what the bar does.)
-    let off = |edge| crate::app::up(if *reserve { kept.at(edge).saturating_sub(bar) } else { kept.at(edge) }, scale) as i32;
+    let off = |edge| crate::app::up(if *reserve { kept.at(edge).saturating_sub(*bar) } else { kept.at(edge) }, scale) as i32;
     layer.set_margin(off(Edge::Top), off(Edge::Right), off(Edge::Bottom), off(Edge::Left));
     // Reserved: windows keep clear of its edge, by as much as it is deep.
     layer.set_exclusive_zone(if *reserve { crate::app::up(plan.deep(), scale) as i32 } else { -1 });
@@ -514,9 +515,11 @@ impl AppState {
 
     /// Does the dock on output `i` have to make way for xiq itself?
     fn dock_blocked(&self, i: usize) -> bool {
-        // The bar's panels come out of it where the dock does.
+        // The bar's panels come out of it where the dock does. (Past one that
+        // stays.)
         let panels = [&self.np_ext, &self.cal_ext, &self.sys_ext];
-        if self.bar_style(i) != STYLE_NOTCH && self.bar_edge(i) == self.dock_edge(i) && i == self.active_out && panels.iter().any(|t| t.target() > 0.0 || t.value() > 0.001) {
+        let shared = self.bar_style(i) != STYLE_NOTCH && self.bar_edge(i) == self.dock_edge(i) && !self.dock_stays_at_bar(i);
+        if shared && i == self.active_out && panels.iter().any(|t| t.target() > 0.0 || t.value() > 0.001) {
             return true;
         }
         match self.dock_edge(i) {
@@ -606,11 +609,20 @@ impl AppState {
         }
     }
 
-    /// A right dock's flat inner face on output `i`, for notifications to
-    /// climb onto: (top, bottom) in screen y — the straight stretch between
-    /// its rounded ends — and how far it stands out from the edge now. (None
-    /// with a look that has no such face: they come over it.)
-    pub(super) fn dock_face(&mut self, i: usize) -> Option<(u32, u32, u32)> {
+    /// The flat inner face of what is at the right of output `i`, a dock or a
+    /// bar, for notifications to climb onto: (top, bottom) in screen y — the
+    /// straight stretch between its rounded ends — and how far it stands out
+    /// from the edge now. (None with a look that has no such face: they come
+    /// over it.)
+    pub(super) fn right_face(&mut self, i: usize) -> Option<(u32, u32, u32)> {
+        self.dock_face(i).or_else(|| {
+            let (o, bar) = (self.outs.get(i)?, self.bar_prefs.of(&self.outs[i].name));
+            let ends = crate::bar::full::whole(bar.style).filter(|_| bar.at() == Edge::Right && bar.clock_mode == 0)?;
+            Some((ends, o.screen().1.saturating_sub(ends), o.bar_h()))
+        })
+    }
+
+    fn dock_face(&mut self, i: usize) -> Option<(u32, u32, u32)> {
         if self.dock_edge(i) != Edge::Right {
             return None;
         }
@@ -862,7 +874,7 @@ impl AppState {
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else { return };
         if self.outs[i].gone { return; }
         let output = self.outs[i].output.clone();
-        let told = Told { plan: plan.at_rest(), reserve: self.dock_reserve(i), kept: self.dock_kept(i) };
+        let told = Told { plan: plan.at_rest(), reserve: self.dock_reserve(i), kept: self.dock_kept(i), bar: self.outs[i].bar_zone.max(0) as u32 };
         {
             let o = &mut self.outs[i];
             let d = &mut o.drops[Kind::Dock.drop_idx()];
@@ -876,7 +888,7 @@ impl AppState {
             }
             if o.dock.told != Some(told) {
                 if let Some(layer) = &d.surf.layer {
-                    tell(layer, &told, o.bar_zone.max(0) as u32, d.surf.sc());
+                    tell(layer, &told, d.surf.sc());
                 }
                 o.dock.told = Some(told);
                 d.surf.change = Change::Full;

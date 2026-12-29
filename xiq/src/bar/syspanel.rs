@@ -43,7 +43,7 @@ pub fn panel_h(content_h: u32) -> u32 {
 }
 
 /// As wide as a popup's body gets.
-const BODY_W: i32 = 380;
+pub const BODY_W: i32 = 380;
 
 /// Where on the screen a popup under an icon at `middle` starts: centred on
 /// that, within `room` (a bar's end, or what else hangs there, ends it).
@@ -64,7 +64,7 @@ pub fn geom_span(left: i32, right: i32, surf_h: u32) -> Option<Geom> {
     if body_w < 200 {
         return None;
     }
-    Some(Geom { margin_left: left - F as i32, w: body_w as u32 + 2 * F, h: surf_h, body_w: body_w as u32 })
+    Some(Geom { margin_left: left - F as i32, top: 0, past: 0, w: body_w as u32 + 2 * F, h: surf_h, body_w: body_w as u32 })
 }
 
 /// Everything the panel shows.

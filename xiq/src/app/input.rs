@@ -18,6 +18,7 @@ pub struct Hit {
 pub struct Drag {
     pub target: Target,
     pub track: Rect,
+    /// Where it was pressed, along the track.
     pub press_x: f64,
     /// Moved past the threshold: it's a drag, not a click.
     pub dragged: bool,
@@ -49,6 +50,15 @@ pub fn slider_frac(track: Rect, x: f64) -> f32 {
     ((x - track.x as f64) / track.w as f64).clamp(0.0, 1.0) as f32
 }
 
+/// Where on a level (x, y) is, along it: it goes up the screen where it stands.
+fn along(track: Rect, x: f64, y: f64) -> f64 {
+    if track.h > track.w { y } else { x }
+}
+
+/// What a level is at there, as [`slider_frac`] has it.
+fn level_at(track: Rect, x: f64, y: f64) -> f32 {
+    if track.h > track.w { 1.0 - slider_frac(Rect::new(track.y, 0, track.h, 1), y) } else { slider_frac(track, x) }
+}
 
 impl AppState {
     pub(super) fn hit_at(&self) -> Option<Hit> {
@@ -481,7 +491,7 @@ impl AppState {
                 }
             }
             t @ (Target::Volume | Target::Brightness) => {
-                self.drag = Some(Drag { target: t, track: hit.track, press_x: p.x, dragged: false, left });
+                self.drag = Some(Drag { target: t, track: hit.track, press_x: along(hit.track, p.x, p.y), dragged: false, left });
             }
             Target::Seek if left => {
                 self.drag = Some(Drag { target: Target::Seek, track: hit.track, press_x: p.x, dragged: true, left });
@@ -572,13 +582,13 @@ impl AppState {
             self.set_night_temp(crate::bar::syspanel::slider_temp(d.track, x));
             return;
         }
-        if !d.dragged && (x - d.press_x).abs() < DRAG_THRESHOLD {
+        if !d.dragged && (along(d.track, x, y) - d.press_x).abs() < DRAG_THRESHOLD {
             return;
         }
         d.dragged = true;
         self.drag = Some(d);
         let level = if d.target == Target::SysVolume { Target::Volume } else { d.target };
-        self.set_level(level, slider_frac(d.track, x));
+        self.set_level(level, level_at(d.track, x, y));
     }
 
     /// Button released: a press that never became a drag is a click —
@@ -774,6 +784,20 @@ pub(super) mod tests {
         assert_eq!(slider_frac(t, 128.0), 0.5);
         assert_eq!(slider_frac(t, 90.0), 0.0, "left of track clamps to 0");
         assert_eq!(slider_frac(t, 400.0), 1.0, "right of track clamps to 1");
+    }
+
+    /// A level on a bar at the side fills from below.
+    #[test]
+    fn a_level_that_stands_is_set_by_how_high_the_pointer_is() {
+        let t = Rect::new(15, 100, 6, 56);
+        assert_eq!([156.0, 128.0, 100.0, 90.0].map(|y| level_at(t, 0.0, y)), [0.0, 0.5, 1.0, 1.0]);
+        let mut app = AppState { runner: None, ..Default::default() };
+        app.reveal.set(1.0);
+        app.drag = Some(Drag { target: Target::Volume, track: t, press_x: 150.0, dragged: false, left: true });
+        app.on_motion(40.0, 150.0);
+        assert!(!app.drag.unwrap().dragged, "to the side is no way along it");
+        app.on_motion(18.0, 114.0);
+        assert!(app.drag.unwrap().dragged);
     }
 
     #[test]

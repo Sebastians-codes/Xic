@@ -1,12 +1,16 @@
 //! Drawing the classic bars (`crate::bar::full`): all but the notch, chosen
-//! per monitor in Settings → Bar. They're always there and reserve their
-//! space; the panels (now playing, calendar, the popups) hang from their
-//! bottom edge under what opens them.
+//! per monitor in Settings → Bar, as is the screen's edge that they are at.
+//! They're always there and reserve their space; the panels (now playing,
+//! calendar, the popups) come out of their inner side, beside what opens them.
 
+use super::dock::Edge;
 use super::*;
 use crate::bar::full::{self, Laid, Middle};
 use crate::bar::size::Size;
 use crate::bar::status::{hangs_at, Show};
+use crate::bar::upright;
+use crate::ui::render::deco::Open;
+use crate::ui::scene::{translate_items, Item, ScreenEdge};
 
 /// The now-playing panel's body width (its art is this wide, less padding).
 const NP_W: i32 = 380;
@@ -17,7 +21,7 @@ const NP_W: i32 = 380;
 /// shows of it: the strip that calls it out lies in the floating bar's gap, so
 /// the bar that comes out has to hold that too, or it would leave the pointer
 /// behind and tuck again. A click there does what the bar's edge does (the hit
-/// areas start at the screen edge).
+/// areas start at the screen edge). All of it as for a bar at the top.
 pub(super) fn classic_input(holds: &[Rect], w: u32, shift: u32, tucks: bool) -> Vec<[i32; 4]> {
     let vis = holds.iter().map(|r| r.bottom() as i32 - shift as i32).max().unwrap_or(0).max(0);
     // (Tucked all the way, a thin strip along the screen edge peeks it out.)
@@ -29,6 +33,33 @@ pub(super) fn classic_input(holds: &[Rect], w: u32, shift: u32, tucks: bool) -> 
         [r.x as i32, top, r.w as i32, r.bottom() as i32 - shift as i32 - top]
     };
     holds.iter().map(at).collect()
+}
+
+/// Such an area on the surface of a bar at `at`, which is `deep` from the
+/// screen's edge on.
+fn turned(at: ScreenEdge, deep: u32, [x, y, w, h]: [i32; 4]) -> [i32; 4] {
+    let r = full::turn(at, deep, Rect::new(x as u32, y as u32, w as u32, h as u32));
+    [r.x as i32, r.y as i32, r.w as i32, r.h as i32]
+}
+
+/// The sides of a bar's surface that lie on the screen's edges: all but the
+/// inner one, of a bar that comes out of its edge.
+fn open(at: ScreenEdge, style: u8) -> Open {
+    if ![STYLE_FULL, STYLE_TABS, STYLE_CURVED].contains(&style) {
+        return Open::NONE;
+    }
+    Open {
+        top: at != ScreenEdge::Bottom,
+        right: at != ScreenEdge::Left,
+        bottom: at != ScreenEdge::Top,
+        left: at != ScreenEdge::Right,
+        ..Open::NONE
+    }
+}
+
+/// Where along the bar a panel `long` begins whose middle is to be at `middle`.
+fn beside(middle: i32, long: i32, room: (i32, i32)) -> i32 {
+    (middle - long / 2).clamp(room.0, (room.1 - long).max(room.0))
 }
 
 impl AppState {
@@ -49,7 +80,11 @@ impl AppState {
         }
         match self.bar_prefs.of(&o.name).clock_mode {
             1 => true,
-            2 => self.dock_covered(i, Rect::new(0, 0, o.screen_w.max(1), o.bar_h()), self.tuck_wanted(i)),
+            2 => {
+                let (at, (sw, sh)) = (self.bar_edge(i), o.screen());
+                let (long, deep) = if at.vertical() { (sh, sw) } else { (sw, sh) };
+                self.dock_covered(i, full::turn(at.side(), deep, Rect::new(0, 0, long.max(1), o.bar_h())), self.tuck_wanted(i))
+            }
             _ => false,
         }
     }
@@ -83,6 +118,78 @@ impl AppState {
         }
     }
 
+    /// Monitor `i`'s bar goes to another edge: its surface goes, and is put
+    /// there anew. (Turned while it shows, it would lie there as it is until it
+    /// is drawn again.)
+    pub(super) fn bar_moves(&mut self, i: usize, to: Edge) {
+        let o = &mut self.outs[i];
+        o.bar_edge = to;
+        o.bar.unmap();
+        (o.sized, o.bar_req_h, o.bar_zone, o.joined) = (false, 0, i32::MIN, Default::default());
+        o.hits.clear();
+        o.np_zone = None;
+        // What was open came out of where the bar was.
+        for k in [Kind::Np, Kind::Cal, Kind::Sys] {
+            let d = o.drop_mut(k);
+            if d.drawn_h.take().is_some() {
+                d.surf.unmap();
+            }
+            d.geom = None;
+        }
+        o.dock.told = None;
+        for k in [Kind::Notifs, Kind::Dock] {
+            o.drop_mut(k).surf.change = Change::Full;
+        }
+        let deep = up(o.surface_h(), o.ui_scale());
+        let (edge, along) = to.anchors();
+        if let (Some(layer), Some(surface)) = (&o.bar.layer, &o.bar.surface) {
+            layer.set_anchor(edge | along);
+            layer.set_size(if to.vertical() { deep } else { 0 }, if to.vertical() { 0 } else { deep });
+            layer.set_exclusive_zone(-1);
+            layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+            surface.commit();
+        }
+        (o.bar.awaiting_conf, o.bar.change) = (true, Change::Full);
+        if self.pointer.is_some_and(|p| p.out == i && p.kind.follows_bar()) {
+            self.pointer = None;
+        }
+    }
+
+    /// Where the panels come out of an upright bar on a screen `high`: each
+    /// beside the middle of what opens it, the song's (`song`), the clock's and
+    /// the open popup's icon's (`icon`).
+    fn place_side_panels(&mut self, i: usize, high: u32, [song, clock, icon]: [Option<i32>; 3], qh: &QueueHandle<AppState>) {
+        let line_h = self.fonts.as_ref().unwrap().metrics(Family::Sans, 13.0).1;
+        let room = self.panel_room(i, high);
+        let middle = high as i32 / 2;
+        if let Some(g) = crate::bar::nowplaying::Geom::span(0, NP_W, line_h) {
+            let top = beside(song.or(clock).unwrap_or(middle), g.h as i32, room);
+            self.place_drop(i, Kind::Np, crate::bar::nowplaying::Geom { top, ..g }, qh);
+        }
+        if N::CALENDAR {
+            if let Some(g) = crate::bar::calendar::geom_at(self.outs[i].screen_w, crate::bar::nowplaying::F as i32) {
+                let top = beside(clock.unwrap_or(middle), g.h as i32, room);
+                self.place_drop(i, Kind::Cal, crate::bar::nowplaying::Geom { top, ..g }, qh);
+            }
+        }
+        self.place_popup(i, icon, room, qh);
+    }
+
+    /// Where along monitor `i`'s bar, which is `long`, its popups may be: clear
+    /// of a dock at one of its ends.
+    fn panel_room(&mut self, i: usize, long: u32) -> (i32, i32) {
+        let mut room = full::room(self.outs[i].bar_style, long, self.outs[i].bar_size);
+        let icons = self.dock_count();
+        let clear = self.dock_plan(i, icons).out(self.outs[i].dock.ext()) as i32;
+        let (bar, dock) = (self.bar_edge(i), self.dock_edge(i));
+        match dock {
+            _ if bar.vertical() == dock.vertical() => {}
+            Edge::Left | Edge::Top => room.0 += clear,
+            Edge::Right | Edge::Bottom => room.1 -= clear,
+        }
+        room
+    }
+
     /// Where the panels hang under a classic bar on a screen `sw` wide, its
     /// clock from `clock.0` and `clock.1` wide, and the open popup's icon at
     /// `icon`.
@@ -102,20 +209,15 @@ impl AppState {
                 self.place_drop(i, Kind::Cal, g, qh);
             }
         }
-        // The popups: under their icons, and clear of a dock beside the bar.
-        let mut room = full::room(self.outs[i].bar_style, sw, self.outs[i].bar_size);
-        let icons = self.dock_count();
-        let clear = self.dock_plan(i, icons).out(self.outs[i].dock.ext()) as i32;
-        match self.dock_edge(i) {
-            super::dock::Edge::Left => room.0 += clear,
-            super::dock::Edge::Right => room.1 -= clear,
-            _ => {}
-        }
+        // The popups: under their icons.
+        let room = self.panel_room(i, sw);
         self.place_popup(i, icon, room, qh);
     }
 
-    pub(super) fn render_classic_bar(&mut self, i: usize, qh: &QueueHandle<AppState>, w: u32, style: u8) {
-        let sw = if self.outs[i].screen_w > 0 { self.outs[i].screen_w } else { w };
+    /// Draws the bar on its surface, which is `size` large.
+    pub(super) fn render_classic_bar(&mut self, i: usize, qh: &QueueHandle<AppState>, (w, h): (u32, u32), style: u8) {
+        let edge = self.outs[i].bar_edge.side();
+        let long = if edge.upright() { h } else { w };
         let name = self.outs[i].name.clone();
         let prefs = self.bar_prefs.of(&name);
         let size = prefs.size;
@@ -134,12 +236,27 @@ impl AppState {
                 title: focused.then_some(self.model.comp.title.as_str()),
                 style,
                 size,
+                at: edge,
                 pinned: self.popups.pinned().filter(|_| i == self.active_out),
                 fonts: self.fonts.as_ref().unwrap(),
             };
             let song = (self.model.np.song.as_str(), if prefs.np { self.drop_reveal.value() } else { 0.0 });
-            full::layout(&show, &prefs.arranged(), Middle { clock: prefs.clock, date: prefs.date, song: Some(song) }, w)
+            full::layout(&show, &prefs.arranged(), Middle { clock: prefs.clock, date: prefs.date, song: Some(song) }, long)
         };
+        let mut hits = if edge.upright() { upright::hit_targets(&items, size.h()) } else { hit_targets(&items, size.h()) };
+        let icon = hangs_at(&items, self.popups.from(), edge).map(|at| at as i32);
+        // Onto the surface, which is deeper: the bar is at its far side where
+        // that is at the screen's edge.
+        let (dx, dy) = match edge {
+            ScreenEdge::Right => (w.saturating_sub(size.h()), 0),
+            ScreenEdge::Bottom => (0, h.saturating_sub(size.h())),
+            ScreenEdge::Top | ScreenEdge::Left => (0, 0),
+        };
+        let there = |r: Rect| Rect { x: r.x + dx, y: r.y + dy, ..r };
+        translate_items(&mut items, dx, dy);
+        translate_items(&mut bar_shapes, dx, dy);
+        hits.iter_mut().for_each(|h| (h.area, h.track) = (there(h.area), there(h.track)));
+        let np_zone = np_zone.map(there);
         // As one with the dock, if that is at one of its ends or its edge; and
         // to whole pixels.
         if let (Some(on), Some(at)) = (full::whole(style), self.bar_at(i)) {
@@ -148,25 +265,28 @@ impl AppState {
             (items[0], bar_shapes[0]) = (shape.clone(), shape);
         }
         let (at, across) = (self.bar_at(i), self.frame_across(i, Kind::Bar));
-        let left = (sw as f32 - w as f32) / 2.0;
-        let icon = hangs_at(&items, self.popups.from()).map(|x| x as i32 + left as i32);
-        self.place_classic_panels(i, sw, (middle.0 as i32 + left as i32, middle.1), icon, qh);
-        // Across the top edge (the compositor gives it the screen's width),
-        // taller while a panel is open: it draws their backgrounds.
+        if edge.upright() {
+            let mid = |from: u32, long: u32| Some((from + long / 2) as i32);
+            self.place_side_panels(i, h, [np_zone.and_then(|z| mid(z.y, z.h)), mid(middle.0, middle.1), icon], qh);
+        } else {
+            self.place_classic_panels(i, w, (middle.0 as i32, middle.1), icon, qh);
+        }
+        // All along its edge (the compositor gives it the screen's length),
+        // deeper while a panel is open: it draws their backgrounds.
         let want_h = self.bar_surface_h(i);
         {
             let o = &mut self.outs[i];
             if !o.sized || o.bar_req_h != want_h {
                 if let Some(layer) = &o.bar.layer {
-                    let sc = o.ui_scale();
-                    layer.set_anchor(Anchor::Top | Anchor::Left | Anchor::Right);
-                    layer.set_size(0, up(want_h, sc));
+                    let (deep, (at, along)) = (up(want_h, o.ui_scale()), o.bar_edge.anchors());
+                    layer.set_anchor(at | along);
+                    if edge.upright() { layer.set_size(deep, 0) } else { layer.set_size(0, deep) }
                 }
                 o.sized = true;
                 o.bar_req_h = want_h;
             }
             // Reserving (Settings, while always visible): windows tile
-            // below it. Else it floats over them, on the screen edge.
+            // beside it. Else it floats over them, on the screen edge.
             let zone = if prefs.clock_mode == 0 && prefs.reserve { size.h() as i32 } else { -1 };
             if o.bar_zone != zone {
                 if let Some(layer) = &o.bar.layer {
@@ -176,37 +296,26 @@ impl AppState {
                 o.bar.change = Change::Full;
             }
         }
-        let panel_shapes: Vec<crate::ui::scene::Item> =
+        let mut shapes: Vec<Item> =
             [Kind::Np, Kind::Cal, Kind::Sys].iter().filter_map(|k| self.panel_shape(i, *k)).collect();
         let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
         let AppState { fonts, outs, shm, comp, ws_ind, .. } = self;
         let (fonts, shm, comp) = (fonts.as_ref().unwrap(), shm.as_ref().unwrap(), comp.as_ref().unwrap());
         let out = &mut outs[i];
-        // The open panels' backgrounds, under everything (screen x ->
-        // surface x: the surface spans the screen).
-        let mut shapes = panel_shapes;
-        for s in &mut shapes {
-            if let crate::ui::scene::Item::Droplet { x, .. } | crate::ui::scene::Item::Card { x, .. } = s {
-                *x -= left;
-            }
-        }
+        // The open panels' backgrounds, under everything (the surface is as
+        // long as the screen).
         items.splice(0..0, shapes.iter().cloned());
         shapes.extend(bar_shapes);
-        out.hits = hit_targets(&items, size.h());
-        out.np_zone = np_zone;
+        (out.hits, out.np_zone) = (hits, np_zone);
         // The accent pill sliding over the workspace dots (from the row's start).
-        let row_start = out.hits.iter().filter(|h| matches!(h.target, Target::Workspace(_))).map(|h| h.track).min_by_key(|t| t.x);
+        let row_start = out.hits.iter().filter(|h| matches!(h.target, Target::Workspace(_))).map(|h| h.track).min_by_key(|t| (t.x, t.y));
         if let (Some(t), Some(ind)) = (row_start, ws_ind.get(&out.name)) {
             let (l, r) = (ind.left.value(), ind.right.value());
-            items.push(crate::ui::scene::Item::Pill {
-                x: t.x as f32 + l,
-                y: t.y as f32,
-                w: (r - l).max(N::WS_H as f32),
-                h: N::WS_H as f32,
-                color: N::accent(),
-            });
+            let (x, y, long, thick, color) = (t.x as f32, t.y as f32, (r - l).max(N::WS_H as f32), N::WS_H as f32, N::accent());
+            items.push(if edge.upright() { Item::Pill { x, y: y + l, w: thick, h: long, color } } else { Item::Pill { x: x + l, y, w: long, h: thick, color } });
         }
-        let input = classic_input(&holds, w, shift, prefs.clock_mode != 0);
+        let deep = if edge.upright() { w } else { h };
+        let input: Vec<_> = classic_input(&holds, long, shift, prefs.clock_mode != 0).into_iter().map(|r| turned(edge, deep, r)).collect();
         // Partial redraw: only what changed (a level, the clock, a hover).
         // A sliding bar moves every pixel: full frames.
         let changed = if shift == 0 && out.bar.prev_slide == Some(0) {
@@ -221,17 +330,11 @@ impl AppState {
         } else {
             None
         };
-        // (Blur behind the shapes, slid up with them.)
-        let frost = out.bar.frost_slid(frost_theme, &shapes, shift, fonts);
+        // (Blur behind the shapes, slid away with them.)
+        let frost = out.bar.frost_slid(frost_theme, &shapes, (edge, shift), fonts);
         out.bar.set_blur(blur.as_ref(), comp, qh, frost);
-        // Outline / shadow: the top and the ends of a bar that doesn't float
-        // lie on the screen edge.
-        let deco = N::chrome_deco();
-        let open = if [STYLE_FULL, STYLE_TABS, STYLE_CURVED].contains(&style) {
-            crate::ui::render::deco::Open { top: true, left: true, right: true, ..crate::ui::render::deco::Open::NONE }
-        } else {
-            crate::ui::render::deco::Open::NONE
-        };
+        // Outline / shadow.
+        let (deco, open) = (N::chrome_deco(), open(edge, style));
         let mut deco_c = out.bar.deco.take_out();
         deco_c.across(across);
         let joined = std::mem::take(&mut out.joined);
@@ -244,7 +347,7 @@ impl AppState {
             deco_c.leave(&mut b.clipped(clip));
             deco_c.over(&mut b.clipped(clip), deco);
             if shift > 0 {
-                b.shift_up(shift);
+                b.slide(edge, shift);
             }
         });
         (out.bar.deco, out.joined) = (deco_c, joined);

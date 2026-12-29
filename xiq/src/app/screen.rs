@@ -20,6 +20,10 @@ pub(crate) struct Measure {
 impl Out {
     /// The bar was configured `width` pixels wide.
     pub(crate) fn bar_configured(&mut self, width: u32) {
+        // One at the screen's side is as wide as itself.
+        if self.bar_edge.vertical() {
+            return;
+        }
         // The notch bar spans it before it is first measured, and when asked
         // to again.
         let asked = self.screen_px == 0 && !self.sized || self.measuring();
@@ -28,6 +32,18 @@ impl Out {
             return;
         }
         self.measure.awaiting = None;
+        self.spans(width);
+    }
+
+    /// The compositor says how large the output is. Only a bar at its side goes
+    /// by that: the others are told of a change by their own surface.
+    pub(crate) fn is_large(&mut self, (width, _): (u32, u32)) {
+        if self.bar_edge.vertical() && width > 0 {
+            self.spans(width);
+        }
+    }
+
+    fn spans(&mut self, width: u32) {
         if width == self.screen_px {
             return;
         }

@@ -66,3 +66,18 @@ fn a_late_configure_of_the_notch_after_a_new_ui_scale_is_not_the_output() {
     o.bar_configured(900);
     assert_eq!(o.screen_w, 1280);
 }
+
+/// Its own width says nothing of the output's: the compositor does.
+#[test]
+fn a_bar_at_the_side_goes_by_what_the_compositor_says_of_the_output() {
+    let mut o = notch_on(1280);
+    (o.bar_style, o.bar_edge) = (crate::app::scale::STYLE_FULL, crate::app::dock::Edge::Left);
+    o.bar_configured(74);
+    assert_eq!(o.screen_w, 1280);
+    o.is_large((1920, 1080));
+    assert_eq!((o.screen_w, o.screen_px), (1920, 1920));
+    // A bar across it finds out by itself.
+    let mut o = notch_on(1280);
+    o.is_large((1920, 1080));
+    assert_eq!(o.screen_w, 1280);
+}

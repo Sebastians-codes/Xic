@@ -401,6 +401,18 @@ impl Panels {
     }
 }
 
+impl Place {
+    /// What comes out of that edge.
+    pub fn by(edge: dock::Edge) -> Place {
+        match edge {
+            dock::Edge::Bottom => Place::Bottom,
+            dock::Edge::Top => Place::Top,
+            dock::Edge::Left => Place::Left,
+            dock::Edge::Right => Place::Right,
+        }
+    }
+}
+
 impl AppState {
     /// Whether one of these panels is out at that edge of monitor `i`, or on
     /// its way: the bar or the dock there makes room for it.

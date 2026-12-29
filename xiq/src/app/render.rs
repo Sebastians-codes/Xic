@@ -1,10 +1,12 @@
 //! Creating surfaces and turning state into frames: the bar and the
 //! droplet panels.
 
+use super::dock::Edge;
 use super::popups::Keys;
 use super::*;
 use crate::bar::parts::Side;
 use crate::bar::status::{hangs_at, Place, Show};
+use crate::ui::scene::ScreenEdge;
 
 /// Where the notch bar takes the pointer, slid up by `shift`: its body and
 /// the clock pill's bump.
@@ -28,6 +30,15 @@ pub(super) fn keyboard(layer: &ZwlrLayerSurfaceV1, keys: Keys) {
     };
     layer.set_layer(on);
     layer.set_keyboard_interactivity(how);
+}
+
+/// Has what a panel shows begin with where it is out, in place of its
+/// background, which the bar draws: where that changes, the panel is drawn anew.
+pub(super) fn cut(items: &mut [crate::ui::scene::Item], shown: Rect) {
+    if let Some(first) = items.first_mut() {
+        let [x, y, w, h] = [shown.x, shown.y, shown.w, shown.h].map(|v| v as f32);
+        *first = crate::ui::scene::Item::Card { x, y, w, h, fillet: 0.0, top_radius: 0.0, radius: 0.0, color: [0; 4] };
+    }
 }
 
 impl AppState {
@@ -67,16 +78,17 @@ impl AppState {
     }
 
     /// Create (or re-place) droplet panel `kind` for output `i`. Anchored
-    /// top-left with margins: it sits right under the bar, at the x
-    /// Notch.qml computes for it. It stays unmapped (no buffer) until it
-    /// first opens.
+    /// with margins: it sits right at the bar's inner side, and along that where
+    /// `g` says. It stays unmapped (no buffer) until it first opens.
     pub(super) fn place_drop(&mut self, i: usize, kind: Kind, g: crate::bar::nowplaying::Geom, qh: &QueueHandle<AppState>) {
         let (Some(comp), Some(shell)) = (self.comp.clone(), self.layer_shell.clone()) else {
             return;
         };
         if self.outs[i].gone { return; }
+        let g = crate::bar::nowplaying::Geom { past: self.dock_between(i, &g), ..g };
         let keys = if kind == Kind::Sys && i == self.active_out { self.popup_keys() } else { Keys::None };
-        let (output, hang_y) = (self.outs[i].output.clone(), self.outs[i].hang_y());
+        let output = self.outs[i].output.clone();
+        let (at, hang, f) = (self.outs[i].bar_edge, (self.outs[i].hang() + g.past) as i32, crate::bar::nowplaying::F as i32);
         let d = self.outs[i].drop_mut(kind);
         if d.surf.surface.is_none() {
             let id = sid(i, kind);
@@ -96,11 +108,20 @@ impl AppState {
         // its just-created state (anchor, size, margins all forgotten).
         if d.geom != Some(g) {
             if let (Some(layer), Some(surface)) = (&d.surf.layer, &d.surf.surface) {
-                layer.set_anchor(Anchor::Top | Anchor::Left);
+                // (From the bar's edge on, so that it is where the bar draws
+                // its background, whatever the screen's size comes to.)
+                let (anchor, margins) = match at {
+                    Edge::Top => (Anchor::Top | Anchor::Left, [hang, 0, 0, g.margin_left]),
+                    Edge::Bottom => (Anchor::Bottom | Anchor::Left, [0, 0, hang, g.margin_left]),
+                    Edge::Left => (Anchor::Top | Anchor::Left, [g.top, 0, 0, hang - f]),
+                    Edge::Right => (Anchor::Top | Anchor::Right, [g.top, hang - f, 0, 0]),
+                };
+                layer.set_anchor(anchor);
                 layer.set_exclusive_zone(-1); // ignore reserved space: hang right under the bar
                 keyboard(layer, keys); // reset too after an unmap
                 layer.set_size(crate::app::up(g.w, d.surf.sc()), crate::app::up(g.h, d.surf.sc()));
-                layer.set_margin(crate::app::upi(hang_y as i32, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(0, d.surf.sc()), crate::app::upi(g.margin_left, d.surf.sc()));
+                let [top, right, bottom, left] = margins.map(|m| upi(m, d.surf.sc()));
+                layer.set_margin(top, right, bottom, left);
                 // Unmapped: commit now to get a Configure. Mapped: the next
                 // frame's commit carries it.
                 if d.drawn_h.is_none() {
@@ -197,34 +218,56 @@ impl AppState {
         N::border::set_size(1.0);
     }
 
-    /// Panel `kind`'s background on monitor `i` as it is now (unrolled so
-    /// far), in screen coordinates — drawn by the bar, so bar and panel are
-    /// one shape with one blur (two surfaces blurred apart left a seam).
-    pub(super) fn panel_shape(&self, i: usize, kind: Kind) -> Option<crate::ui::scene::Item> {
-        if i != self.active_out {
-            return None;
-        }
+    /// How high panel `kind` of monitor `i` is, all out, and how far out it is.
+    fn panel_out(&self, i: usize, kind: Kind) -> Option<(crate::bar::nowplaying::Geom, u32, f32)> {
         let g = self.outs[i].drop(kind).geom?;
-        let ext_h = match kind {
-            Kind::Np => g.ext_h(self.np_ext.value()),
-            Kind::Cal => g.ext_h(self.cal_ext.value()),
-            _ => ((self.sys_body.value() * self.sys_ext.value().clamp(0.0, 1.0)).round() as u32).min(g.h),
-        };
-        if ext_h == 0 {
-            return None;
-        }
-        let f = crate::bar::nowplaying::F as f32;
-        let (o, radius, color) = (&self.outs[i], 18.0, N::bar_bg());
-        let (x, y, w, ext) = (g.margin_left as f32 + f, o.hang_y() as f32, g.body_w as f32, ext_h as f32);
-        Some(if o.hang_y() > o.bar_h() {
-            crate::ui::scene::Item::Card { x, y, w, h: ext, fillet: 0.0, top_radius: radius, radius, color }
-        } else {
-            crate::ui::scene::Item::Droplet { x, y, w, ext, fillet: f, radius, color }
+        Some(match kind {
+            Kind::Np => (g, g.h, self.np_ext.value()),
+            Kind::Cal => (g, g.h, self.cal_ext.value()),
+            _ => (g, (self.sys_body.value().round() as u32).min(g.h), self.sys_ext.value()),
         })
     }
 
-    /// How tall the bar surface must be now: its own height, or down to the
-    /// bottom of any panel that is (or is about to be) open.
+    /// Panel `kind`'s background on monitor `i` as it is now (unrolled so
+    /// far) — drawn by the bar, so bar and panel are one shape with one blur
+    /// (two surfaces blurred apart left a seam). Along the bar it is where it is
+    /// on the screen, and away from it where that is on the bar's surface.
+    pub(super) fn panel_shape(&self, i: usize, kind: Kind) -> Option<crate::ui::scene::Item> {
+        use crate::ui::scene::Item;
+        if i != self.active_out {
+            return None;
+        }
+        let (g, high, ext) = self.panel_out(i, kind)?;
+        let (o, radius, color) = (&self.outs[i], 18.0, N::bar_bg());
+        let at = o.bar_edge.side();
+        let shown = g.shown(at, high, ext);
+        if shown.w == 0 || shown.h == 0 {
+            return None;
+        }
+        let (f, hang) = (crate::bar::nowplaying::F as f32, (o.hang() + g.past) as f32);
+        // (Its far side as the compositor has it, not rounded to layout units.)
+        let far = |px: u32| px as f32 / o.bar.sc() - hang;
+        let (sw, sh) = o.bar.conf_px?;
+        let (w, h) = (shown.w as f32, shown.h as f32);
+        let (x, y) = match at {
+            ScreenEdge::Top => (g.margin_left as f32 + f, hang),
+            ScreenEdge::Bottom => (g.margin_left as f32 + f, far(sh) - h),
+            ScreenEdge::Left => (hang, g.top as f32),
+            ScreenEdge::Right => (far(sw) - w, g.top as f32),
+        };
+        if o.hang() + g.past > o.bar_h() {
+            return Some(Item::Card { x, y, w, h, fillet: 0.0, top_radius: radius, radius, color });
+        }
+        Some(match at {
+            ScreenEdge::Top => Item::Droplet { x, y, w, ext: h, fillet: f, radius, color },
+            ScreenEdge::Bottom => Item::Rise { x, bottom: y + h, w, ext: h, fillet: f, radius, color },
+            ScreenEdge::Left => Item::SideDrop { edge: x, top: y, h, ext: w, fillet: f, radius, color, left: true },
+            ScreenEdge::Right => Item::SideDrop { edge: x + w, top: y, h, ext: w, fillet: f, radius, color, left: false },
+        })
+    }
+
+    /// How deep the bar surface must be now, from the screen's edge on: as the
+    /// bar is, or to the end of any panel that is (or is about to be) open.
     pub(super) fn bar_surface_h(&self, i: usize) -> u32 {
         let mut h = self.outs[i].surface_h();
         if i == self.active_out {
@@ -232,7 +275,8 @@ impl AppState {
             for (k, e) in open {
                 if e > 0.0 {
                     if let Some(g) = self.outs[i].drop(k).geom {
-                        h = h.max(self.outs[i].hang_y() + g.h + 2);
+                        let o = &self.outs[i];
+                        h = h.max(o.hang() + g.past + if o.bar_edge.vertical() { g.body_w } else { g.h } + 2);
                     }
                 }
             }
@@ -255,9 +299,12 @@ impl AppState {
         if (self.outs[i].bar_style, self.outs[i].bar_size) != (style, size) {
             self.bar_switch(i, style, size);
         }
+        if self.outs[i].bar_edge != prefs.at() {
+            return self.bar_moves(i, prefs.at());
+        }
         let (bar_h, rest_h) = (size.h(), self.outs[i].surface_h());
         if style != STYLE_NOTCH {
-            return self.render_classic_bar(i, qh, w, style);
+            return self.render_classic_bar(i, qh, (w, h), style);
         }
 
         // Once the screen width is known, shrink to the notch footprint and
@@ -306,7 +353,7 @@ impl AppState {
             // Beside the bump, or anywhere along a bar without one.
             let (mid, half) = (sw as i32 / 2, bar_w as i32 / 2 - (N::PAD_H + N::FILLET + 8) as i32);
             let past = bump_w as i32 / 2 + 2 * N::FILLET as i32;
-            let middle = hangs_at(&sides, self.popups.from()).map(|x| x as i32 + (sw as i32 - w as i32) / 2);
+            let middle = hangs_at(&sides, self.popups.from(), ScreenEdge::Top).map(|x| x as i32 + (sw as i32 - w as i32) / 2);
             let room = match middle {
                 _ if clock_out => (mid - half, mid + half),
                 Some(x) if x < mid => (mid - half, mid - past),
@@ -473,7 +520,7 @@ impl AppState {
         // (Hidden bar: only the droplets, if any, to frost.)
         let shapes: Vec<crate::ui::scene::Item> =
             items.iter().filter(|it| matches!(it, crate::ui::scene::Item::Notch { .. } | crate::ui::scene::Item::Hang { .. } | crate::ui::scene::Item::Droplet { .. })).cloned().collect();
-        let frost = out.bar.frost_slid(frost_theme, &shapes, shift, fonts);
+        let frost = out.bar.frost_slid(frost_theme, &shapes, (ScreenEdge::Top, shift), fonts);
         out.bar.set_blur(blur.as_ref(), comp, qh, frost);
         // Outline / shadow around the notch and its droplets; the screen's
         // top edge (where the frame's top sits before the slide) gets none.
@@ -526,6 +573,7 @@ impl AppState {
             title: None,
             style: STYLE_NOTCH,
             size,
+            at: ScreenEdge::Top,
             pinned: self.popups.pinned().filter(|_| i == self.active_out),
             fonts,
         };
@@ -612,12 +660,15 @@ impl AppState {
         let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
         let AppState { fonts, outs, model, shm, comp, np_pos, drop_hover_target, trim_due, .. } = self;
         let (fonts, shm, comp) = (fonts.as_ref().unwrap(), shm.as_ref().unwrap(), comp.as_ref().unwrap());
+        let at = outs[i].bar_edge.side();
         let d = outs[i].drop_mut(kind);
         let Some(g) = d.geom else {
             d.surf.change = Change::Nothing;
             return;
         };
-        let ext_h = g.ext_h(ext);
+        let shown = g.shown(at, g.h, ext);
+        // (How far out it is: 0 is all in.)
+        let ext_h = if at.upright() { shown.w } else { shown.h };
         if ext_h == 0 && d.drawn_h.is_none_or(|h| h == 0) {
             // Rolled up and the blank frame is on screen: let the buffers go.
             if d.drawn_h == Some(0) {
@@ -636,22 +687,20 @@ impl AppState {
             Kind::Np => {
                 let (_, line_h) = fonts.metrics(Family::Sans, 13.0);
                 d.hits = crate::bar::nowplaying::hits(&g, line_h);
-                crate::bar::nowplaying::items(&g, &model.np, *np_pos, ext_h, *drop_hover_target, art.as_ref(), fonts)
+                crate::bar::nowplaying::items(&g, &model.np, *np_pos, ext_h.min(g.h), *drop_hover_target, art.as_ref(), fonts)
             }
             _ => {
                 d.hits = crate::bar::calendar::hits(&month, fonts);
-                crate::bar::calendar::items(&g, &month, ext_h, *drop_hover_target, fonts)
+                crate::bar::calendar::items(&g, &month, ext_h.min(g.h), *drop_hover_target, fonts)
             }
         };
         // (The background is drawn — and frosted — by the bar: here only
         // the content, over it.)
         let mut items = items;
-        if let Some(crate::ui::scene::Item::Droplet { color, .. }) = items.first_mut() {
-            *color = [0, 0, 0, 0];
-        }
+        cut(&mut items, shown);
         // Hover only once it is meaningfully open (Droplet.qml: ext > 0.05),
         // and only over the body that has unrolled so far.
-        let input = if ext > 0.05 { vec![[crate::bar::nowplaying::F as i32, 0, g.body_w as i32, ext_h as i32]] } else { vec![] };
+        let input = if ext > 0.05 { vec![[shown.x as i32, shown.y as i32, shown.w as i32, shown.h as i32]] } else { vec![] };
         let changed = match crate::ui::scene::damage(&d.surf.prev_items, &items, fonts) {
             Some(r) => Some(r),
             None if d.surf.input.as_ref() == Some(&input) && d.drawn_h.is_some() => {
@@ -664,7 +713,7 @@ impl AppState {
         let frost: Option<Vec<[i32; 4]>> = None;
         d.surf.set_blur(blur.as_ref(), comp, qh, frost);
         let committed = d.surf.present(shm, comp, qh, sid(i, kind), input, changed, |b, clip| {
-            crate::bar::nowplaying::draw(b, &items, ext_h, clip, fonts);
+            crate::bar::nowplaying::draw(b, &items, shown, clip, fonts);
         });
         if committed {
             d.drawn_h = Some(ext_h);

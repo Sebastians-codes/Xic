@@ -324,7 +324,7 @@ fn popups_preview() {
         };
         let lay = layout(BODY_W as u32, &View { hover, sure: Some(4), tray: &tray, battery: Some(cell), ..view(popup, &stats, &snap, &night) }, &f);
         let h = panel_h(lay.content_h);
-        let mut all = items(&Geom { margin_left: 0, w, h, body_w: BODY_W as u32 }, &lay, h);
+        let mut all = items(&Geom { margin_left: 0, top: 0, past: 0, w, h, body_w: BODY_W as u32 }, &lay, h);
         crate::ui::scene::translate_items(&mut all, i as u32 * w, 0);
         crate::ui::scene::CpuRenderer::new(&f).render(&all, &mut fb.view());
     }
@@ -470,7 +470,7 @@ mod equalizer {
             let hover = Some(Target::Eq(EqAct::Pick(4)));
             let lay = layout(BODY_W as u32, &View { hover, eq: Some(shown), ..view(Popup::Sound, &stats, &snap, &night) }, &f);
             let h = panel_h(lay.content_h);
-            let mut all = items(&Geom { margin_left: 0, w, h, body_w: BODY_W as u32 }, &lay, h);
+            let mut all = items(&Geom { margin_left: 0, top: 0, past: 0, w, h, body_w: BODY_W as u32 }, &lay, h);
             crate::ui::scene::translate_items(&mut all, i as u32 * w, 0);
             crate::ui::scene::CpuRenderer::new(&f).render(&all, &mut fb.view());
         }
