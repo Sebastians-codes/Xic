@@ -23,7 +23,7 @@ fn a_popup_hangs_under_its_icon_within_its_room() {
 
 /// A popup of these, at rest.
 fn view<'a>(popup: Popup, stats: &'a Stats, snap: &'a Snapshot, night: &'a NightLight) -> View<'a> {
-    View { popup, vol: 0.4, muted: false, stats, battery: None, battery_apart: true, snap, night, hover: None, tray: &[], page: 0, asking: None, adding: None, sure: None }
+    View { popup, vol: 0.4, muted: false, stats, battery: None, battery_apart: true, snap, night, hover: None, tray: &[], page: 0, asking: None, adding: None, sure: None, eq: None }
 }
 
 /// A machine with one of everything.
@@ -329,4 +329,150 @@ fn popups_preview() {
         crate::ui::scene::CpuRenderer::new(&f).render(&all, &mut fb.view());
     }
     fb.save_ppm(&path);
+}
+
+mod equalizer {
+    use std::sync::Arc;
+
+    use super::super::equalizer::*;
+    use super::*;
+    use crate::model::EqAct;
+    use crate::services::eq::{self, Band, Bands, BANDS, FLAT};
+
+    fn cards(count: u32) -> Vec<Card> {
+        (0..count).map(|id| Card { id, name: format!("Curve {id}"), curve: Arc::new(vec![0.0, 3.0, -3.0]) }).collect()
+    }
+
+    /// The sound popup with so many curves, the first of them chosen; changed,
+    /// if that is asked for.
+    fn laid(cards: &[Card], page: usize, edit: Option<Edit>) -> Layout {
+        let (stats, snap, night) = full();
+        let curve = Arc::new(vec![0.0; 10]);
+        let eq = Shown { lit: 1.0, on: true, chosen: 0, name: "Bass", curve: &curve, cards, page, edit };
+        layout(380, &View { eq: Some(eq), ..view(Popup::Sound, &stats, &snap, &night) }, &fonts())
+    }
+
+    fn acts(l: &Layout) -> Vec<EqAct> {
+        l.hits.iter().filter_map(|h| if let Target::Eq(act) = h.target { Some(act) } else { None }).collect()
+    }
+
+    fn edit<'a>(bands: &'a Bands, alone: &'a Arc<Vec<f32>>) -> Edit<'a> {
+        Edit { bands, picked: 2, alone, over: None, naming: None, whole: false, quieter: 0.0, sure: false }
+    }
+
+    #[test]
+    fn the_curves_are_shown_a_few_at_a_time() {
+        let few = cards(8);
+        let l = laid(&few, 0, None);
+        let picks: Vec<_> = (0..8).map(EqAct::Pick).collect();
+        assert_eq!(acts(&l), [&[EqAct::On, EqAct::New, EqAct::Edit], picks.as_slice()].concat());
+        assert!(l.hits.iter().any(|h| h.target == Target::SysSection(W::Audio)));
+        let many = cards(11);
+        let (first, last, past) = (laid(&many, 0, None), laid(&many, 1, None), laid(&many, 9, None));
+        assert_eq!((acts(&first).len(), acts(&first).last()), (3 + 8 + 1, Some(&EqAct::More)));
+        assert_eq!(acts(&last)[3..], [EqAct::Pick(8), EqAct::Pick(9), EqAct::Pick(10), EqAct::More]);
+        assert_eq!(acts(&past), acts(&last));
+        assert_eq!(first.content_h, last.content_h, "what turns the pages stays under the pointer");
+    }
+
+    #[test]
+    fn a_curve_that_goes_far_is_drawn_whole_and_the_others_alike() {
+        let edges = |most: f32| {
+            let mut cards = cards(1);
+            cards[0].curve = Arc::new(vec![0.0, -most, 0.0]);
+            let l = laid(&cards, 0, None);
+            l.items.iter().filter_map(|i| if let Item::Contour { values, most, .. } = i { (values.len() == 3).then_some(*most) } else { None }).next_back().unwrap()
+        };
+        assert_eq!((edges(2.0), edges(6.5)), (9.0, 9.0));
+        assert!(edges(12.0) > 13.0);
+    }
+
+    /// (A press on that takes them off the bar, as a widget.)
+    #[test]
+    fn the_equalizer_is_no_part_of_the_section_with_the_devices() {
+        let l = laid(&cards(8), 0, None);
+        let section = l.hits.iter().find(|h| h.target == Target::SysSection(W::Audio)).unwrap().area;
+        assert!(l.hits.iter().filter(|h| matches!(h.target, Target::Eq(_))).all(|h| h.area.y >= section.bottom()));
+    }
+
+    #[test]
+    fn a_curve_that_is_changed_has_the_place_of_all_but_the_volume() {
+        let (bands, alone) = (FLAT, Arc::new(vec![0.0; 4]));
+        let l = laid(&cards(8), 0, Some(edit(&bands, &alone)));
+        let targets: Vec<_> = l.hits.iter().map(|h| h.target).collect();
+        let eq = [EqAct::Done, EqAct::Name, EqAct::Graph, EqAct::Width, EqAct::Delete, EqAct::Flat].map(Target::Eq);
+        assert_eq!(targets, [&[Target::SysMute, Target::SysVolume], eq.as_slice()].concat());
+        let shown = texts(&l).join(" ");
+        assert!(shown.contains("Bass") && shown.contains("320 Hz 0.0 dB") && shown.contains("1.4 oct"), "{shown}");
+        let sure = laid(&[], 0, Some(Edit { sure: true, naming: Some("Mine"), quieter: 4.26, ..edit(&bands, &alone) }));
+        let shown = texts(&sure).join(" ");
+        assert!(shown.contains("sure?") && shown.contains("Mine") && shown.contains("4.3 dB quieter"), "{shown}");
+    }
+
+    #[test]
+    fn what_is_pulled_at_goes_where_the_pointer_does() {
+        let plot = Rect::new(50, 20, 300, 200);
+        for (i, band) in FLAT.into_iter().enumerate() {
+            let at = handle(plot, band);
+            assert_eq!(nearest(plot, &FLAT, (at.0 + 5.0, at.1 - 30.0)), i);
+            let to = pulled(plot, band, (-9.0, -40.0));
+            let now = handle(plot, to);
+            assert!((now.0 - at.0 + 9.0).abs() < 0.01 && (now.1 - at.1 + 40.0).abs() < 0.01, "{to:?}");
+        }
+        let far = pulled(plot, FLAT[0], (-900.0, 900.0));
+        assert_eq!((far.hz.round(), far.db), (20.0, -eq::DB));
+        assert_eq!(pulled(plot, FLAT[0], (0.0, 2.0)).db, 0.0, "flat holds it");
+        // A handle is on the graph wherever its band is.
+        for band in [Band { hz: eq::HZ.0, db: eq::DB, q: 1.0 }, Band { hz: eq::HZ.1, db: -eq::DB, q: 1.0 }] {
+            let (x, y) = handle(plot, band);
+            assert!((50.0..=350.0).contains(&x) && (30.0..=210.0).contains(&y));
+        }
+        assert_eq!(BANDS, FLAT.len());
+    }
+
+    #[test]
+    fn the_slider_goes_from_the_narrowest_to_the_widest() {
+        assert_eq!((width_frac(eq::Q.1), width_frac(eq::Q.0)), (0.0, 1.0));
+        for q in [0.5, 1.0, 3.0] {
+            assert!((width_at(width_frac(q)) - q).abs() < 1e-3);
+        }
+    }
+
+    /// Draws both states, for eyeballing, as `popups_preview` does.
+    #[test]
+    #[ignore]
+    fn equalizer_preview() {
+        let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+        let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
+        let f = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
+        let (stats, mut snap, night) = full();
+        snap.sinks = ["C-Media USB Audio Device Analog Stereo", "Built-in Audio Analog Stereo", "AD106M High Definition Audio Controller Digital Stereo"].map(|l| crate::services::sys::AudioDev { name: l[..1].into(), label: l.into() }).to_vec();
+        snap.sink = "C".into();
+        let kept = eq::Equalizer::default();
+        let mut cards: Vec<Card> = kept.curves().map(|c| Card { id: c.id, name: c.name, curve: Arc::new(eq::curve(&c.bands, 40)) }).collect();
+        cards.push(Card { id: 100, name: "Mine".into(), ..cards[0].clone() });
+        let w = BODY_W as u32 + 2 * F;
+        let mut fb = crate::ui::render::fb::Framebuf::new(4 * w, 660);
+        fb.view().fill(0xFF_30_30_30);
+        let mine = {
+            let mut b = kept.curve(5).unwrap().bands;
+            (b[2].db, b[2].q, b[6].hz) = (-6.5, 3.0, 7000.0);
+            b
+        };
+        for (i, (id, on, editing)) in [(1, true, false), (3, false, false), (6, true, true), (5, true, true)].into_iter().enumerate() {
+            let curve = kept.curve(id).unwrap();
+            let bands = if i == 3 { mine } else { curve.bands };
+            let (line, picked) = (Arc::new(eq::curve(&bands, 172)), if i == 3 { 2 } else { 5 });
+            let alone = Arc::new(eq::band_curve(picked, bands[picked], 172));
+            let edit = Edit { bands: &bands, picked, alone: &alone, over: (i == 3).then_some(6), naming: (i == 3).then_some("Late night"), whole: i == 3, quieter: eq::quieter(&bands), sure: i == 3 };
+            let shown = Shown { lit: on as u8 as f32, on, chosen: id, name: &curve.name, curve: &line, cards: &cards, page: 0, edit: editing.then_some(edit) };
+            let hover = Some(Target::Eq(EqAct::Pick(4)));
+            let lay = layout(BODY_W as u32, &View { hover, eq: Some(shown), ..view(Popup::Sound, &stats, &snap, &night) }, &f);
+            let h = panel_h(lay.content_h);
+            let mut all = items(&Geom { margin_left: 0, w, h, body_w: BODY_W as u32 }, &lay, h);
+            crate::ui::scene::translate_items(&mut all, i as u32 * w, 0);
+            crate::ui::scene::CpuRenderer::new(&f).render(&all, &mut fb.view());
+        }
+        fb.save_ppm(&path);
+    }
 }

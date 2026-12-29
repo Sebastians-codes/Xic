@@ -16,6 +16,7 @@
 pub mod arrival;
 pub mod capture;
 pub mod compositor;
+pub mod eq;
 pub mod mpris;
 pub mod niri_binds;
 pub mod niri_cfg;

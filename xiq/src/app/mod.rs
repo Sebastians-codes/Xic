@@ -47,6 +47,7 @@ mod sys;
 mod password;
 mod pairing;
 mod popups;
+mod equalizer;
 mod previews;
 mod fullbar;
 mod wdata;
@@ -179,6 +180,8 @@ pub struct AppState {
     drop_hover_target: Option<Target>,
     /// The power icon that was clicked once, and is to be again.
     power_sure: Option<u8>,
+    /// The equalizer, as the sound popup shows it.
+    eq: equalizer::Eq,
     /// Calendar month shown, relative to the current one (‹ / ›).
     pub cal_offset: i32,
     /// Today's date (refreshed on the 1 Hz tick; drives the calendar).
@@ -406,6 +409,7 @@ impl AppState {
             sys_body: crate::ui::anim::Tween::new(0.0, 0.22),
             sys_worker: crate::services::sys::SysWorker::spawn(),
             night: Some(crate::services::nightlight::NightLight::load()),
+            eq: equalizer::Eq::load(),
             night_disp: crate::ui::anim::Tween::out_cubic(0.0, N::FADE_S),
             widgets: widget::Widgets::load(),
             tray: crate::services::tray::Tray::spawn(),

@@ -24,6 +24,8 @@ zune-jpeg = "0.4"
 zune-png = "0.4"
 zune-core = "0.4"
 dbus = "0.9"
+# xic's own words with the sound server, for the equalizer.
+pipewire = { path = "../xic/pipewire" }
 xkbcommon = { version = "0.8", default-features = false, features = ["wayland"] }
 
 [lints.clippy]

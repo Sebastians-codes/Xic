@@ -84,7 +84,8 @@ bar/          the notch bar and the classic ones
   parts.rs      what is at a bar's sides, as the user arranged it (pure)
   status.rs     draws those parts, and leaves out what has no room (pure)
   size.rs       how wide and high a bar is, and how large its icons are
-  syspanel.rs   what the icons' popups show (pure)
+  syspanel.rs   what the icons' popups show (pure); syspanel/equalizer.rs:
+                the sound popup's curves, and changing one
   nowplaying.rs now-playing droplet panel (pure)
   calendar.rs   calendar droplet panel (pure)
   art.rs        album-art fetch (curl) + decode (zune) worker
@@ -100,6 +101,8 @@ services/     talking to the system
                 arrival/moves.rs: those in which the pictures move
   tray.rs       the tray's icons and their menus (StatusNotifierItem, DBusMenu)
   steam.rs      the games Steam has here, from its own files
+  eq/           the equalizer: what a curve does to sound (pure), store.rs (the
+                curves as a file), device.rs (has PipeWire play them)
   xlip/         clips: edit.rs (an edit -> ffmpeg's arguments), keep.rs (what
                 the user's rules delete), voice.rs (how loud a track is where),
                 sound.rs (waveforms, playing), pulled.rs (parts and cuts that
@@ -209,6 +212,26 @@ and after an unlock what xic does not have is asked for again. The hours and the
 switch per monitor are offered only there. On other compositors it is one
 `wlsunset` that xiq owns, with debounced restarts. Only that one is ever ended: another's,
 as a host desktop's under a nested xiq, is left alone.
+
+The equalizer (`services/eq/`, `app/equalizer.rs`) is a graph of filters in the
+output's own converter: a node of PipeWire takes one as the property
+`audioconvert.filter-graph.N` (without a number it does nothing), and the
+outputs keep their latency. A filter sink of its own, as other equalizers are,
+would make everything one turn of the sound server later, 21 ms and more: too
+much for a game. PipeWire's filters forget what they heard whenever they are set
+anew, which clicks, so each output has two chains of them: the one that is not
+heard is set, settles, and is faded over to (`Chains`). A curve that is pulled
+at is followed that way as fast as the fades go. It is played as much quieter as
+its highest point is up, or loud sounds would be cut off. Each output has its
+own choice, kept with the user's curves in `$XDG_STATE_HOME/xiq/eq.json`; one
+that comes back is set again. What an output plays stays when xiq ends. The
+thread that does it talks to PipeWire's socket itself (`xic/pipewire`), and is
+there and connected only while an output has a curve. The drawn curves are
+PipeWire's own arithmetic, so what is seen is what is heard:
+`xic/scripts/equalizer.sh` picks, draws and names curves in a nested session with
+a sound server of its own, and measures what comes out of its speakers; run it
+after a change here. `on_a_sound_server` does the same to the thread alone, on a
+server the environment names. Neither is ever for the session's own.
 
 Helper processes that would stay on their own (`pactl subscribe`,
 `wlsunset`, the file index's `fd`) are tied to the bar with

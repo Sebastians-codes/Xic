@@ -15,6 +15,7 @@ pub mod kind {
     pub const ID: u32 = 3;
     pub const INT: u32 = 4;
     pub const LONG: u32 = 5;
+    pub const FLOAT: u32 = 6;
     pub const STRING: u32 = 8;
     pub const RECTANGLE: u32 = 10;
     pub const FRACTION: u32 = 11;

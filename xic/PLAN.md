@@ -318,7 +318,9 @@ xic/                     cargo workspace
   scripts/               check.sh dev.sh smoke.sh e2e.sh rehearse.sh mem.sh
                          tty-run.sh
   pipewire/              crate: PipeWire's native protocol for a program with
-                         one video stream, or one listening (pure): pod/ (values), message.rs
+                         one video stream, or one listening (pure), and for
+                         setting what an output does to its sound
+                         (outputs.rs, xiq's): pod/ (values), message.rs
                          (framing), event.rs, request.rs, parameter.rs
                          (formats and buffers), registry.rs and graph.rs
                          (who plays and what is linked), capture.rs, turn.rs

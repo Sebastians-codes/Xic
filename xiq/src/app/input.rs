@@ -336,6 +336,7 @@ impl AppState {
         if self.drop_hover_target != t {
             self.drop_hover_target = t;
             self.power_sure = None;
+            self.eq.pointed_at(t);
             self.dirty_drop(Kind::Np);
             self.dirty_drop(Kind::Cal);
             self.dirty_drop(Kind::Sys);
@@ -502,6 +503,7 @@ impl AppState {
             Target::CalNext if left => self.cal_shift(1),
             Target::Tray(i) if matches!(p.kind, Kind::Sys | Kind::Bar) => self.tray_press(i, left, p.out, p.kind, p.x, p.y),
             t if left && matches!(p.kind, Kind::Sys | Kind::W(_)) => self.sys_press(t, hit.track, p.x),
+            Target::Eq(crate::model::EqAct::Graph) if p.kind == Kind::Sys => self.eq_flatten(hit.track),
             _ => {}
         }
     }
@@ -549,6 +551,7 @@ impl AppState {
             _ => None,
         };
         self.update_open();
+        self.eq_over();
 
         let Some(mut d) = self.drag else { return };
         if !d.left {
@@ -561,6 +564,9 @@ impl AppState {
         if matches!(d.target, Target::PickWheel | Target::PickValue | Target::PickAlpha) {
             self.pick(d.target, d.track, x, y);
             return;
+        }
+        if let Target::Eq(act) = d.target {
+            return self.eq_drag(act, d.track, (x, y));
         }
         if d.target == Target::SysNightSlider {
             self.set_night_temp(crate::bar::syspanel::slider_temp(d.track, x));
@@ -598,6 +604,9 @@ impl AppState {
         if matches!(d.target, Target::PickWheel | Target::PickValue | Target::PickAlpha) {
             picker::save_theme(); // the theme, once you let go
             return;
+        }
+        if matches!(d.target, Target::Eq(_)) {
+            return self.eq.let_go();
         }
         if d.dragged {
             return;
@@ -680,6 +689,13 @@ impl AppState {
                 self.dirty_launcher();
             }
             return;
+        }
+        // A band of the equalizer: how wide it is.
+        if self.eq.editing() && self.pointer.is_some_and(|p| p.kind == Kind::Sys) && matches!(self.hit_at().map(|h| h.target), Some(Target::Eq(_))) {
+            self.scroll_acc += value;
+            let steps = (self.scroll_acc / SCROLL_STEP).trunc();
+            self.scroll_acc -= steps * SCROLL_STEP;
+            return self.eq_wheel(steps as i32);
         }
         let on_cal = self.pointer.is_some_and(|p| {
             (p.kind == Kind::Cal && self.cal_ext.value() >= 0.99) || p.kind == Kind::W(W::Cal)

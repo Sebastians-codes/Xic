@@ -191,6 +191,34 @@ pub fn fill_graph(buf: &mut Buf, rect: Rect, values: &[f32], step: f32, shift: f
     fill_outline(buf, &rib, line);
 }
 
+/// See `Item::Contour`. Draw into a buffer clipped to `rect`.
+pub fn fill_contour(buf: &mut Buf, rect: Rect, values: &[f32], most: f32, width: f32, (line, fill): ([u8; 4], [u8; 4])) {
+    if values.len() < 2 || rect.w == 0 || rect.h == 0 || most <= 0.0 {
+        return;
+    }
+    let (left, middle) = (rect.x as f32, rect.y as f32 + rect.h as f32 / 2.0);
+    let step = rect.w as f32 / (values.len() - 1) as f32;
+    // (A stroke along an edge is there with all its width.)
+    let reach = (rect.h as f32 - width) / 2.0;
+    let pts: Vec<P> = values.iter().enumerate().map(|(i, v)| (left + i as f32 * step, middle - (v / most).clamp(-1.0, 1.0) * reach)).collect();
+    if fill[3] > 0 {
+        let mut area = pts.clone();
+        area.push((pts[pts.len() - 1].0, middle));
+        area.push((left, middle));
+        fill_outline(buf, &area, fill);
+    }
+    // The stroke is as thick where the curve is steep.
+    let beside = |i: usize, by: f32| {
+        let (a, b) = (pts[i.saturating_sub(1)], pts[(i + 1).min(pts.len() - 1)]);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let l = (dx * dx + dy * dy).sqrt().max(1e-3);
+        (pts[i].0 - dy / l * by, pts[i].1 + dx / l * by)
+    };
+    let mut ribbon: Vec<P> = (0..pts.len()).map(|i| beside(i, -width / 2.0)).collect();
+    ribbon.extend((0..pts.len()).rev().map(|i| beside(i, width / 2.0)));
+    fill_outline(buf, &ribbon, line);
+}
+
 /// See `Item::Line`: a capsule from (x0, y0) to (x1, y1).
 pub fn fill_line(buf: &mut Buf, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: [u8; 4]) {
     let (dx, dy) = (x1 - x0, y1 - y0);
@@ -1074,6 +1102,25 @@ mod tests {
         assert_eq!(fb.pixel(20, 10), 0, "concave: under the flare is clear");
         assert_eq!(fb.pixel(30, 31), 0, "bottom-left corner rounded away");
         assert_eq!(fb.pixel(50, 35), 0, "nothing below the extension");
+    }
+
+    #[test]
+    fn a_contour_is_filled_from_the_middle_to_its_line() {
+        let mut fb = Framebuf::new(100, 100);
+        let r = Rect::new(10, 10, 80, 80);
+        // Up on the left, down on the right, and further than there is room.
+        let values: Vec<f32> = (0..81).map(|i| if i < 40 { 5.0 } else { -30.0 }).collect();
+        let (line, fill) = ([255, 255, 255, 255], [255, 0, 0, 255]);
+        fill_contour(&mut fb.view().clipped(r), r, &values, 10.0, 2.0, (line, fill));
+        let (white, red) = (0xFF_FF_FF_FF, 0xFF_FF_00_00);
+        assert_eq!([(20, 30), (20, 40), (20, 60), (70, 40), (70, 60), (70, 89)].map(|(x, y)| fb.pixel(x, y)), [white, red, 0, 0, red, white]);
+        assert_eq!([(5, 40), (95, 60), (70, 91)].map(|(x, y)| fb.pixel(x, y)), [0; 3], "nothing beside it");
+        // What cannot be drawn is not.
+        for (values, most) in [(&values[..1], 10.0), (&values[..], 0.0)] {
+            let mut fb = Framebuf::new(100, 100);
+            fill_contour(&mut fb.view(), r, values, most, 2.0, (line, fill));
+            assert_eq!(fb.count_where(|p| p != 0), 0);
+        }
     }
 
     #[test]

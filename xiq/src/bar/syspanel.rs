@@ -21,6 +21,8 @@ use crate::ui::render::path::Icon;
 use crate::ui::scene::{Align, HAlign, Item, Style};
 use crate::widgets::W;
 
+pub mod equalizer;
+
 const PAD_V: u32 = 14;
 const PAD_X: u32 = 16;
 const GAP: u32 = 12;
@@ -88,6 +90,8 @@ pub struct View<'a> {
     pub adding: Option<Adding<'a>>,
     /// The power icon that was clicked once, and is to be again.
     pub sure: Option<u8>,
+    /// The equalizer of the output, if there is one.
+    pub eq: Option<equalizer::Shown<'a>>,
 }
 
 /// A network's password as it is asked for.
@@ -660,6 +664,10 @@ fn sound(b: &mut B, v: &View, sections: &mut Vec<(W, u32, u32)>) {
     b.slider(track, v.vol, (N::track(), if v.muted { N::solid(N::dim()) } else { N::accent() }), y, Target::SysVolume);
     let says = if v.muted { "muted".to_string() } else { pct(v.vol) };
     b.text(Rect::new(x + w - VALUE_W, y, VALUE_W, ROW), &says, if v.muted { N::dim() } else { N::fg() }, TEXT, Family::Mono, 0.0, HAlign::Right);
+    // A curve that is being changed has the place of all else.
+    if let Some((eq, edit)) = v.eq.as_ref().and_then(|eq| Some((eq, eq.edit.as_ref()?))) {
+        return b.editor(eq, edit);
+    }
     if !snap.sinks.is_empty() {
         let y = b.next(LABEL_H);
         let x = b.x;
@@ -677,6 +685,10 @@ fn sound(b: &mut B, v: &View, sections: &mut Vec<(W, u32, u32)>) {
         }
     }
     sections.push((W::Audio, y0, b.y));
+    if let Some(eq) = &v.eq {
+        b.separator();
+        b.equalizer(eq);
+    }
 }
 
 fn night(b: &mut B, v: &View, sections: &mut Vec<(W, u32, u32)>) {

@@ -111,8 +111,13 @@ pub fn update_port(
 
 /// Has us told of all there is, as [`object::REGISTRY`].
 pub fn registry(w: &mut Writer) {
+    registry_as(w, object::REGISTRY);
+}
+
+/// The same as our `id`, for a program without a node of its own.
+pub fn registry_as(w: &mut Writer, id: u32) {
     w.int(PROTOCOL);
-    w.int(object::REGISTRY as i32);
+    w.int(id as i32);
 }
 
 /// Has us told of the object others know as `global`, as our `id`; said to

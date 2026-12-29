@@ -101,7 +101,7 @@ impl AppState {
 
     /// Whether it stays wherever the pointer is.
     pub(super) fn popup_held(&self) -> bool {
-        self.popups.pinned || self.password_holds() || self.pairing_holds()
+        self.popups.pinned || self.password_holds() || self.pairing_holds() || self.eq.editing()
     }
 
     /// Whether the pointer opens a popup, or keeps the one that shows; on an
@@ -136,6 +136,7 @@ impl AppState {
             self.net_page = 0;
             self.password_left(true);
             self.stop_search();
+            self.eq_done();
             self.look_at_battery();
             self.dirty_drop(Kind::Sys);
         }
@@ -169,6 +170,7 @@ impl AppState {
 
     /// It stays only as long as the pointer keeps it.
     pub(super) fn unpin_popup(&mut self) {
+        self.eq_done();
         if std::mem::take(&mut self.popups.pinned) {
             self.dirty();
             self.dirty_drop(Kind::Sys);
@@ -187,7 +189,7 @@ impl AppState {
     pub(super) fn popup_keys(&self) -> Keys {
         if self.sys_wants_keys() {
             Keys::All
-        } else if self.popups.pinned && self.sys_ext.target() > 0.0 {
+        } else if (self.popups.pinned || self.eq.editing()) && self.sys_ext.target() > 0.0 {
             Keys::Beside
         } else {
             Keys::None
