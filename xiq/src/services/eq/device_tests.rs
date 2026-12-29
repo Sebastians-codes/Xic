@@ -44,8 +44,23 @@ fn what_was_on_before_is_played_at_once() {
     let [(1, Set::Graph(graph))] = &sets[..] else { panic!("{sets:?}") };
     assert!(graph.contains("name = a3 label = bq_peaking control = { Freq = 640.00 Q = 1.0000 Gain = 6.000 }"), "{graph}");
     assert!(graph.contains("name = b0 label = bq_lowshelf") && graph.contains("name = b7 label = bq_highshelf"));
-    assert!(graph.contains("\"Gain 1\" = 0.50") && graph.contains("\"Gain 2\" = 0.00000"), "as much quieter as it is louder: {graph}");
+    let level = format!("\"Gain 1\" = {:.5}", level(&louder(6.0)));
+    assert!(graph.contains(&level) && !level.ends_with("1.00000") && graph.contains("\"Gain 2\" = 0.00000"), "music is as loud: {graph}");
     assert_eq!(took, Duration::ZERO);
+}
+
+#[test]
+fn all_that_is_joined_in_the_graph_is_there_and_all_of_it_is_joined() {
+    let graph = Chains::new(FLAT).graph();
+    let words: Vec<&str> = graph.split_whitespace().collect();
+    let after = |word: &str| -> Vec<String> {
+        let all = words.windows(3).filter(|w| w[0] == word && w[1] == "=");
+        all.map(|w| w[2].trim_matches('"').split(':').next().unwrap().to_owned()).collect()
+    };
+    let (nodes, from, to) = (after("name"), after("output"), after("input"));
+    assert_eq!(nodes.len(), 2 + 2 * BANDS + 13);
+    assert!(from.iter().chain(&to).all(|n| nodes.contains(n)));
+    assert!(nodes.iter().all(|n| (n == "in" || to.contains(n)) && (n == "out" || from.contains(n))));
 }
 
 #[test]
@@ -62,7 +77,7 @@ fn what_is_turned_on_fades_in_from_how_it_was() {
     assert!((STEPS.0..=STEPS.1).contains(&(levels.len() as u32)));
     assert!(levels.windows(2).all(|w| w[1][0] < w[0][0] && w[1][1] > w[0][1]));
     let last = levels[levels.len() - 1];
-    assert!(last[0] == 0.0 && (last[1] - 0.5012).abs() < 0.002, "{last:?}");
+    assert!(last[0] == 0.0 && (last[1] - level(&louder(6.0))).abs() < 1e-5, "{last:?}");
     assert!((Duration::from_millis(150)..Duration::from_millis(700)).contains(&took), "{took:?}");
 }
 
@@ -144,16 +159,17 @@ fn on_a_sound_server() {
     let begun = Instant::now();
     let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
     let tell = |what: &str| println!("{what} at {:.3}", begun.elapsed().as_secs_f32());
-    let bands = |i: usize| crate::services::eq::Equalizer::default().curve(i as u32).unwrap().bands;
+    let which = std::env::var("XIQ_EQ_CURVE").ok().and_then(|id| id.parse().ok()).unwrap_or(17);
+    let bands = crate::services::eq::Equalizer::default().curve(which).unwrap().bands;
     let worker = Worker::start(Wishes::new()).unwrap();
     pause(500);
     tell("on");
-    worker.wish(wished(&[(&output, bands(5))]));
+    worker.wish(wished(&[(&output, bands)]));
     pause(2500);
     tell("pulled");
     for i in 0..90 {
-        let mut all = bands(5);
-        (all[2].db, all[2].hz) = (-1.0 + i as f32 * 0.1, 320.0 + i as f32 * 4.0);
+        let mut all = bands;
+        (all[2].db, all[2].hz) = (bands[2].db + i as f32 * 0.05, bands[2].hz + i as f32 * 4.0);
         worker.wish(wished(&[(&output, all)]));
         pause(16);
     }

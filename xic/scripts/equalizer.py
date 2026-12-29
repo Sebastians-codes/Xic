@@ -70,7 +70,9 @@ def prepare(home):
 SOUND = (1245, 176)
 POPUP = (1055, 198)
 SWITCH, EDIT, NEW = (119, 177), (295, 177), (343, 177)
-BASS, FOOTSTEPS = (56, 317), (145, 381)
+FIRST, OTHERS = (56, 317), (70, 433)
+# The first of the curves, "Harman": the bands of it that do something.
+HARMAN = [{"hz": 105, "db": 6.4, "q": 0.7}, {"hz": 1000, "db": 0, "q": 1}, {"hz": 2500, "db": -1.4, "q": 0.7}]
 # With a curve that is changed: its name, the middle of its graph, and what
 # ends it.
 NAME, DONE = (120, 62), (336, 62)
@@ -97,9 +99,19 @@ def louder(bands, hertz):
 
 
 def played(bands):
-    """Both tones, with all of it as much quieter as the curve is up."""
-    top = max(0, *(louder(bands, 20 * 1000 ** (n / 200)) for n in range(201)))
-    return louder(bands, LOW) - top, louder(bands, HIGH) - top
+    """Both tones, with all of it quieter for music to be as loud as before: by
+    how loud each octave of it is, and ITU-R BS.1770's weights."""
+    head = [1.53512485958697, -2.69169618940638, 1.19839281085285], [1, -1.69065929318241, 0.73248077421585]
+    low = [1, -2, 1], [1, -1.99004745483398, 0.99007225036621]
+    whole = played = 0
+    for hertz in (20 * 1000 ** (n / 127) for n in range(128)):
+        z = cmath.exp(-2j * math.pi * hertz / RATE)
+        ear = [abs(sum(c * z**n for n, c in enumerate(over)) / sum(c * z**n for n, c in enumerate(under))) for over, under in (head, low)]
+        octaves = math.log2(hertz / 60)
+        weight = 10 ** (-2 * abs(octaves) * (3 if octaves < 0 else 1) / 10) * (ear[0] * ear[1]) ** 2
+        whole, played = whole + weight, played + weight * 10 ** (louder(bands, hertz) / 10)
+    quieter = max(0, 10 * math.log10(played / whole))
+    return louder(bands, LOW) - quieter, louder(bands, HIGH) - quieter
 
 
 class User(xlip.Xlip):
@@ -119,10 +131,10 @@ class User(xlip.Xlip):
         return found
 
     def expect(self, what, low, high):
-        """Both are that much louder than at first, to a fifth of a dB."""
+        """Both are that much louder than at first, to a tenth of a dB."""
         now = [a - b for a, b in zip(self.levels(), self.first)]
         print(f"      {what}: {now[0]:+.2f} dB at {LOW} Hz, {now[1]:+.2f} dB at {HIGH} Hz")
-        if abs(now[0] - low) > 0.2 or abs(now[1] - high) > 0.2:
+        if abs(now[0] - low) > 0.1 or abs(now[1] - high) > 0.1:
             raise e2e.Failed(f"{what}: {now} dB is not {low}, {high}")
 
     def kept(self):
@@ -149,12 +161,12 @@ class User(xlip.Xlip):
 
     def picks(self):
         """A curve of those that come with xiq, and none again."""
-        self.press(BASS)
-        now = [a - b for a, b in zip(self.levels(), self.first)]
-        self.shot("bass")
-        print(f"      Bass: {now[0]:+.2f} dB at {LOW} Hz, {now[1]:+.2f} dB at {HIGH} Hz")
-        if not (now[0] > -1.5 and -7.5 < now[1] < -5):
-            raise e2e.Failed(f"Bass is not heard: {now}")
+        self.press(FIRST)
+        self.expect("Harman", *played(HARMAN))
+        self.shot("harman")
+        self.press(OTHERS)
+        self.shot("others")
+        self.press(OTHERS)
         self.press(SWITCH)
         self.expect("turned off", 0, 0)
         self.session.done("a curve that is picked is heard, and turned off again")

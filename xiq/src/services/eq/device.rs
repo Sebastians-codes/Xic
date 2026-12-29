@@ -9,6 +9,10 @@
 //! clicks. So each output has two chains of them, `a` and `b`: one plays; the
 //! one that does not is set, given time to settle, and then faded over to.
 //!
+//! A curve that goes up can bring the loudest sounds over what an output can
+//! play, which would cut them off, hoarsely. What comes after the chains turns
+//! those moments down instead (`HOLD`), and nothing else.
+//!
 //! One thread does it, which is only there once something is to be played
 //! through a curve, and only connected while something is. It takes the latest
 //! that is wished whenever it is through with a fade: a curve that is pulled at
@@ -51,7 +55,42 @@ const LINGERS: Duration = Duration::from_secs(1);
 /// From one try to reach the server to the next, at first and at last.
 const AGAIN: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(30));
 
-/// What a chain is played at, for it not to go over what an output can play.
+/// After the chains: how loud it is of late, and that much turned down where it
+/// is more than an output can play. The mean of the eighth power is all but
+/// that of the peaks alone. It goes up at once with them, and takes about a
+/// tenth of a second to forget. (Nothing below a quarter is told apart: that
+/// would only be work, and numbers so small that processors take long for
+/// them.)
+const HOLD: &str = "{ type = builtin name = abs label = abs } \
+{ type = builtin name = near label = clamp control = { Min = 0.25 Max = 8.0 } } \
+{ type = builtin name = p2 label = mult } { type = builtin name = p4 label = mult } { type = builtin name = p8 label = mult } \
+{ type = builtin name = late label = bq_lowpass control = { Freq = 10.0 Q = 0.5 } } \
+{ type = builtin name = r2 label = sqrt } { type = builtin name = r4 label = sqrt } { type = builtin name = r8 label = sqrt } \
+{ type = builtin name = loud label = linear control = { Mult = 1.175 Add = 0.0 } } \
+{ type = builtin name = over label = clamp control = { Min = 1.0 Max = 16.0 } } \
+{ type = builtin name = down label = recip } { type = builtin name = out label = mult }";
+/// What each of those hears.
+const HOLDS: [(&str, &str); 17] = [
+    ("mix:Out", "abs:In"),
+    ("abs:Out", "near:In"),
+    ("near:Out", "p2:In 1"),
+    ("near:Out", "p2:In 2"),
+    ("p2:Out", "p4:In 1"),
+    ("p2:Out", "p4:In 2"),
+    ("p4:Out", "p8:In 1"),
+    ("p4:Out", "p8:In 2"),
+    ("p8:Out", "late:In"),
+    ("late:Out", "r2:In"),
+    ("r2:Out", "r4:In"),
+    ("r4:Out", "r8:In"),
+    ("r8:Out", "loud:In"),
+    ("loud:Out", "over:In"),
+    ("over:Out", "down:In"),
+    ("down:Out", "out:In 1"),
+    ("mix:Out", "out:In 2"),
+];
+
+/// What a chain is played at, for music to be as loud as without it.
 fn level(bands: &Bands) -> f32 {
     10f32.powf(-quieter(bands) / 20.0)
 }
@@ -117,7 +156,10 @@ impl Chains {
         }
         let [one, other] = self.levels(0.0);
         let _ = write!(nodes, " {{ type = builtin name = mix label = mixer control = {{ \"Gain 1\" = {one:.5} \"Gain 2\" = {other:.5} }} }}");
-        format!("{{ nodes = [ {nodes} ] links = [ {links}] inputs = [ \"in:In\" ] outputs = [ \"mix:Out\" ] }}")
+        for (from, to) in HOLDS {
+            let _ = write!(links, "{{ output = \"{from}\" input = \"{to}\" }} ");
+        }
+        format!("{{ nodes = [ {nodes} {HOLD} ] links = [ {links}] inputs = [ \"in:In\" ] outputs = [ \"out:Out\" ] }}")
     }
 
     /// How loud each is, that much of the way over to the other.
