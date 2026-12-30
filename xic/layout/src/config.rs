@@ -35,6 +35,8 @@ pub struct Config {
     /// Windows slide to new places and workspaces past each other, with the
     /// same spring; off, they jump.
     pub animate_windows: bool,
+    /// Workspaces belong to no monitor until something is on them: `free.rs`.
+    pub free_workspaces: bool,
 }
 
 /// One of the settings that can be changed while the layout lives; the
@@ -51,6 +53,7 @@ pub enum Tune {
     ViewMode(ViewMode),
     SpringStiffness(f64),
     AnimateWindows(bool),
+    FreeWorkspaces(bool),
     /// The primary monitor, and its connector if there may be others alike.
     Primary(MonitorId, Option<String>),
 }
@@ -67,6 +70,7 @@ impl Config {
             Tune::ViewMode(mode) => self.view_mode = mode,
             Tune::SpringStiffness(stiffness) => self.spring_stiffness = stiffness,
             Tune::AnimateWindows(on) => self.animate_windows = on,
+            Tune::FreeWorkspaces(on) => self.free_workspaces = on,
             Tune::Primary(id, on) => (self.primary, self.primary_on) = (Some(id), on),
         }
     }
@@ -87,6 +91,7 @@ impl Default for Config {
             view_mode: ViewMode::SnapToEdge,
             spring_stiffness: 2500.0,
             animate_windows: false,
+            free_workspaces: false,
         }
     }
 }

@@ -38,6 +38,27 @@ the passed-in clock, never real time.
 - `ws_wheel_steps_on_this_monitor`: Mod+wheel down on A goes 1→2; it never jumps to 6 on B.
 - `ws_wheel_cooldown`: two wheel steps 100 ms apart move once; 200 ms apart move twice.
 
+## Free workspaces
+
+With `free_workspaces` an empty workspace that no monitor shows is free: it
+opens on the monitor with the focus. In `layout/src/tests/free.rs`, with the
+invariant `inv_free_go_along` (a free workspace's monitor is the focused one).
+
+- `free_monitors_show_the_first_workspaces_nobody_has`: at the start A shows 1, B shows 2.
+- `accepts_an_empty_workspace_on_the_monitor_with_the_focus`: 7 opens on A from A, and on B from B.
+- `rejects_moving_a_workspace_that_is_open_elsewhere` (must not): going to one shown on B, or with windows there, goes to B.
+- `free_a_column_opens_the_workspace_it_is_moved_to_here`: a column moved to a free workspace takes it to this monitor.
+- `free_the_wheel_goes_past_what_is_open_on_the_other_monitor`: the wheel goes through this monitor's and the free ones.
+- `free_a_minimized_window_keeps_its_workspace_on_its_monitor`: it is not free while a window comes back to it.
+- `free_what_an_unplugged_monitor_had_comes_back_to_it`: those that are open go home when it is back.
+- `free_a_monitor_keeps_showing_one_with_windows_when_another_leaves_it`: moved away, what it shows next is not another's.
+- `free_alike_monitors_are_told_apart`: by their connectors, as ever.
+- `turned_on_what_is_shown_or_has_windows_stays`: nothing that is open moves.
+- `a_fresh_start_shows_the_first_ones_and_nothing_slides`: `StartFree` has B show 2 in place of its own first.
+- `rejects_a_fresh_start_where_a_window_is_and_while_workspaces_belong_to_monitors` (must not).
+- `turned_off_each_goes_home_and_the_one_in_use_stays_in_sight`: the declared homes hold again.
+- `rejects_calling_any_workspace_free_while_they_belong_to_monitors` (must not).
+
 ## Auto-full
 
 - `autofull_lone_window_is_full`: the first window on a workspace is full width.

@@ -9,6 +9,7 @@ mod effects;
 mod floating;
 mod focus;
 mod frame;
+mod free;
 mod fullscreen;
 mod gesture;
 mod invariants;

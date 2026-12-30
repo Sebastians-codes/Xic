@@ -118,7 +118,7 @@ fn rejects_a_text_cut_anywhere() {
 fn rejects_another_version_and_what_follows_the_end() {
     let text = written(&session());
     assert_eq!(
-        parse(&text.replace("xic-reopen 1", "xic-reopen 2")),
+        parse(&text.replace("xic-reopen 2", "xic-reopen 1")),
         Err(Damaged(1))
     );
     assert!(parse(&(text + "end\n")).is_err());
@@ -127,7 +127,7 @@ fn rejects_another_version_and_what_follows_the_end() {
 #[test]
 fn rejects_damaged_lines() {
     let good = "window a 0 web - tiled 0 0 auto - auto";
-    let read = |line: &str| parse(&format!("xic-reopen 1\n{line}\nend\n"));
+    let read = |line: &str| parse(&format!("xic-reopen 2\n{line}\nend\n"));
     assert!(read(good).is_ok());
     // As written before a float could be put against an edge.
     assert!(read("window a 0 web - floating 0 1 2 3 4 5 6 scratchpad").is_ok());
@@ -156,7 +156,7 @@ fn rejects_damaged_lines() {
 #[test]
 fn rejects_more_windows_and_text_than_we_write() {
     let line = "window a 0 web - tiled 0 0 auto - auto\n";
-    let of = |n: usize| format!("xic-reopen 1\n{}end\n", line.repeat(n));
+    let of = |n: usize| format!("xic-reopen 2\n{}end\n", line.repeat(n));
     assert!(parse(&of(MOST_WINDOWS)).is_ok());
     assert!(parse(&of(MOST_WINDOWS + 1)).is_err());
     assert!(parse(&"x".repeat(MOST_TEXT + 1)).is_err());

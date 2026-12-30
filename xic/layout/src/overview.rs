@@ -139,7 +139,7 @@ impl Layout {
         self.rows(index).position(|w| w == ws)
     }
 
-    fn occupied(&self, ws: WorkspaceId) -> bool {
+    pub(crate) fn occupied(&self, ws: WorkspaceId) -> bool {
         let strip = &self.workspaces[ws.0];
         !strip.columns.is_empty() || !strip.floating.is_empty()
     }

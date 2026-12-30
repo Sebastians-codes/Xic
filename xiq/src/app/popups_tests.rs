@@ -145,6 +145,130 @@ fn what_ends_the_session_takes_two_clicks_on_the_same_icon() {
     assert_eq!(press(&mut app, 0).len(), 2);
 }
 
+/// An xic that notes what it is asked of the session.
+#[derive(Default)]
+struct Session(crate::services::compositor::CompState, std::rc::Rc<std::cell::RefCell<Vec<crate::services::compositor::SessionAct>>>);
+
+impl crate::services::compositor::Backend for Session {
+    fn name(&self) -> &'static str {
+        "xic"
+    }
+    fn fd(&self) -> std::os::fd::RawFd {
+        -1
+    }
+    fn on_readable(&mut self) -> std::io::Result<bool> {
+        Ok(false)
+    }
+    fn state(&self) -> &crate::services::compositor::CompState {
+        &self.0
+    }
+    fn focus_workspace(&self, _: i64) {}
+    fn focus_window(&self, _: &str) {}
+    fn window_action(&self, _: &str, _: crate::services::compositor::WinAction) {}
+    fn session(&self, act: crate::services::compositor::SessionAct) -> bool {
+        self.1.borrow_mut().push(act);
+        true
+    }
+}
+
+/// Also when the launcher, which does the same, was not opened yet.
+#[test]
+fn xic_is_asked_to_lock_and_to_end_the_session_from_the_first_click_on() {
+    use crate::services::compositor::SessionAct;
+    let mut app = at_the_bar();
+    let asked = std::rc::Rc::default();
+    app.backend = Some(Box::new(Session(Default::default(), std::rc::Rc::clone(&asked))));
+    for i in [0, 1, 1] {
+        app.sys_press(Target::SysPower(i), Rect::new(0, 0, 1, 1), 0.0);
+    }
+    assert_eq!((asked.take(), app.started.len()), (vec![SessionAct::Lock, SessionAct::Quit], 0));
+}
+
+#[test]
+fn the_launcher_s_power_icons_ask_for_a_second_click_too() {
+    let mut app = at_the_bar();
+    let at = |k: u32| Rect::new(100 * k, 0, 50, 50);
+    let open = |app: &mut AppState| {
+        (app.l_out, app.launcher.open) = (Some(0), true);
+        app.l_ext.set(1.0);
+        app.outs[0].drop_mut(Kind::Launcher).hits = [0u8, 4].map(|i| Hit { area: at(i.into()), track: at(i.into()), target: Target::SysPower(i) }).to_vec();
+        app.on_enter(sid(0, Kind::Launcher), 600.0, 10.0);
+    };
+    let press = |app: &mut AppState, k: u32| {
+        app.on_motion(100.0 * k as f64 + 20.0, 20.0);
+        app.on_press(true);
+        app.on_release();
+        (app.launcher.open, app.started.len())
+    };
+    open(&mut app);
+    assert_eq!(press(&mut app, 4), (true, 0));
+    app.on_motion(600.0, 10.0);
+    assert_eq!(press(&mut app, 4), (true, 0), "the pointer was elsewhere");
+    app.launcher_close();
+    open(&mut app);
+    assert_eq!(press(&mut app, 4), (true, 0), "it was closed");
+    assert_eq!(press(&mut app, 4), (false, 1));
+    assert_eq!(app.started[0].last().unwrap(), "systemctl poweroff");
+    open(&mut app);
+    assert_eq!(press(&mut app, 0), (false, 2), "nothing is lost by this one");
+}
+
+/// The launcher open on the first monitor, with rows of 40 under each other.
+fn at_the_launcher(pinned: usize) -> AppState {
+    let mut app = at_the_bar();
+    (app.outs[0].geom_w, app.outs[0].geom_h) = (1920, 1080);
+    (app.l_out, app.launcher.open) = (Some(0), true);
+    app.launcher.rows = (0..9).map(|i| crate::launcher::Row { title: i.to_string(), sub: String::new(), icon: String::new(), hl: Vec::new(), action: crate::launcher::Action::App(i) }).collect();
+    grown(&mut app, pinned);
+    let row = |i: u16| {
+        let at = Rect::new(0, 40 * i as u32, 600, 40);
+        Hit { area: at, track: at, target: Target::LauncherRow(i) }
+    };
+    app.outs[0].drop_mut(Kind::Launcher).hits = (0..9).map(row).collect();
+    app
+}
+
+/// As high as with so many apps pinned.
+fn grown(app: &mut AppState, pinned: usize) -> i32 {
+    let g = crate::launcher::view::Geom::for_screen(app.outs[0].screen(), &app.panels, pinned);
+    app.outs[0].launcher_geom = Some(g);
+    g.stand.origin((app.outs[0].screen_w as i32, app.outs[0].screen().1 as i32)).1
+}
+
+#[test]
+fn a_row_that_comes_under_a_resting_pointer_is_not_selected() {
+    let mut app = at_the_launcher(0);
+    app.on_enter(sid(0, Kind::Launcher), 300.0, 100.0);
+    app.on_motion(300.0, 100.0);
+    assert_eq!(app.launcher.sel, 0, "it opened there");
+    app.on_motion(300.0, 140.0);
+    assert_eq!(app.launcher.sel, 3);
+    // The first app is pinned: the launcher begins higher up, and the
+    // compositor says where in it the pointer is now.
+    app.launcher.sel = 0;
+    let up = grown(&mut app, 0) - grown(&mut app, 1);
+    assert!(up > 30);
+    app.on_motion(300.0, 140.0 + up as f64);
+    assert_eq!(app.launcher.sel, 0);
+    // It is moved again, a little at a time.
+    (1..=4).for_each(|k| app.on_motion(300.0 + k as f64, 140.0 + up as f64));
+    assert_eq!(app.launcher.sel, (140 + up as usize) / 40);
+}
+
+#[test]
+fn escape_closes_an_app_s_menu_before_the_launcher() {
+    let mut app = at_the_launcher(0);
+    let menu = crate::app::menu::Menu { widget: Kind::Dock, tray: false, picker: false, out: 0, x: 0, y: 0, out_of: 0 };
+    app.menu = Some(menu);
+    app.on_key(Key::Escape);
+    assert!(app.menu.is_none() && app.launcher.open);
+    app.menu = Some(menu);
+    app.on_key(Key::Down);
+    assert!(app.menu.is_none() && app.launcher.sel == 1, "any other key is the launcher's as well");
+    app.on_key(Key::Escape);
+    assert!(!app.launcher.open);
+}
+
 #[test]
 fn a_search_ends_as_its_popup_goes_over_to_another() {
     let mut app = at_the_bar();

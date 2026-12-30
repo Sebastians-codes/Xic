@@ -1,5 +1,5 @@
-//! What the bar shows beside its middle, as the user arranged it (Settings →
-//! Bar): each part's side, its place in the order, whether it is shown and
+//! What the bar shows, as the user arranged it (Settings → Bar): each part's
+//! side or the middle, its place in the order, whether it is shown and
 //! whether its text is beside its icon. Kept per monitor.
 //!
 //! Pure: `bar::status` draws them, `app::scale` keeps them.
@@ -33,6 +33,10 @@ pub enum Part {
     Workspaces,
     /// The focused window's title (not on the notch, where the song is).
     Title,
+    /// The clock, and the date: hovering one opens the calendar. (Not on the
+    /// notch, which has them in its middle.)
+    Clock,
+    Date,
     Tray,
     /// Whether this workspace's windows are tiled or float; a click changes it.
     NewWindows,
@@ -46,10 +50,12 @@ pub enum Part {
 }
 
 impl Part {
-    pub const ALL: [Part; 12] = [
+    pub const ALL: [Part; 14] = [
         Part::Launcher,
         Part::Workspaces,
         Part::Title,
+        Part::Clock,
+        Part::Date,
         Part::Tray,
         Part::NewWindows,
         Part::Sound,
@@ -68,6 +74,8 @@ impl Part {
             Part::Workspaces => "workspaces",
             Part::NewWindows => "new-windows",
             Part::Title => "title",
+            Part::Clock => "clock",
+            Part::Date => "date",
             Part::Tray => "tray",
             Part::Sound => "sound",
             Part::Volume => "volume",
@@ -86,6 +94,8 @@ impl Part {
             Part::Workspaces => "Workspaces",
             Part::NewWindows => "Tiling or floating",
             Part::Title => "Window title",
+            Part::Clock => "Clock",
+            Part::Date => "Date",
             Part::Tray => "Tray",
             Part::Sound => "Sound",
             Part::Volume => "Volume level",
@@ -110,28 +120,35 @@ impl Part {
             Part::Sound => Some(Popup::Sound),
             Part::Battery => Some(Popup::Battery),
             Part::System => Some(Popup::System),
-            Part::Launcher | Part::Workspaces | Part::NewWindows | Part::Title | Part::Tray | Part::Volume | Part::Brightness => None,
+            Part::Launcher | Part::Workspaces | Part::NewWindows | Part::Title | Part::Clock | Part::Date | Part::Tray | Part::Volume | Part::Brightness => None,
         }
     }
 
     /// Whether a bar of that style can show it.
     pub fn fits(self, style: u8) -> bool {
-        self != Part::Title || style != STYLE_NOTCH
+        style != STYLE_NOTCH || !matches!(self, Part::Title | Part::Clock | Part::Date)
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Left,
+    Middle,
     Right,
 }
 
 impl Side {
-    pub const BOTH: [Side; 2] = [Side::Left, Side::Right];
+    pub const ALL: [Side; 3] = [Side::Left, Side::Middle, Side::Right];
+
+    /// Where a bar of that style has parts: the notch has its own middle.
+    pub fn of(style: u8) -> &'static [Side] {
+        if style == STYLE_NOTCH { &[Side::Left, Side::Right] } else { &Side::ALL }
+    }
 
     fn key(self) -> &'static str {
         match self {
             Side::Left => "left",
+            Side::Middle => "middle",
             Side::Right => "right",
         }
     }
@@ -146,7 +163,7 @@ pub struct Slot {
     pub text: bool,
 }
 
-/// Every part, each side's from left to right.
+/// Every part from left to right: the left side's, the middle's, the right's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Parts([Slot; Part::ALL.len()]);
 
@@ -155,7 +172,11 @@ impl Parts {
     pub fn usual(style: u8) -> Self {
         Self(Part::ALL.map(|part| Slot {
             part,
-            side: if matches!(part, Part::Launcher | Part::Workspaces | Part::Title) { Side::Left } else { Side::Right },
+            side: match part {
+                Part::Launcher | Part::Workspaces | Part::Title => Side::Left,
+                Part::Clock | Part::Date => Side::Middle,
+                _ => Side::Right,
+            },
             // (On the notch the tray is in the system popup.)
             shown: part != Part::Tray || style >= STYLE_FULL,
             text: part == Part::Battery,
@@ -165,6 +186,17 @@ impl Parts {
     /// A side's parts, those that are not shown too.
     pub fn on(&self, side: Side) -> impl Iterator<Item = Slot> + '_ {
         self.0.iter().copied().filter(move |s| s.side == side)
+    }
+
+    /// What a bar of that style can show there, those that are not shown too.
+    /// The notch has what is in the middle of the others at its right.
+    pub fn seen(&self, side: Side, style: u8) -> impl Iterator<Item = Slot> + '_ {
+        let there = move |s: &Slot| match side {
+            _ if !s.part.fits(style) => false,
+            Side::Right if style == STYLE_NOTCH => s.side != Side::Left,
+            _ => s.side == side,
+        };
+        self.0.iter().copied().filter(there)
     }
 
     pub fn of(&self, part: Part) -> Slot {
@@ -192,6 +224,7 @@ impl Parts {
         let mut rest: Vec<Slot> = self.0.into_iter().filter(|s| s.part != part).collect();
         let at = rest.iter().position(|s| Some(s.part) == before && s.side == side);
         rest.insert(at.unwrap_or(rest.len()), slot);
+        rest.sort_by_key(|s| s.side as u8);
         self.0.copy_from_slice(&rest);
     }
 
@@ -225,7 +258,7 @@ impl Parts {
             let of = usual.of(part);
             slots.push(Slot {
                 part,
-                side: Side::BOTH.into_iter().find(|x| Some(x.key()) == s["side"].as_str()).unwrap_or(of.side),
+                side: Side::ALL.into_iter().find(|x| Some(x.key()) == s["side"].as_str()).unwrap_or(of.side),
                 shown: s["shown"].as_bool().unwrap_or(of.shown),
                 text: s["text"].as_bool().unwrap_or(of.text),
             });
@@ -241,6 +274,7 @@ impl Parts {
             let at = slots.iter().position(|s| s.part == usual.0[before].part && s.side == new.side);
             slots.insert(at.map_or(slots.len(), |at| at + 1), new);
         }
+        slots.sort_by_key(|s| s.side as u8);
         Some(Self(slots.try_into().ok()?))
     }
 }
@@ -350,6 +384,38 @@ mod tests {
             kept.change(Part::Launcher, |s| s.shown = false);
             assert_eq!(Parts::from_json(&kept.to_json(), style), Some(kept), "nor does it come back");
         }
+    }
+
+    #[test]
+    fn the_clock_and_the_date_are_in_the_middle_until_they_are_put_elsewhere() {
+        let mut p = Parts::usual(STYLE_FULL);
+        assert_eq!(on(&p, Side::Middle), [Part::Clock, Part::Date]);
+        p.put(Part::Clock, Side::Right, None);
+        p.put(Part::Net, Side::Middle, Some(Part::Date));
+        let read = Parts::from_json(&p.to_json(), STYLE_FULL).unwrap();
+        assert_eq!((read, on(&read, Side::Middle)), (p, vec![Part::Net, Part::Date]));
+        assert_eq!(on(&read, Side::Right).last(), Some(&Part::Clock));
+        // Put back, it is as it was before.
+        p.put(Part::Net, Side::Right, Some(Part::Bluetooth));
+        p.put(Part::Clock, Side::Middle, Some(Part::Date));
+        assert_eq!(p, Parts::usual(STYLE_FULL));
+        // One kept before there was a middle has them there.
+        let mut json = p.to_json();
+        json.as_array_mut().unwrap().retain(|s| s["side"] != "middle");
+        json[0]["side"] = "right".into();
+        let read = Parts::from_json(&json, STYLE_FULL).unwrap();
+        assert_eq!(on(&read, Side::Middle), [Part::Clock, Part::Date]);
+    }
+
+    #[test]
+    fn the_notch_has_what_is_in_the_middle_of_the_others_at_its_right() {
+        let mut p = Parts::usual(STYLE_FULL);
+        p.put(Part::Net, Side::Middle, None);
+        let seen = |side, style| p.seen(side, style).map(|s| s.part).collect::<Vec<_>>();
+        assert_eq!(seen(Side::Middle, STYLE_FULL), [Part::Clock, Part::Date, Part::Net]);
+        assert_eq!(seen(Side::Right, STYLE_NOTCH)[..2], [Part::Net, Part::Tray]);
+        assert_eq!(seen(Side::Left, STYLE_NOTCH), [Part::Launcher, Part::Workspaces]);
+        assert!(!Side::of(STYLE_NOTCH).contains(&Side::Middle) && Side::of(STYLE_FULL).contains(&Side::Middle));
     }
 
     #[test]

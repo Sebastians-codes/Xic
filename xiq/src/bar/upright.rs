@@ -7,8 +7,9 @@
 //!
 //! Pure, as `bar::full`, which has all that is the same for every edge.
 
-use crate::app::{Hit, STYLE_COMPACT};
-use crate::bar::full::{self, body, frame, panel, Laid, Middle, CLOCK_GAP, CLOCK_SIZE, PAD};
+use crate::app::Hit;
+use crate::bar::along::stretches;
+use crate::bar::full::{self, body, frame, panel, Laid, CLOCK_SIZE, PAD};
 use crate::bar::notch::{fade, mix, REC_DOT};
 use crate::bar::parts::{Part, Parts, Side, Slot};
 use crate::bar::status::{mark, percent, Place, Show, BAT_H, BAT_W, ICON, MARK, NEAR, TEXT, TRAY_GAP};
@@ -64,6 +65,15 @@ impl Show<'_> {
                 }
             },
             Part::Title => 0,
+            Part::Clock => {
+                let lines = self.model.clock.split(':').filter(|t| !t.is_empty());
+                self.lines(out, y, at, Target::Time, lines.map(|text| Line { text, size: self.size.scaled(CLOCK_SIZE), family: Family::Mono, tracking: 0.0, color: N::fg() }))
+            }
+            Part::Date => {
+                let (week, month) = days(&self.model.date);
+                let lines = [Some(week).filter(|w| !w.is_empty()), month].into_iter().flatten();
+                self.lines(out, y, at, Target::Date, lines.map(|text| Line { text, size: self.size.scaled(N::DATE_SIZE), family: Family::Sans, tracking: 1.0, color: N::dim() }))
+            }
             Part::Tray => self.icons(out, y, at),
             Part::Volume => self.column(out, y, at, self.look.vol, mix(N::accent(), N::ERROR, self.look.mute), Target::Volume),
             Part::Brightness if self.model.has_backlight => {
@@ -215,80 +225,49 @@ impl Show<'_> {
         h
     }
 
-    /// The clock, the date and what is told of a recording, from `y` on; how
-    /// high they are.
-    fn time(&self, out: &mut Vec<Item>, middle: &Middle, y: u32, at: Place) -> u32 {
-        let (model, size, mut h) = (self.model, self.size, 0);
-        let tag = N::CALENDAR.then_some(Target::Date);
-        if middle.clock {
-            for text in model.clock.split(':') {
-                h += self.line(out, y + h, at, tag, Line { text, size: size.scaled(CLOCK_SIZE), family: Family::Mono, tracking: 0.0, color: N::fg() });
-            }
-        }
-        if middle.date {
-            h += if middle.clock { size.px(CLOCK_GAP) / 2 } else { 0 };
-            let (week, month) = days(&model.date);
-            for text in [Some(week), month].into_iter().flatten() {
-                h += self.line(out, y + h, at, tag, Line { text, size: size.scaled(N::DATE_SIZE), family: Family::Sans, tracking: 1.0, color: N::dim() });
-            }
-        }
-        if let Some(told) = &model.recording {
-            let (top, tag) = (y + h, Some(Target::Recording));
-            let gap = size.px(NEAR);
-            out.push(panel(self.across(top + gap, at, REC_DOT, REC_DOT), Some(fade(N::RECORDING, self.look.alpha)), REC_DOT as f32 / 2.0, tag));
-            h += gap + REC_DOT + size.px(3);
-            h += self.line(out, y + h, at, tag, Line { text: told, size: 12.0, family: Family::Mono, tracking: 0.0, color: N::fg() });
-        }
-        h
+    /// Lines under each other, which the calendar opens for; how high they are.
+    fn lines<'a>(&self, out: &mut Vec<Item>, y: u32, at: Place, target: Target, lines: impl Iterator<Item = Line<'a>>) -> u32 {
+        lines.fold(0, |h, line| h + self.line(out, y + h, at, N::CALENDAR.then_some(target), line))
+    }
+
+    /// What is told of a recording, from `y` on; how high that is.
+    fn recording(&self, out: &mut Vec<Item>, y: u32, at: Place) -> u32 {
+        let Some(told) = &self.model.recording else { return 0 };
+        let (tag, gap) = (Some(Target::Recording), self.size.px(NEAR));
+        out.push(panel(self.across(y + gap, at, REC_DOT, REC_DOT), Some(fade(N::RECORDING, self.look.alpha)), REC_DOT as f32 / 2.0, tag));
+        let h = gap + REC_DOT + self.size.px(3);
+        h + self.line(out, y + h, at, tag, Line { text: told, size: 12.0, family: Family::Mono, tracking: 0.0, color: N::fg() })
     }
 }
 
-/// A bar at one of the screen's sides, which is `high`.
-pub(super) fn layout(v: &Show, parts: &Parts, middle: Middle, high: u32) -> Laid {
-    let (mut flat, radius) = frame(v.style, high, v.size);
+/// A bar at one of the screen's sides, which is `high`, with a note of the song,
+/// faded in as far as that.
+pub(super) fn layout(v: &Show, parts: &Parts, song: Option<f32>, high: u32) -> Laid {
+    let (flat, radius) = frame(v.style, high, v.size);
     // (Its left and its width, where one at the top has its top and height.)
     let bar = full::turn(v.at, v.size.h(), flat);
     let at = |outer, room| Place { y: bar.x, h: bar.w, outer, room };
-    let apart = full::apart(v.style);
-    let ch = v.time(&mut Vec::new(), &middle, 0, at(0, 0));
-    let mut top = (high / 2).saturating_sub(ch / 2);
-    let song = middle.song.filter(|(s, shown)| !s.is_empty() && *shown > 0.01).map(|(_, shown)| shown.clamp(0.0, 1.0));
-    let note = v.size.px(ICON);
-    if v.style == STYLE_COMPACT {
-        // As high as what is in it, which is in the middle of the screen.
-        let half = (flat.w.saturating_sub(ch) / 2).saturating_sub(PAD + apart);
-        let with_gap = |h: u32| if h > 0 { h + apart } else { 0 };
-        let over = with_gap(if song.is_some() { note } else { 0 });
-        let reach = |side, room| with_gap(v.lay(parts, side, at(room, room)).1);
-        let over = over + reach(Side::Left, half.saturating_sub(over));
-        let whole = (2 * PAD + over + ch + reach(Side::Right, half)).min(high);
-        flat = Rect { x: (high - whole) / 2, w: whole, ..flat };
-        top = flat.x + PAD + over;
-    }
-    let mut items = Vec::new();
-    v.time(&mut items, &middle, top, at(0, 0));
-    let mut pieces = vec![(top, ch, 1.0)];
+    let (note, told) = (v.size.px(ICON), v.recording(&mut Vec::new(), 0, at(0, 0)));
+    let along = stretches(v, parts, (flat.x, flat.w), high, told, |room| song.filter(|_| room >= note).map(|shown| (shown, note)));
 
-    // The song's note, over the clock, where the parts there leave it room.
-    let outer = flat.x + PAD;
-    let mut inner = top.saturating_sub(apart);
+    let mut items = v.draw(&along.parts, along.middle.0, at(0, 0));
+    v.recording(&mut items, along.middle.0 + along.parts.whole, at(0, 0));
+    let mut pieces = vec![(along.middle.0, along.middle.1, 1.0)];
     let mut np_zone = None;
-    if let Some(shown) = song.filter(|_| inner >= outer + v.whole(parts, Side::Left) + apart + note) {
-        let y = inner - note;
+    if let Some((shown, (y, _))) = along.song {
         items.push(Item::Icon { rect: v.across(y, at(0, 0), note, note), icon: Icon::Notes, color: fade(N::dim(), v.look.alpha * shown) });
         np_zone = Some(Rect::new(0, y.saturating_sub(8), v.size.h(), note + 16));
         pieces.push((y, note, shown));
-        inner = y.saturating_sub(apart);
     }
-    let (upper, uh) = v.lay(parts, Side::Left, at(outer, inner.saturating_sub(outer)));
-    let end = flat.right().saturating_sub(PAD);
-    let (lower, lh) = v.lay(parts, Side::Right, at(end, end.saturating_sub(top + ch + apart)));
+    let (outer, end) = (along.bar.0 + PAD, (along.bar.0 + along.bar.1).saturating_sub(PAD));
+    let (upper, uh) = v.lay(parts, Side::Left, at(outer, along.inner[0].saturating_sub(outer)));
+    let (lower, lh) = v.lay(parts, Side::Right, at(end, end.saturating_sub(along.inner[1])));
     items.extend(upper);
     items.extend(lower);
     pieces.extend([(outer, uh, 1.0), (end - lh, lh, 1.0)]);
-    let (shapes, holds) = body(v, high, (flat, radius), pieces);
+    let (shapes, holds) = body(v, high, (Rect { x: along.bar.0, w: along.bar.1, ..flat }, radius), pieces);
     items.splice(0..0, shapes.iter().cloned());
-    Laid { items, shapes, holds, middle: (top, ch), np_zone }
+    Laid { hours: full::hours(v, &items), items, shapes, holds, middle: along.middle, np_zone }
 }
 
 /// Pointer targets, as `notch::hit_targets` has them of a bar that is `wide`:
@@ -297,7 +276,7 @@ pub fn hit_targets(items: &[Item], wide: u32) -> Vec<Hit> {
     let hit = |rect: &Rect, target: Target| {
         let pad = match target {
             Target::Workspace(_) => N::WS_GAP / 2,
-            Target::Date | Target::Recording => 0,
+            Target::Date | Target::Time | Target::Recording => 0,
             _ => N::LVL_GAP / 2,
         };
         let top = rect.y.saturating_sub(pad);

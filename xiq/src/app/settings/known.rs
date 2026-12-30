@@ -61,7 +61,7 @@ const GROUPS: [Group; 14] = [
         number("swipe-speed", "Touchpad swipes", "how far the windows go", Unit::Of("px/mm"), "gesture speed scroll"),
         number("swipe-throw", "A flick carries on for", "", MS, "swipe throw touchpad gesture"),
     ]),
-    (PAGE_WINDOWS, "After a restart", &[row("reopen", "Open the windows again", "where they were", "session restore")]),
+    (PAGE_WINDOWS, "After a restart", &[row("reopen", "Open the windows again", "where they were; otherwise you start with none", "session restore fresh")]),
     (PAGE_LOOKS, "Motion", &[
         row("animations", "Animations", "windows glide, open and close softly", "motion"),
         number("animation-ms", "Opening and closing takes", "", MS, "animation speed duration"),
@@ -125,7 +125,7 @@ const GROUPS: [Group; 14] = [
 /// Those that other places see to: the bar the workspaces' windows, other pages the night light, the screens, the languages of
 /// the keyboard, and Settings → Theme with the one border, whose colours turn as xiq's do; the
 /// soundboard has its keys itself.
-const ELSEWHERE: [&str; 13] = ["shell-keys", "workspace-windows", "night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "modes", "primary", "workspaces", "keyboard-layouts"];
+const ELSEWHERE: [&str; 14] = ["shell-keys", "workspace-windows", "night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "modes", "primary", "workspaces", "free-workspaces", "keyboard-layouts"];
 
 fn elsewhere(name: &str) -> bool {
     ELSEWHERE.contains(&name) || theme::owns(name)

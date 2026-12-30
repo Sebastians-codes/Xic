@@ -55,28 +55,46 @@ pub fn kept(path: &Path) -> PathBuf {
     beside(path, ".kept")
 }
 
+/// What was read of a note.
+#[derive(Debug, Default)]
+pub struct Found {
+    /// There is one, so windows were to be opened again when it was written.
+    pub noted: bool,
+    /// What is to start for its windows.
+    pub plan: Option<Plan>,
+}
+
+impl Found {
+    fn of(plan: Option<Plan>) -> Self {
+        Found {
+            noted: plan.is_some(),
+            plan,
+        }
+    }
+}
+
 /// Starts reading `path` and working out what to start for the windows in it,
 /// by the desktop entries in `folders`; nothing if none were remembered, or if
 /// the last start failed over them.
-pub fn start_reading(path: PathBuf, folders: Vec<PathBuf>) -> io::Result<JoinHandle<Option<Plan>>> {
+pub fn start_reading(path: PathBuf, folders: Vec<PathBuf>) -> io::Result<JoinHandle<Found>> {
     off_the_loop(move || {
-        if failed(&path) {
-            crate::log!(
-                Level::Warn,
-                "no windows are opened again: xic failed when it last did; `xic reopen` opens them"
-            );
-            return None;
+        if !failed(&path) {
+            return Found::of(plan_of(&path, &folders));
         }
-        plan_of(&path, &folders)
+        crate::log!(
+            Level::Warn,
+            "no windows are opened again: xic failed when it last did; `xic reopen` opens them"
+        );
+        Found {
+            noted: plan_of(&kept(&path), &folders).is_some(),
+            plan: None,
+        }
     })
 }
 
 /// The same of the note kept beside `path`.
-pub fn start_reading_kept(
-    path: PathBuf,
-    folders: Vec<PathBuf>,
-) -> io::Result<JoinHandle<Option<Plan>>> {
-    off_the_loop(move || plan_of(&kept(&path), &folders))
+pub fn start_reading_kept(path: PathBuf, folders: Vec<PathBuf>) -> io::Result<JoinHandle<Found>> {
+    off_the_loop(move || Found::of(plan_of(&kept(&path), &folders)))
 }
 
 /// Whether the last start failed while it opened windows. Its note is kept,

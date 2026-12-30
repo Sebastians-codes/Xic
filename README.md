@@ -12,7 +12,7 @@ A Wayland desktop in two programs, written in Rust.
 > **Early days for anyone but its author.** The keyboard starts as US and
 > Swedish with Caps Lock as Escape (Settings, Keyboard has the others),
 > and workspaces 6 to 10 are meant for the author's second monitor (yours
-> take them in). Most of what is not in the settings is in `xic/src/config.rs`
+> take them in; Settings, Screens has them open on the screen you are on). Most of what is not in the settings is in `xic/src/config.rs`
 > and `xiq/src/config.rs`: change it and install again.
 
 ## Install and update

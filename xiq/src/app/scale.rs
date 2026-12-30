@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use super::*;
-use crate::bar::parts::Parts;
+use crate::bar::parts::{Part, Parts};
 use crate::bar::size::Size;
 use super::dock::Edge;
 
@@ -59,9 +59,9 @@ pub struct BarMon {
     pub look: Option<u8>,
     /// The bar's style ([`BAR_STYLES`]): the notch, or a classic bar.
     pub style: u8,
-    /// The date in the middle of the open bar.
+    /// The date in the bar.
     pub date: bool,
-    /// What is at the bar's sides; `None` = as usual for its style.
+    /// Where everything in the bar is; `None` = as usual for its style.
     pub parts: Option<Parts>,
     pub size: Size,
     /// The screen's edge that a classic bar is at.
@@ -69,8 +69,22 @@ pub struct BarMon {
 }
 
 impl BarMon {
+    /// (Whether the clock and the date are there is this monitor's, however
+    /// they are arranged: the notch has them too.)
     pub fn arranged(&self) -> Parts {
-        self.parts.unwrap_or_else(|| Parts::usual(self.style))
+        let mut parts = self.parts.unwrap_or_else(|| Parts::usual(self.style));
+        parts.change(Part::Clock, |s| s.shown = self.clock);
+        parts.change(Part::Date, |s| s.shown = self.date);
+        parts
+    }
+
+    /// Takes over an arrangement as [`BarMon::arranged`] gives it.
+    pub fn arrange(&mut self, mut parts: Parts) {
+        (self.clock, self.date) = (parts.shows(Part::Clock), parts.shows(Part::Date));
+        for part in [Part::Clock, Part::Date] {
+            parts.change(part, |s| s.shown = true);
+        }
+        self.parts = (parts != Parts::usual(self.style)).then_some(parts);
     }
 
     /// Where the bar is: the notch hangs from the top.
@@ -384,7 +398,7 @@ mod tests {
 
     #[test]
     fn a_monitors_bar_is_read_back_as_it_was_kept() {
-        use crate::bar::parts::{Part, Side};
+        use crate::bar::parts::Side;
         let mut parts = Parts::usual(STYLE_FLOAT);
         parts.put(Part::Net, Side::Left, None);
         let size = Size { width: 60, height: 52, zoom: 120 };
@@ -407,6 +421,22 @@ mod tests {
         let old = BarMon::read(&serde_json::json!({"style": 1, "clock_mode": 2}), &BarMon::default());
         assert_eq!(old, BarMon { style: STYLE_FULL, clock_mode: 2, ..Default::default() });
         assert_eq!(old.arranged(), Parts::usual(STYLE_FULL));
+    }
+
+    #[test]
+    fn the_clock_and_the_date_are_shown_as_the_monitor_has_them_wherever_they_are() {
+        use crate::bar::parts::Side;
+        let mut bar = BarMon { style: STYLE_FULL, date: false, ..Default::default() };
+        let mut parts = bar.arranged();
+        assert!(parts.shows(Part::Clock) && !parts.shows(Part::Date));
+        bar.arrange(parts);
+        assert_eq!((bar.parts, bar.clock, bar.date), (None, true, false), "as usual but for that");
+        parts.put(Part::Date, Side::Right, None);
+        parts.change(Part::Date, |s| s.shown = true);
+        parts.change(Part::Clock, |s| s.shown = false);
+        bar.arrange(parts);
+        assert_eq!((bar.clock, bar.date, bar.arranged()), (false, true, parts));
+        assert_eq!(BarMon::read(&bar.kept(), &BarMon::default()), bar);
     }
 
     /// A bar that was there before stays as it was.

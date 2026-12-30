@@ -86,11 +86,11 @@ impl AppState {
         x >= z.x as f64 && x < z.right() as f64 && y >= z.y as f64 && y < z.bottom() as f64
     }
 
-    /// Pointer over the date in the open bar (Notch.qml `dateMa`).
-    pub(super) fn date_hover(&self) -> bool {
-        self.pointer.is_some_and(|p| p.kind == Kind::Bar)
-            && self.ptr_reveal() >= 0.99
-            && self.hit_at().is_some_and(|h| h.target == Target::Date)
+    /// The date in the open bar (Notch.qml `dateMa`), or a classic one's clock,
+    /// if the pointer is over it.
+    pub(super) fn date_hover(&self) -> Option<Target> {
+        self.pointer.filter(|p| p.kind == Kind::Bar && self.ptr_reveal() >= 0.99)?;
+        self.hit_at().map(|h| h.target).filter(|t| [Target::Date, Target::Time].contains(t))
     }
 
     /// One droplet's hover source with its grace timer: open while `src`,
@@ -129,7 +129,9 @@ impl AppState {
         let sys_src = self.popup_wanted() && on_active && !menu;
         let free = |app: &Self, kind| on_active && !menu && !app.popup_in_the_way(kind);
         let np_src = (self.np_zone_hover() || self.hover[Kind::Np.code()]) && free(self, Kind::Np);
-        let cal_src = (self.date_hover() || self.hover[Kind::Cal.code()]) && free(self, Kind::Cal);
+        let date = self.date_hover();
+        self.cal_from = date.or(self.cal_from);
+        let cal_src = (date.is_some() || self.hover[Kind::Cal.code()]) && free(self, Kind::Cal);
         // Hovering one droplet's trigger drops the others' grace holds.
         if np_src || cal_src || sys_src {
             if !np_src {
@@ -285,6 +287,9 @@ impl AppState {
         let (x, y) = self.on_widget(out, kind, x / s, y / s);
         self.pointer = Some(Ptr { out, kind, x, y });
         self.hover[kind.code()] = true;
+        if kind == Kind::Launcher {
+            self.l_ptr = self.over_launcher();
+        }
         if kind == Kind::Dock {
             self.dirty_dock();
         }
@@ -358,6 +363,9 @@ impl AppState {
             self.skim_left();
             self.dirty_xlip();
             self.dirty_xsboard();
+            if self.launcher.open {
+                self.dirty_launcher();
+            }
             if let Some(m) = self.menu {
                 self.outs[m.out].drop_mut(Kind::Menu).surf.change = Change::Full;
             }
@@ -502,6 +510,7 @@ impl AppState {
             Target::PlayPause if left => self.mpris.iter().for_each(|m| m.play_pause(&player)),
             Target::LauncherRow(i) if left => self.launcher_activate(i as usize),
             Target::LauncherRow(i) => self.ask_launcher_menu(p.out, i as usize, (p.x, p.y)),
+            Target::SysPower(i) if left && p.kind == Kind::Launcher => self.power_press(i, Kind::Launcher),
             Target::Clock if left && p.kind == Kind::Bar => self.detach_clock(p.out),
             Target::Open(part) if left => self.popup_press(part),
             Target::NewWindows if left => {
@@ -547,9 +556,13 @@ impl AppState {
         let on_panel = self.pointer.is_some_and(|p| {
             matches!(p.kind, Kind::Np | Kind::Cal | Kind::Sys | Kind::W(_) | Kind::Menu | Kind::Dock | Kind::Settings | Kind::Notifs | Kind::Xlip | Kind::Xsboard | Kind::Previews)
         });
-        self.set_drop_hover_target(target.filter(|_| on_panel));
-        // Hovering a launcher row selects it.
-        if let Some(Target::LauncherRow(i)) = target.filter(|_| self.pointer.is_some_and(|p| p.kind == Kind::Launcher)) {
+        // (Of the launcher only its power icons light up: a row is selected.)
+        let on_launcher = self.pointer.is_some_and(|p| p.kind == Kind::Launcher);
+        self.set_drop_hover_target(target.filter(|t| on_panel || on_launcher && matches!(t, Target::SysPower(_))));
+        // Moving over a launcher row selects it: the launcher growing under a
+        // pointer that rests does not.
+        let moved = on_launcher && self.launcher_ptr_moved();
+        if let Some(Target::LauncherRow(i)) = target.filter(|_| moved) {
             if self.launcher.sel != i as usize {
                 self.launcher.hover(i as usize);
                 self.dirty_launcher();

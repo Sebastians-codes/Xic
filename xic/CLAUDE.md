@@ -251,6 +251,14 @@ the config's and has its workspaces (`Layout::stand_in`); only
 with none does the primary take them in. It goes by which are missing, not by
 who has the workspaces now, so moving one by hand sends no other away.
 
+With `free-workspaces` a workspace that is not open has the focused monitor for
+its home after every action (`layout::free`), so nothing else in the layout knows
+of the setting. The desktop's own rules of who has which workspace
+(`follow_screens`) rest meanwhile, and the shell is told no output for a free one:
+bars show what is on theirs. The setting comes from the shell after the session
+began, so `Action::StartFree` has the monitors begin with the first workspaces
+only while nothing was opened and nothing is coming back.
+
 The setting `modes` gives a display a size and rate. The desktop only holds the
 wishes and what each display offers (`desktop/monitors/modes.rs`, told by
 `Input::Modes` before the plug, so that a recording has it); each turn the tty
@@ -494,6 +502,12 @@ server again by itself (`Hearing::over`), so xic starts it anew only when it is
 asked for sound and does not answer.
 
 ## Opening windows again
+
+The setting `reopen` is off as xic starts, and what the user chose comes with the
+shell, too late to begin by. A note is only written while it is on, so one that is
+there turns it on (`is_asked_for`), by an input, before anything is opened. A note
+of another version is none: raise `text::FIRST`'s number if what a note means
+changes.
 
 `reopen/` is pure: the note's text, which programs start (`plan.rs`), when
 (`starts.rs`) and whose place a window takes (`returning.rs`). The beginning

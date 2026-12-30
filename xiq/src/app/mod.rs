@@ -165,6 +165,8 @@ pub struct AppState {
     pub np_ext: crate::ui::anim::Tween,
     /// Calendar panel unroll, same animation.
     pub cal_ext: crate::ui::anim::Tween,
+    /// What it was last opened from: the clock or the date.
+    cal_from: Option<Target>,
     /// Workspaces droplet unroll (same animation).
     /// Playback position (s) shown in the panel; polled while it is open.
     pub np_pos: f64,
@@ -209,6 +211,9 @@ pub struct AppState {
     l_ext: crate::ui::anim::Tween,
     l_body: crate::ui::anim::Tween,
     l_sel: crate::ui::anim::Tween,
+    /// Where on the screen the pointer was over the launcher when it last moved
+    /// there.
+    l_ptr: Option<(f64, f64)>,
     pub(crate) l_out: Option<usize>,
     pub icons: Option<crate::launcher::icons::Icons>,
     pub keyboard: crate::wl::keyboard::Keyboard,
@@ -392,6 +397,7 @@ impl AppState {
             drop_w: crate::ui::anim::Anim::spring(N::DROP_PAD as f32 * 2.0, N::DROP_W_K, 1.0).with_eps(PX_EPS),
             np_ext: crate::ui::anim::Tween::new(0.0, N::UNROLL_S),
             cal_ext: crate::ui::anim::Tween::new(0.0, N::UNROLL_S),
+            cal_from: None,
             today: crate::bar::calendar::today(),
             art_loader: crate::bar::art::ArtLoader::spawn(crate::bar::art::Reach::Web),
             vol_disp: crate::ui::anim::Tween::out_cubic(0.0, N::FADE_S),
@@ -404,6 +410,7 @@ impl AppState {
             l_ext: crate::ui::anim::Tween::new(0.0, N::UNROLL_S),
             l_body: crate::ui::anim::Tween::new(0.0, 0.22),
             l_sel: crate::ui::anim::Tween::out_cubic(0.0, 0.06),
+            l_ptr: None,
             icons: crate::launcher::icons::Icons::spawn(crate::launcher::view::ICON),
             sys_ext: crate::ui::anim::Tween::new(0.0, N::UNROLL_S),
             sys_body: crate::ui::anim::Tween::new(0.0, 0.22),

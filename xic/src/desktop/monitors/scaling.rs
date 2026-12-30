@@ -28,6 +28,13 @@ impl Desktop {
         self.settings_touched();
     }
 
+    /// The scale of the monitor on that connector, if there is one.
+    pub fn set_scale_on(&mut self, connector: &str, scale: u32) {
+        if let Some(number) = self.on_connector(connector) {
+            self.set_scale_of(number, scale);
+        }
+    }
+
     /// Scales monitor `number` alone, which keeps that if it comes back.
     pub fn set_scale_of(&mut self, number: u32, scale: u32) {
         let Some(at) = self.monitors.find(number) else {

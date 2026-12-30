@@ -10,7 +10,8 @@ use layout::{Fill, Horizontal, Lying, MonitorId, Point, Size, Stand, Width};
 
 use super::{MOST_WINDOWS, Session, Window, remembers};
 
-const FIRST: &str = "xic-reopen 1";
+/// The first kind was written without anyone having asked for it.
+const FIRST: &str = "xic-reopen 2";
 const LAST: &str = "end";
 /// What is said of a float: what of the screen it takes, and whose it is.
 const FILLS: [(&str, Fill); 3] = [
