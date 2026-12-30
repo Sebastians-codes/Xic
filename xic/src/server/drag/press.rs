@@ -48,9 +48,9 @@ impl Server {
 
     /// Whether what was offered to drag is still there.
     fn has_source(&self, asked: Asked) -> bool {
-        self.clients.get(asked.client).is_some_and(|client| {
-            matches!(client.resources.data(asked.source), Data::Source(..))
-        })
+        self.clients
+            .get(asked.client)
+            .is_some_and(|client| matches!(client.resources.data(asked.source), Data::Source(..)))
     }
 
     /// Where the pointer is, if a button is held that was pressed on the
