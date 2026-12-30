@@ -32,6 +32,10 @@ impl Run {
         let file = dir.join("reopen");
         let mut server = screen();
         server.remember_windows(file.clone());
+        server.input(Input::Set {
+            key: "reopen".into(),
+            value: "on".into(),
+        });
         let mut client = connect(&mut server);
         client.get_registry();
         client.roundtrip(&mut server);
@@ -204,6 +208,26 @@ fn accepts_no_file_named_and_waits_for_nothing() {
     answer(&mut c, shell);
     c.roundtrip(&mut server);
     assert_eq!(server.sleep_limit(), None);
+}
+
+#[test]
+fn rejects_noting_windows_that_nobody_asked_to_have_back() {
+    let dir = scratch("reopen");
+    let file = dir.join("reopen");
+    let mut server = screen();
+    server.remember_windows(file.clone());
+    let mut c = TestClient::connect(&mut server);
+    c.get_registry();
+    c.roundtrip(&mut server);
+    let shell = c.shell();
+    c.roundtrip(&mut server);
+    c.open_window(&mut server, shell);
+    answer(&mut c, shell);
+    c.roundtrip(&mut server);
+    assert_eq!(server.sleep_limit(), None);
+    server.input(Input::Backend(Event::Closed));
+    server.run().unwrap();
+    assert!(!file.exists());
 }
 
 #[test]

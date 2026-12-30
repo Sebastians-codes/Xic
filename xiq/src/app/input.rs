@@ -86,11 +86,11 @@ impl AppState {
         x >= z.x as f64 && x < z.right() as f64 && y >= z.y as f64 && y < z.bottom() as f64
     }
 
-    /// Pointer over the date in the open bar (Notch.qml `dateMa`).
-    pub(super) fn date_hover(&self) -> bool {
-        self.pointer.is_some_and(|p| p.kind == Kind::Bar)
-            && self.ptr_reveal() >= 0.99
-            && self.hit_at().is_some_and(|h| h.target == Target::Date)
+    /// The date in the open bar (Notch.qml `dateMa`), or a classic one's clock,
+    /// if the pointer is over it.
+    pub(super) fn date_hover(&self) -> Option<Target> {
+        self.pointer.filter(|p| p.kind == Kind::Bar && self.ptr_reveal() >= 0.99)?;
+        self.hit_at().map(|h| h.target).filter(|t| [Target::Date, Target::Time].contains(t))
     }
 
     /// One droplet's hover source with its grace timer: open while `src`,
@@ -129,7 +129,9 @@ impl AppState {
         let sys_src = self.popup_wanted() && on_active && !menu;
         let free = |app: &Self, kind| on_active && !menu && !app.popup_in_the_way(kind);
         let np_src = (self.np_zone_hover() || self.hover[Kind::Np.code()]) && free(self, Kind::Np);
-        let cal_src = (self.date_hover() || self.hover[Kind::Cal.code()]) && free(self, Kind::Cal);
+        let date = self.date_hover();
+        self.cal_from = date.or(self.cal_from);
+        let cal_src = (date.is_some() || self.hover[Kind::Cal.code()]) && free(self, Kind::Cal);
         // Hovering one droplet's trigger drops the others' grace holds.
         if np_src || cal_src || sys_src {
             if !np_src {

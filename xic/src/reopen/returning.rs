@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use layout::Seat;
+use layout::{MonitorName, Seat, WorkspaceId};
 
 use super::starts;
 use crate::server::WindowRef;
@@ -54,6 +54,8 @@ struct Kept {
 #[derive(Debug)]
 pub struct Returning {
     places: Vec<Kept>,
+    /// The monitor each workspace was on, of those that are there.
+    homes: Vec<(WorkspaceId, MonitorName)>,
     lapses: Duration,
     /// The last window came then.
     last: Duration,
@@ -73,10 +75,21 @@ impl Returning {
         };
         Some(Returning {
             places: places.into_iter().map(kept).collect(),
+            homes: Vec::new(),
             lapses: now + starts::longest(starts) + LAPSE,
             last: now,
             acted: false,
         })
+    }
+
+    pub fn at_home(self, homes: Vec<(WorkspaceId, MonitorName)>) -> Self {
+        Returning { homes, ..self }
+    }
+
+    /// The monitor this workspace was on, if that is there.
+    pub fn home(&self, ws: WorkspaceId) -> Option<&MonitorName> {
+        let found = self.homes.iter().find(|h| h.0 == ws);
+        found.map(|h| &h.1)
     }
 
     fn free(&self, app: u64, by: By, now: Duration) -> Option<usize> {
@@ -159,7 +172,7 @@ impl Returning {
 
 #[cfg(test)]
 mod tests {
-    use layout::{Stand, Width, WorkspaceId};
+    use layout::{Stand, Width};
 
     use super::*;
     use crate::server::ClientId;

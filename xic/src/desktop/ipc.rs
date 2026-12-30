@@ -43,7 +43,7 @@ impl Desktop {
             info.name.clear();
             info.name.push_str(workspace.name());
             info.output.clear();
-            let host = layout.host_info(id);
+            let host = layout.host_info(id).filter(|_| !layout.is_free(id));
             info.output.push_str(host.map_or("", |m| &m.connector));
             let shown = layout.shown().any(|w| w == id);
             info.state = if shown { ACTIVE } else { 0 };

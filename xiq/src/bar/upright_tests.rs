@@ -2,6 +2,7 @@ use super::*;
 use crate::app::{BAR_STYLES, STYLE_CURVED, STYLE_FULL};
 use crate::bar::full::turn;
 use crate::bar::notch::Look;
+use crate::bar::parts::Side;
 use crate::bar::size::Size;
 use crate::bar::status::hangs_at;
 use crate::bar::syspanel::TrayIcon;
@@ -19,7 +20,7 @@ fn laid(at: ScreenEdge, style: u8, high: u32, size: Size, parts: Parts) -> Laid 
     let tray = [TrayIcon { px: None, title: "a".into() }];
     let (fonts, snap) = (crate::ui::scene::test_fonts(), Default::default());
     let v = Show { model: &model, look: &look, output: "A", stats: &stats, snap: &snap, tray: &tray, title: Some("a window"), style, size, at, pinned: None, fonts: &fonts };
-    full::layout(&v, &parts, Middle { clock: true, date: true, song: Some(("Artist — Song", 1.0)) }, high)
+    full::layout(&v, &parts, Some(("Artist — Song", 1.0)), high)
 }
 
 fn usual(at: ScreenEdge, style: u8) -> Laid {
@@ -43,13 +44,19 @@ fn spans(l: &Laid) -> Vec<(u32, u32)> {
 /// anything, and all of it is in the bar or one of its pieces.
 #[test]
 fn nothing_lies_on_anything_however_little_room_there_is() {
+    let (mut full, mut empty) = (Parts::usual(STYLE_FULL), Parts::usual(STYLE_FULL));
+    for part in [Part::Workspaces, Part::Net, Part::Volume, Part::Battery] {
+        full.put(part, Side::Middle, Some(Part::Date));
+    }
+    empty.put(Part::Clock, Side::Right, Some(Part::Tray));
+    empty.put(Part::Date, Side::Left, None);
     for style in STYLE_FULL..BAR_STYLES.len() as u8 {
         for high in [600, 768, 1080, 1440] {
             for (width, height, zoom) in [(40, 36, 85), (60, 36, 140), (100, 44, 100), (100, 60, 140)] {
-                for at in SIDES {
+                for (at, parts) in SIDES.into_iter().flat_map(|at| [Parts::usual(style), full, empty].map(|parts| (at, parts))) {
                     let size = Size { width, height, zoom };
-                    let l = laid(at, style, high, size, Parts::usual(style));
-                    let (spans, case) = (spans(&l), format!("{at:?} {style} {high} {size:?}"));
+                    let l = laid(at, style, high, size, parts);
+                    let (spans, case) = (spans(&l), format!("{at:?} {style} {high} {size:?} {parts:?}"));
                     assert!(spans.windows(2).all(|s| s[0].1 <= s[1].0), "{case}: {spans:?}");
                     assert!(spans.iter().all(|s| l.holds.iter().any(|r| s.0 >= r.x && s.1 <= r.right())), "{case}: {spans:?} in {:?}", l.holds);
                     assert!(l.holds.iter().all(|r| r.right() <= high), "{case}: {:?}", l.holds);
@@ -110,4 +117,15 @@ fn the_pointer_finds_each_part_all_across_the_bar() {
     }
     let level = hits.iter().find(|h| h.target == Target::Volume).unwrap();
     assert!(level.track.h > level.track.w, "it is dragged up and down");
+}
+
+#[test]
+fn the_clock_stands_where_it_is_put_and_the_song_s_note_in_the_middle_then() {
+    let mut parts = Parts::usual(STYLE_CURVED);
+    parts.put(Part::Clock, Side::Right, None);
+    parts.put(Part::Date, Side::Right, None);
+    let l = laid(ScreenEdge::Left, STYLE_CURVED, 1080, Size::default(), parts);
+    let song = l.np_zone.expect("the song's note");
+    assert!((song.y + song.h / 2).abs_diff(540) <= 1, "{song:?}");
+    assert!(l.hours[0].unwrap() > 900 && l.hours[0] == l.hours[1]);
 }

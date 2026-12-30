@@ -1,8 +1,8 @@
 //! The classic bars (Settings → Bar → Style): a full-width strip along an
 //! edge, or a floating rounded one inset from it. Unlike the notch they
 //! are always there (reserving their space) and show what a desktop bar is
-//! expected to: the song and the clock in the middle, and at its sides what
-//! the user arranged there (`bar::status`).
+//! expected to: at its sides and in its middle what the user arranged there
+//! (`bar::status`), and the song beside the middle (`bar::along`).
 //!
 //! Pure: the display list and where things are. `app` presents it; the
 //! panels (now playing, calendar, the popups) come out of its inner side, as
@@ -11,15 +11,16 @@
 //! top of each other instead (`bar::upright`).
 
 use crate::app::{STYLE_COMPACT, STYLE_CURVED, STYLE_FLOAT, STYLE_FULL, STYLE_ISLANDS, STYLE_TABS};
+use crate::bar::along::stretches;
 use crate::bar::notch::{fade, recorded_w};
 use crate::bar::parts::{Parts, Side};
 use crate::bar::size::Size;
 use crate::bar::status::{Place, Show};
 use crate::config as N;
-use crate::model::{BarModel, Target};
+use crate::model::Target;
 use crate::ui::render::deco::PAST;
 use crate::ui::render::fb::Rect;
-use crate::ui::render::font::{Family, FontSet};
+use crate::ui::render::font::Family;
 use crate::ui::scene::{Align, HAlign, Item, ScreenEdge, Style};
 
 /// The floating bar lines up with the windows: inset from the screen's
@@ -191,30 +192,6 @@ pub(super) fn apart(style: u8) -> u32 {
     }
 }
 
-/// What the middle shows.
-#[derive(Clone, Copy)]
-pub struct Middle<'a> {
-    pub clock: bool,
-    pub date: bool,
-    /// The song and how far it has faded in (None: no song shown).
-    pub song: Option<(&'a str, f32)>,
-}
-
-impl Middle<'_> {
-    /// The width of the clock, of the date, and of both.
-    fn widths(&self, model: &BarModel, size: Size, fonts: &FontSet) -> [u32; 3] {
-        let clock = if self.clock { fonts.measure(Family::Mono, &model.clock, size.scaled(CLOCK_SIZE), 0.0) } else { 0 };
-        let date = if self.date { fonts.measure(Family::Sans, &model.date, size.scaled(N::DATE_SIZE), N::DATE_TRACK) } else { 0 };
-        let gap = if self.clock && self.date { size.px(CLOCK_GAP) } else { 0 };
-        [clock, date, clock + gap + date]
-    }
-
-    /// How wide the middle is, with what is told of a recording.
-    pub fn width(&self, model: &BarModel, size: Size, fonts: &FontSet) -> u32 {
-        self.widths(model, size, fonts)[2] + recorded_w(model, fonts)
-    }
-}
-
 /// How the machine is online (from the default route's interface).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Net {
@@ -241,8 +218,11 @@ pub struct Laid {
     pub shapes: Vec<Item>,
     /// Where it takes the pointer: as if it were at the top.
     pub holds: Vec<Rect>,
-    /// Where the clock and the date are along it: from where, and how long.
+    /// Where the parts in the middle are along it: from where, and how long.
     pub middle: (u32, u32),
+    /// The middle of the clock and that of the date, along it, which the
+    /// calendar opens under; of both where they are beside each other.
+    pub hours: [Option<u32>; 2],
     /// Where the song is: hovering it opens the now-playing panel.
     pub np_zone: Option<Rect>,
 }
@@ -257,91 +237,81 @@ pub(super) fn panel(rect: Rect, color: Option<[u8; 4]>, radius: f32, tag: Option
     Item::Panel { rect, style, tag }
 }
 
-/// The bar on what is so deep from the screen's edge on as it is, and `w` long.
-pub fn layout(v: &Show, parts: &Parts, middle: Middle, w: u32) -> Laid {
+/// The bar on what is so deep from the screen's edge on as it is, and `w` long,
+/// with the song and how far that has faded in.
+pub fn layout(v: &Show, parts: &Parts, song: Option<(&str, f32)>, w: u32) -> Laid {
+    let song = song.filter(|(s, shown)| !s.is_empty() && *shown > 0.01).map(|(s, shown)| (s, shown.clamp(0.0, 1.0)));
     if v.at.upright() {
-        return super::upright::layout(v, parts, middle, w);
+        return super::upright::layout(v, parts, song.map(|s| s.1), w);
     }
-    let (model, size, fonts, a) = (v.model, v.size, v.fonts, v.look.alpha);
+    let (size, fonts, a) = (v.size, v.fonts, v.look.alpha);
     let (flat, radius) = frame(v.style, w, size);
-    let mut bar = turn(v.at, size.h(), flat);
-    let mut items = Vec::new();
-    let apart = apart(v.style);
-    let cw = middle.width(model, size, fonts);
-    let mut cx0 = (w / 2).saturating_sub(cw / 2);
-    // The song, as much of it as there is room for, and how wide that is.
-    let song = |room: u32| {
-        let (song, shown) = middle.song.filter(|(s, f)| !s.is_empty() && *f > 0.01)?;
-        let room = room.min(size.px(SONG_MAX));
-        let s = (room > SONG_MIN).then(|| fonts.elide(Family::Sans, song, size.scaled(TEXT), room))?;
-        let sw = fonts.measure(Family::Sans, &s, size.scaled(TEXT), 0.0).min(room);
-        Some((s, sw, shown.clamp(0.0, 1.0)))
-    };
-    if v.style == STYLE_COMPACT {
-        // As wide as what is in it, which is in the middle of the screen.
-        let half = (bar.w.saturating_sub(cw) / 2).saturating_sub(PAD + apart);
-        let reach = |side, room| v.lay(parts, side, Place { y: bar.y, h: bar.h, outer: room, room }).1;
-        let with_gap = |w: u32| if w > 0 { w + apart } else { 0 };
-        let sw = song(half.saturating_sub(v.whole(parts, Side::Left) + apart)).map_or(0, |(_, w, _)| w);
-        let left = with_gap(sw) + with_gap(reach(Side::Left, half.saturating_sub(with_gap(sw))));
-        let whole = 2 * PAD + left + cw + with_gap(reach(Side::Right, half));
-        bar = Rect::new((w - whole.min(w)) / 2, bar.y, whole, bar.h);
-        cx0 = bar.x + PAD + left;
-    }
-    let cy = bar.y + bar.h / 2;
+    let bar = turn(v.at, size.h(), flat);
     let row = |x: u32, w: u32| Rect::new(x, bar.y, w, bar.h);
-
-    // ---- middle: the clock and date (hovering them opens the calendar).
-    let [clock_w, date_w, _] = middle.widths(model, size, fonts);
-    let date_tag = N::CALENDAR.then_some(Target::Date);
-    let mut x = cx0;
-    if middle.clock {
-        items.push(text(row(x, clock_w + 2), model.clock.clone(), fade(N::fg(), a), size.scaled(CLOCK_SIZE), Family::Mono, 0.0, date_tag));
-        x += clock_w;
-    }
-    if middle.date {
-        x += if middle.clock { size.px(CLOCK_GAP) } else { 0 };
-        items.push(text(row(x, date_w + 2), model.date.clone(), fade(N::dim(), a), size.scaled(N::DATE_SIZE), Family::Sans, N::DATE_TRACK, date_tag));
-        x += date_w;
-    }
-    if let Some(told) = &model.recording {
-        use crate::bar::notch::{REC_DOT, REC_GAP};
-        let left = x + REC_GAP * 2;
-        let tag = Some(Target::Recording);
-        let told_w = fonts.measure(Family::Mono, told, 13.0, 0.0);
-        items.push(panel(row(left - REC_GAP, REC_DOT + told_w + REC_GAP * 3), None, 0.0, tag));
-        items.push(panel(Rect::new(left, cy - REC_DOT / 2, REC_DOT, REC_DOT), Some(fade(N::RECORDING, a)), REC_DOT as f32 / 2.0, tag));
-        items.push(text(row(left + REC_DOT + REC_GAP, told_w + 2), told.clone(), fade(N::fg(), a), 13.0, Family::Mono, 0.0, tag));
-    }
-
-    // ---- the song, left of the clock (hovering it opens now playing), with
-    // the room that the left side leaves. (The title makes way for it.)
-    let outer = bar.x + PAD;
-    let mut np_zone = None;
-    // (From where, how wide, how much of it there is.)
-    let mut pieces = vec![(cx0, cw, 1.0)];
-    let mut inner = cx0.saturating_sub(apart);
-    if let Some((s, sw, shown)) = song(inner.saturating_sub(outer + v.whole(parts, Side::Left) + apart)) {
-        let r = row(inner - sw, sw + 2);
-        items.push(text(r, s, fade(N::dim(), a * shown), size.scaled(TEXT), Family::Sans, 0.0, None));
-        np_zone = Some(Rect::new(r.x.saturating_sub(8), 0, r.w + 16, size.h()));
-        pieces.push((r.x, sw, shown));
-        inner = r.x.saturating_sub(apart);
-    }
-
-    // ---- the sides.
     let place = |outer, room| Place { y: bar.y, h: bar.h, outer, room };
-    let (left, lw) = v.lay(parts, Side::Left, place(outer, inner.saturating_sub(outer)));
+    // The song, as much of it as there is room for.
+    let told = |room: u32| {
+        let room = room.min(size.px(SONG_MAX));
+        let s = fonts.elide(Family::Sans, song.filter(|_| room > SONG_MIN)?.0, size.scaled(TEXT), room);
+        let sw = fonts.measure(Family::Sans, &s, size.scaled(TEXT), 0.0).min(room);
+        Some((s, sw))
+    };
+    let at = stretches(v, parts, (flat.x, flat.w), w, recorded_w(v.model, fonts), told);
+
+    let mut items = v.draw(&at.parts, at.middle.0, place(0, 0));
+    recording(v, &mut items, at.middle.0 + at.parts.whole, bar);
+    // (From where, how wide, how much of it there is.)
+    let mut pieces = vec![(at.middle.0, at.middle.1, 1.0)];
+    // Hovering the song opens now playing.
+    let mut np_zone = None;
+    if let Some(((s, (x, sw)), (_, shown))) = at.song.zip(song) {
+        items.push(text(row(x, sw + 2), s, fade(N::dim(), a * shown), size.scaled(TEXT), Family::Sans, 0.0, None));
+        np_zone = Some(Rect::new(x.saturating_sub(8), 0, sw + 18, size.h()));
+        pieces.push((x, sw, shown));
+    }
+    let (outer, end) = (at.bar.0 + PAD, (at.bar.0 + at.bar.1).saturating_sub(PAD));
+    let (left, lw) = v.lay(parts, Side::Left, place(outer, at.inner[0].saturating_sub(outer)));
+    let (right, rw) = v.lay(parts, Side::Right, place(end, end.saturating_sub(at.inner[1])));
     items.extend(left);
-    let end = bar.right().saturating_sub(PAD);
-    let (right, rw) = v.lay(parts, Side::Right, place(end, end.saturating_sub(cx0 + cw + apart)));
     items.extend(right);
 
-    // ---- under it all, the bar.
+    // Under it all, the bar.
     pieces.extend([(outer, lw, 1.0), (end - rw, rw, 1.0)]);
-    let (shapes, holds) = body(v, w, (Rect { x: bar.x, w: bar.w, ..flat }, radius), pieces);
+    let (shapes, holds) = body(v, w, (Rect { x: at.bar.0, w: at.bar.1, ..flat }, radius), pieces);
     items.splice(0..0, shapes.iter().cloned());
-    Laid { items, shapes, holds, middle: (cx0, cw), np_zone }
+    Laid { hours: hours(v, &items), items, shapes, holds, middle: at.middle, np_zone }
+}
+
+/// What is told of a recording, from `x` on: a click on it ends that.
+fn recording(v: &Show, items: &mut Vec<Item>, x: u32, bar: Rect) {
+    use crate::bar::notch::{REC_DOT, REC_GAP};
+    let Some(told) = &v.model.recording else { return };
+    let (left, a) = (x + REC_GAP * 2, v.look.alpha);
+    let row = |x: u32, w: u32| Rect::new(x, bar.y, w, bar.h);
+    let tag = Some(Target::Recording);
+    let told_w = v.fonts.measure(Family::Mono, told, 13.0, 0.0);
+    items.push(panel(row(left - REC_GAP, REC_DOT + told_w + REC_GAP * 3), None, 0.0, tag));
+    let dot = Rect::new(left, bar.y + bar.h / 2 - REC_DOT / 2, REC_DOT, REC_DOT);
+    items.push(panel(dot, Some(fade(N::RECORDING, a)), REC_DOT as f32 / 2.0, tag));
+    items.push(text(row(left + REC_DOT + REC_GAP, told_w + 2), told.clone(), fade(N::fg(), a), 13.0, Family::Mono, 0.0, tag));
+}
+
+/// See [`Laid::hours`].
+pub(super) fn hours(v: &Show, items: &[Item]) -> [Option<u32>; 2] {
+    let of = |wanted: Target| {
+        let spans = items.iter().filter_map(|it| match it {
+            Item::Text { rect, tag: Some(tag), .. } if *tag == wanted => Some(if v.at.upright() { (rect.y, rect.bottom()) } else { (rect.x, rect.right() - 2) }),
+            _ => None,
+        });
+        spans.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    };
+    let mut spans = [Target::Time, Target::Date].map(of);
+    if let [Some(a), Some(b)] = spans {
+        if a.0.max(b.0) <= a.1.min(b.1) + v.size.px(CLOCK_GAP) {
+            spans = [Some((a.0.min(b.0), a.1.max(b.1))); 2];
+        }
+    }
+    spans.map(|s| s.map(|(from, to)| (from + to) / 2))
 }
 
 /// The bar itself, `long` as its surface is: its shapes, and where it takes the
@@ -395,7 +365,9 @@ mod tests {
     use crate::bar::notch::Look;
     use crate::bar::parts::Part;
     use crate::bar::syspanel::TrayIcon;
+    use crate::model::BarModel;
     use crate::services::sys::Stats;
+    use crate::ui::render::font::FontSet;
 
     fn fonts() -> FontSet {
         let p = || crate::ui::render::font::Painter::new(N::MONO_FONTS[0]).or_else(|_| crate::ui::render::font::Painter::new(N::MONO_FONTS[2])).unwrap();
@@ -403,18 +375,19 @@ mod tests {
     }
 
     const SONG: &str = "Artist — Song";
+    const DATE: &str = "WED · NOV 25";
 
     fn laid_at(stats: &Stats, tray: &[TrayIcon], style: u8, w: u32, size: Size, parts: Parts) -> Laid {
         laid_by(ScreenEdge::Top, stats, tray, style, w, size, parts)
     }
 
     fn laid_by(at: ScreenEdge, stats: &Stats, tray: &[TrayIcon], style: u8, w: u32, size: Size, parts: Parts) -> Laid {
-        let model = BarModel { clock: "21:30".into(), date: "WED · NOV 25".into(), has_backlight: stats.battery.is_some(), vol: 0.5, ..Default::default() };
+        let model = BarModel { clock: "21:30".into(), date: DATE.into(), has_backlight: stats.battery.is_some(), vol: 0.5, ..Default::default() };
         let ws = Default::default();
         let look = Look { alpha: 1.0, ws: &ws, vol: 0.5, bright: 0.7, mute: 0.0, night: 0.0, lit: Default::default() };
         let (fonts, snap) = (fonts(), Default::default());
         let v = Show { model: &model, look: &look, output: "A", stats, snap: &snap, tray, title: Some("a window"), style, size, at, pinned: None, fonts: &fonts };
-        layout(&v, &parts, Middle { clock: true, date: true, song: Some((SONG, 1.0)) }, w)
+        layout(&v, &parts, Some((SONG, 1.0)), w)
     }
 
     fn laid(stats: &Stats, tray: &[TrayIcon], style: u8) -> Laid {
@@ -486,10 +459,16 @@ mod tests {
         for part in [Part::Net, Part::Volume, Part::Battery] {
             left.put(part, Side::Left, None);
         }
+        let (mut full, mut empty) = (left, left);
+        for part in [Part::Title, Part::Tray, Part::Net, Part::Volume, Part::Battery] {
+            full.put(part, Side::Middle, Some(Part::Date));
+        }
+        empty.put(Part::Clock, Side::Right, Some(Part::Tray));
+        empty.put(Part::Date, Side::Left, None);
         for style in crate::app::STYLE_FULL..crate::app::BAR_STYLES.len() as u8 {
             for w in [640, 1024, 1366, 1920] {
                 for (width, zoom) in [(40, 85), (60, 140), (100, 100), (100, 140)] {
-                    for parts in [Parts::usual(style), left] {
+                    for parts in [Parts::usual(style), left, full, empty] {
                         let l = laid_at(&stats, &tray, style, w, Size { width, height: 44, zoom }, parts);
                         let at = format!("{style} {w} {width} {zoom}");
                         let mut spans: Vec<(u32, u32)> = l
@@ -497,7 +476,7 @@ mod tests {
                             .iter()
                             .filter_map(|it| match it {
                                 Item::Panel { rect, tag: Some(_), .. } => Some((rect.x, rect.right())),
-                                Item::Text { rect, text, .. } if [SONG, "a window", "21:30"].contains(&text.as_str()) => Some((rect.x, rect.right())),
+                                Item::Text { rect, text, .. } if [SONG, "a window", "21:30", DATE].contains(&text.as_str()) => Some((rect.x, rect.right())),
                                 _ => None,
                             })
                             .collect();
@@ -600,5 +579,56 @@ mod tests {
         let more = laid(&Stats { battery: Some((0.84, true)), ..Default::default() }, &[], STYLE_COMPACT);
         assert!(more.holds[0].w > bar.w);
         assert_eq!(at(&l, "21:30").unwrap().0, l.middle.0);
+    }
+
+    fn put(parts: &[(Part, Side)]) -> Parts {
+        let mut all = Parts::usual(STYLE_FULL);
+        parts.iter().for_each(|(part, side)| all.put(*part, *side, None));
+        all
+    }
+
+    fn full_with(parts: Parts) -> Laid {
+        laid_at(&Stats::default(), &[], STYLE_FULL, 1920, Size::default(), parts)
+    }
+
+    #[test]
+    fn what_is_put_in_the_middle_is_in_the_middle_of_the_screen_with_the_clock() {
+        let l = full_with(put(&[(Part::Workspaces, Side::Middle), (Part::Volume, Side::Middle)]));
+        assert!((l.middle.0 + l.middle.1 / 2).abs_diff(960) <= 1);
+        let volume = l.items.iter().find_map(|it| if let Item::Panel { rect, tag: Some(Target::Volume), .. } = it { Some(*rect) } else { None }).unwrap();
+        assert!(volume.x > at(&l, DATE).unwrap().1 && volume.right() <= l.middle.0 + l.middle.1);
+        assert!(at(&l, SONG).unwrap().1 < l.middle.0);
+    }
+
+    #[test]
+    fn the_song_is_in_the_middle_where_nothing_else_is() {
+        let l = full_with(put(&[(Part::Clock, Side::Right), (Part::Date, Side::Left)]));
+        let (from, to) = at(&l, SONG).unwrap();
+        assert!(l.middle.1 == 0 && ((from + to) / 2).abs_diff(960) <= 2, "{from} {to}");
+        assert_eq!(at(&l, "21:30").unwrap().1, 1920 - PAD + 2, "at the right's end");
+    }
+
+    /// The calendar opens under what is pointed at.
+    #[test]
+    fn the_clock_and_the_date_have_one_place_together_and_one_each_apart() {
+        let l = full_with(Parts::usual(STYLE_FULL));
+        assert_eq!(l.hours[0], l.hours[1]);
+        assert!(l.hours[0].unwrap().abs_diff(960) <= 1);
+        let l = full_with(put(&[(Part::Clock, Side::Right)]));
+        let [Some(clock), Some(date)] = l.hours else { panic!("{:?}", l.hours) };
+        assert!(clock > 1800 && date.abs_diff(960) <= 1);
+        let mut none = Parts::usual(STYLE_FULL);
+        [Part::Clock, Part::Date].iter().for_each(|p| none.change(*p, |s| s.shown = false));
+        assert_eq!(full_with(none).hours, [None, None]);
+    }
+
+    /// A title there takes no more than the sides and the song leave.
+    #[test]
+    fn a_title_in_the_middle_makes_way_for_the_sides() {
+        let sides = |l: &Laid| (tagged(l, Target::Volume), tagged(l, Target::Open(Part::Net)), at(l, SONG).is_some(), at(l, "21:30").is_some());
+        for w in [1280, 1920] {
+            let of = |parts| laid_at(&Stats::default(), &[], STYLE_FULL, w, Size::default(), parts);
+            assert_eq!(sides(&of(put(&[(Part::Title, Side::Middle)]))), sides(&of(Parts::usual(STYLE_FULL))), "{w}");
+        }
     }
 }

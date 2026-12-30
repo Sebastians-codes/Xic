@@ -255,6 +255,9 @@ pub enum Action {
     /// Keyboard focus goes to a monitor, as when the pointer moves onto it.
     /// Nothing for one that shows no workspace.
     FocusMonitor(MonitorName),
+    /// With free workspaces, in a session nothing was opened in yet: the
+    /// monitors show the first ones, whichever they had before.
+    StartFree,
     /// Fingers take hold of the focused strip, or of the focused monitor's
     /// workspaces, to move them as they go.
     Grab(Swipe),
@@ -360,6 +363,8 @@ impl Layout {
             }
             Action::ConnectMonitor(info) => self.connect(info),
             Action::DisconnectMonitor(monitor) => self.disconnect(&monitor),
+            Action::StartFree => self.start_free(),
+            Action::Tune(Tune::FreeWorkspaces(on)) => self.turn_free(on),
             Action::Tune(tune) => self.config.tune(tune),
             Action::OpenFloating { parent, size } => self.open_floating(parent, size, out),
             Action::Open(how) => self.open_as(&how, out),

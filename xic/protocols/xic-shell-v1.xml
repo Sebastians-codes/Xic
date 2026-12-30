@@ -227,7 +227,7 @@
       <description summary="a workspace, or how it changed"/>
       <arg name="workspace" type="uint"/>
       <arg name="name" type="string"/>
-      <arg name="output" type="string" summary="the wl_output name it is on"/>
+      <arg name="output" type="string" summary="the wl_output name it is on; empty if it is on none until it is opened"/>
       <arg name="state" type="uint" enum="workspace_state"/>
     </event>
 

@@ -11,6 +11,7 @@ mod config;
 mod dump;
 mod effects;
 mod floating;
+mod free;
 mod geom;
 mod gesture;
 mod handle;

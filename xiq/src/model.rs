@@ -29,8 +29,10 @@ pub enum Target {
     Prev,
     PlayPause,
     Next,
-    /// The date in the bar: hovering it opens the calendar.
+    /// The date in the bar, and the clock in a classic one: hovering it opens
+    /// the calendar.
     Date,
+    Time,
     /// The clock bump: click to detach the clock onto the desktop.
     Clock,
     /// Calendar: previous / next month, and a day cell (grid index 0..42).

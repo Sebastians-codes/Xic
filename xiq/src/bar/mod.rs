@@ -8,6 +8,7 @@ pub mod full;
 pub mod notch;
 pub mod nowplaying;
 pub mod parts;
+mod along;
 pub mod size;
 pub mod status;
 pub mod upright;

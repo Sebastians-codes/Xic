@@ -21,6 +21,7 @@ pub(in crate::app::settings) fn sample(n: usize) -> PageView {
         moded: true,
         trial,
         changed: true,
+        free: false,
         workspaces: (0..10).map(|k| ((k + 1).to_string(), Some(k * n / 10))).collect(),
         held: None,
     }
@@ -234,6 +235,21 @@ fn a_larger_scale_leaves_no_gap_and_the_rest_is_of_the_chosen_screen() {
     app.settings_press(Act::ScreenWs(1).target());
     app.settings_press(Act::ScreenWs(2).target());
     assert_eq!(value(&app, "workspaces"), "Asus 27 F9@2", "the last one is there already");
+}
+
+#[test]
+fn workspaces_that_belong_to_no_screen_are_not_brought_to_one() {
+    let offered = |on: &str| {
+        let mut app = desk();
+        let setting = |name: &str, value: &str| Setting { name: name.into(), value: value.into(), takes: String::new(), shape: "text".into(), default: None, kept: false };
+        let mut all = OURS.map(|name| setting(name, "auto")).to_vec();
+        all.push(setting("free-workspaces", on));
+        app.backend = Some(xic(all, Default::default(), Vec::new(), false));
+        let v = app.settings_view(0);
+        let hits = |scroll| super::super::layout(&v, None, &fonts(), &SetAnim::default(), scroll).hits;
+        (0..20).any(|k| hits(k * 60).iter().any(|h| h.target == Act::ScreenWs(1).target()))
+    };
+    assert_eq!([offered("off"), offered("on")], [true, false]);
 }
 
 #[test]

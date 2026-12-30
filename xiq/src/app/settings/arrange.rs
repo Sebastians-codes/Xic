@@ -1,5 +1,5 @@
-//! What is at the bar's sides, on the Bar page: a column for each side, its
-//! parts in their order. One is dragged to where it is to be; a switch says
+//! What is on the bar, on the Bar page: a column for each side and one for the
+//! middle, their parts in their order. One is dragged to where it is to be; a switch says
 //! whether it is shown, and `Aa` whether its text is beside its icon.
 
 use super::*;
@@ -8,9 +8,9 @@ use crate::ui::render::path::Icon;
 
 const PART_H: u32 = 36;
 const HEAD_H: u32 = 24;
-/// Between the two columns.
-const APART: u32 = 16;
-const TEXT_W: u32 = 34;
+/// Between two columns.
+const APART: u32 = 12;
+const TEXT_W: u32 = 28;
 
 /// A part that is being dragged: where the pointer is on the panel, and where
 /// on its row it took hold.
@@ -23,43 +23,58 @@ pub struct Carry {
     rows: u32,
 }
 
-/// Where the columns are: their left ends and width, and the first row's top
-/// on the unscrolled page.
+/// Where the columns are, one for each of these sides: their width, and the
+/// first row's top on the unscrolled page.
 #[derive(Clone, Copy)]
 struct Columns {
-    x: [u32; 2],
+    sides: &'static [Side],
     w: u32,
     top: u32,
 }
 
 impl Columns {
-    /// Below `above` px of the page.
-    fn below(above: u32) -> Self {
-        let w = (X1 - X0 - APART) / 2;
-        Self { x: [X0, X0 + w + APART], w, top: above + ROW_H + HEAD_H }
+    /// For a bar of that style, below `above` px of the page.
+    fn below(above: u32, style: u8) -> Self {
+        let sides = Side::of(style);
+        let n = sides.len() as u32;
+        Self { sides, w: (X1 - X0 - (n - 1) * APART) / n, top: above + ROW_H + HEAD_H }
+    }
+
+    fn x(self, side: Side) -> u32 {
+        let at = self.sides.iter().position(|s| *s == side).unwrap_or(self.sides.len() - 1);
+        X0 + at as u32 * (self.w + APART)
     }
 
     /// The side and the row there that a point is on, `y` on the unscrolled
     /// page.
     fn at(self, x: f64, y: f64) -> (Side, usize) {
-        let side = if x < (self.x[1] - APART / 2) as f64 { Side::Left } else { Side::Right };
-        (side, ((y - self.top as f64) / PART_H as f64).max(0.0) as usize)
+        let from = x - X0 as f64 + (APART / 2) as f64;
+        let at = (from / (self.w + APART) as f64).max(0.0) as usize;
+        (self.sides[at.min(self.sides.len() - 1)], ((y - self.top as f64) / PART_H as f64).max(0.0) as usize)
     }
 }
 
 /// The parts of a side that a bar of that style can show.
 fn column(parts: &Parts, side: Side, style: u8) -> Vec<Part> {
-    parts.on(side).map(|s| s.part).filter(|p| p.fits(style)).collect()
+    parts.seen(side, style).map(|s| s.part).collect()
 }
 
 fn longest(parts: &Parts, style: u8) -> u32 {
-    Side::BOTH.map(|side| column(parts, side, style).len()).into_iter().max().unwrap_or(0) as u32
+    Side::ALL.map(|side| column(parts, side, style).len()).into_iter().max().unwrap_or(0) as u32
 }
 
 /// The arrangement with `part` put into that row of that side.
 fn moved(mut parts: Parts, part: Part, (side, row): (Side, usize), style: u8) -> Parts {
-    let others: Vec<Part> = column(&parts, side, style).into_iter().filter(|p| *p != part).collect();
-    parts.put(part, side, others.get(row).copied());
+    let mut others = column(&parts, side, style);
+    if let Some(was) = others.iter().position(|p| *p == part) {
+        others.remove(was);
+        if was == row.min(others.len()) {
+            return parts;
+        }
+    }
+    let before = others.get(row).copied();
+    // (The notch has the others' middle at its right: it stays theirs.)
+    parts.put(part, before.map_or(side, |b| parts.of(b).side), before);
     parts
 }
 
@@ -69,8 +84,9 @@ fn now(m: &Mon, carry: Option<&Carry>, scroll: u32, above: u32) -> Parts {
     let Some(c) = carry else { return parts };
     let page_y = c.at.1 - (PAD + TITLE_H) as f64 + scroll as f64;
     // (By the middle of the row that is carried.)
-    let (x, y) = (c.at.0 - c.hold.0 + Columns::below(above).w as f64 / 2.0, page_y - c.hold.1 + PART_H as f64 / 2.0);
-    moved(parts, c.part, Columns::below(above).at(x, y), m.bar.style)
+    let columns = Columns::below(above, m.bar.style);
+    let (x, y) = (c.at.0 - c.hold.0 + columns.w as f64 / 2.0, page_y - c.hold.1 + PART_H as f64 / 2.0);
+    moved(parts, c.part, columns.at(x, y), m.bar.style)
 }
 
 fn height(v: &View, m: &Mon) -> u32 {
@@ -78,20 +94,36 @@ fn height(v: &View, m: &Mon) -> u32 {
     ROW_H + HEAD_H + rows * PART_H + 8
 }
 
+/// Whether there is something to put back. (The clock and the date of the notch
+/// have their switches elsewhere.)
+fn unusual(m: &Mon) -> bool {
+    if m.bar.style == STYLE_NOTCH { m.bar.parts.is_some() } else { m.bar.arranged() != Parts::usual(m.bar.style) }
+}
+
 /// Draws it, `above` px down the page.
 pub(super) fn layout(c: &mut Ctx, v: &View, m: &Mon, above: u32) {
     let y = c.y;
     c.label(y, "Parts", "drag one to where you want it; Aa shows its text too");
     c.also("arrange order icons battery volume network tray");
-    if m.bar.parts.is_some() {
+    if m.bar.style != STYLE_NOTCH {
+        c.also("clock time date day calendar middle");
+    }
+    if unusual(m) {
         c.button(c.x1 - 96, c.mid(y), 96, SEG_H, "As usual", Act::PartsUsual);
     }
-    let columns = Columns::below(above);
+    let columns = Columns::below(above, m.bar.style);
     let shown = now(m, v.carry.as_ref(), c.scroll, above);
     let top = y + (ROW_H + HEAD_H) as i32;
-    let names = if m.bar.at().vertical() { ["Upper end", "Lower end"] } else { ["Left side", "Right side"] };
-    for (side, name) in Side::BOTH.into_iter().zip(names) {
-        let x = columns.x[side as usize];
+    let upright = m.bar.at().vertical();
+    for &side in columns.sides {
+        let name = match side {
+            Side::Middle => "Middle",
+            Side::Left if upright => "Upper end",
+            Side::Left => "Left side",
+            Side::Right if upright => "Lower end",
+            Side::Right => "Right side",
+        };
+        let x = columns.x(side);
         if let Some(r) = c.vr(x + 8, y + ROW_I, columns.w - 8, HEAD_H) {
             c.text(r, &name.to_uppercase(), N::small_on(&[]), 11.0, 1.5, HAlign::Left);
         }
@@ -130,10 +162,11 @@ fn part_row(c: &mut Ctx, v: &View, m: &Mon, part: Part, (x, y): (u32, i32), w: u
     if c.hover == Some(grab) && !carried {
         c.items.push(Item::Panel { rect: r, style: Style::default().bg(N::hover_tint()).radius(10.0), tag: None });
     }
-    if let Some(r) = c.vr(x + 8, y + (PART_H as i32 - 14) / 2, 14, 14) {
+    if let Some(r) = c.vr(x + 4, y + (PART_H as i32 - 14) / 2, 14, 14) {
         c.items.push(Item::Icon { rect: r, icon: Icon::Grip, color: N::dim() });
     }
-    let (switch, text) = (x + w - SWITCH_W - 8, x + w - SWITCH_W - TEXT_W - 16);
+    let switch = x + w - SWITCH_W - 4;
+    let text = switch - TEXT_W - 4;
     c.switch(switch, y - (ROW_H - PART_H) as i32 / 2, slot.shown, Act::PartShown(k).target());
     if part.has_text() {
         let t = Act::PartText(k).target();
@@ -147,9 +180,12 @@ fn part_row(c: &mut Ctx, v: &View, m: &Mon, part: Part, (x, y): (u32, i32), w: u
         }
     }
     let missing = v.missing.contains(&part);
-    let name = if missing { format!("{} (none here)", part.name()) } else { part.name().to_string() };
-    if let Some(r) = c.vr(x + 32, y, text - x - 36, PART_H) {
-        c.text(r, &name, if slot.shown && !missing { N::fg() } else { N::dim() }, 13.0, 0.0, HAlign::Left);
+    let room = if part.has_text() { text } else { switch } - x - 24;
+    let says: &[(&str, i32, f32)] = if missing { &[(part.name(), -7, 13.0), ("none here", 8, 10.5)] } else { &[(part.name(), 0, 13.0)] };
+    for (says, down, size) in says {
+        if let Some(r) = c.vr(x + 22, y + down, room, PART_H) {
+            c.text(r, says, if slot.shown && !missing { N::fg() } else { N::dim() }, *size, 0.0, HAlign::Left);
+        }
     }
     // (Behind its controls: the first target found wins.)
     let r = c.hr(r);
@@ -168,7 +204,10 @@ pub(super) fn press(app: &mut AppState, act: Act, name: &str) -> bool {
         Act::PartShown(k) => change(app, k, |s| s.shown = !s.shown),
         Act::PartText(k) => change(app, k, |s| s.text = !s.text),
         Act::PartsUsual => {
-            app.bar_prefs.edit(name, |b| b.parts = None);
+            app.bar_prefs.edit(name, |b| match b.style {
+                STYLE_NOTCH => b.parts = None,
+                style => b.arrange(Parts::usual(style)),
+            });
             app.redraw_all();
         }
         Act::PartMove(_) => {}
@@ -178,7 +217,7 @@ pub(super) fn press(app: &mut AppState, act: Act, name: &str) -> bool {
 }
 
 fn keep(app: &mut AppState, name: &str, parts: Parts) {
-    app.bar_prefs.edit(name, |b| b.parts = (parts != Parts::usual(b.style)).then_some(parts));
+    app.bar_prefs.edit(name, |b| b.arrange(parts));
     app.redraw_all();
 }
 
@@ -191,11 +230,11 @@ pub(super) fn drag(app: &mut AppState, target: Target, phase: DragPhase, above: 
         DragPhase::Start { x, y } => {
             let v = app.settings_view(here);
             let Some(m) = v.mons.get(v.sel) else { return false };
-            let (columns, parts) = (Columns::below(above), m.bar.arranged());
-            let side = parts.of(part).side;
-            let row = column(&parts, side, m.bar.style).iter().position(|p| *p == part).unwrap_or(0) as u32;
+            let (columns, parts) = (Columns::below(above, m.bar.style), m.bar.arranged());
+            let place = |side: Side| Some((side, column(&parts, side, m.bar.style).iter().position(|p| *p == part)? as u32));
+            let Some((side, row)) = columns.sides.iter().find_map(|side| place(*side)) else { return false };
             let top = (PAD + TITLE_H + columns.top + row * PART_H) as f64 - app.settings_scroll as f64;
-            let hold = (x - columns.x[side as usize] as f64, y - top);
+            let hold = (x - columns.x(side) as f64, y - top);
             app.settings_carry = Some(Carry { part, at: (x, y), hold, rows: longest(&parts, m.bar.style) });
         }
         DragPhase::Move { dx, dy } => {

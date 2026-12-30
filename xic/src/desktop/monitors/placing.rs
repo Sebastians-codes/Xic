@@ -109,6 +109,18 @@ impl Desktop {
         self.follow_screens();
     }
 
+    /// Workspaces belong to no monitor until something is on them, or again to
+    /// those that the config and `set_homes` say.
+    pub fn set_free(&mut self, on: bool) {
+        self.apply(Action::Tune(Tune::FreeWorkspaces(on)));
+        if !on {
+            self.monitors.screens.brought = Default::default();
+            self.follow_screens();
+        } else if self.opened == 0 && self.returning.is_none() {
+            self.apply(Action::StartFree);
+        }
+    }
+
     /// Monitors came, went or changed: each gets its place, and what depends
     /// on which are there is told anew.
     pub(super) fn settle_monitors(&mut self) {
@@ -145,6 +157,9 @@ impl Desktop {
 
     fn follow_screens(&mut self) {
         self.follow_primary();
+        if self.layout.config().free_workspaces {
+            return;
+        }
         for at in 0..config::WORKSPACES.len() {
             self.follow_home(at);
         }

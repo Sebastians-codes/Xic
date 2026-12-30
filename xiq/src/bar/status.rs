@@ -1,6 +1,6 @@
-//! What a bar shows at its sides (`bar::parts`): the workspaces, the window's
-//! title, the tray, the levels, and the icons that the popups hang under.
-//! Both kinds of bar draw theirs here.
+//! What a bar shows at its sides and in its middle (`bar::parts`): the
+//! workspaces, the window's title, the clock and the date, the tray, the levels,
+//! and the icons that the popups hang under. Both kinds of bar draw theirs here.
 //!
 //! In a bar at the screen's side they stand on top of each other
 //! (`bar::upright`): what goes along the bar goes down the screen there, and a
@@ -9,7 +9,7 @@
 //! Pure: display items in the bar's coordinates. What has no room beside the
 //! middle is left out, what tells least first ([`Show::fit`]).
 
-use crate::bar::full::{net_kind, Net};
+use crate::bar::full::{self, net_kind, Net, CLOCK_GAP, CLOCK_SIZE};
 use crate::bar::notch::{fade, mix, Look};
 use crate::bar::parts::{Part, Parts, Side, Slot};
 use crate::bar::size::Size;
@@ -73,18 +73,30 @@ pub fn mark(rect: Rect, alpha: f32) -> [Item; 2] {
     [(Icon::MarkBehind, N::fg()), (Icon::Mark, N::accent())].map(|(icon, color)| Item::Icon { rect, icon, color: fade(color, alpha) })
 }
 
+/// The parts there is room for, how long the title among them may be, and how
+/// long they are together.
+pub(super) struct Fitting {
+    slots: Vec<Slot>,
+    title: u32,
+    pub whole: u32,
+}
+
 impl Show<'_> {
     /// A side's items, and how far they reach from its outer end.
     pub fn lay(&self, parts: &Parts, side: Side, at: Place) -> (Vec<Item>, u32) {
-        let (fitting, title) = self.fit(parts, side, at.room);
-        let whole = self.reach(&fitting, title);
-        let mut x = if side == Side::Left { at.outer } else { at.outer - whole };
-        let mut out = Vec::new();
-        for (i, slot) in fitting.iter().enumerate() {
-            x += self.part(&mut out, *slot, x, at, title);
-            x += fitting.get(i + 1).map_or(0, |next| self.gap(slot.part, next.part));
+        let fitting = self.fit(parts, side, at.room);
+        let from = if side == Side::Right { at.outer - fitting.whole } else { at.outer };
+        (self.draw(&fitting, from, at), fitting.whole)
+    }
+
+    /// Those parts, from there on.
+    pub(super) fn draw(&self, fitting: &Fitting, from: u32, at: Place) -> Vec<Item> {
+        let (mut x, mut out) = (from, Vec::new());
+        for (i, slot) in fitting.slots.iter().enumerate() {
+            x += self.part(&mut out, *slot, x, at, fitting.title);
+            x += fitting.slots.get(i + 1).map_or(0, |next| self.gap(slot.part, next.part));
         }
-        (out, whole)
+        out
     }
 
     /// How far a side reaches from its outer end where there is room for all of
@@ -96,38 +108,40 @@ impl Show<'_> {
 
     /// A side's parts that have something to show.
     fn there(&self, parts: &Parts, side: Side) -> Vec<Slot> {
-        let fits = |part: Part| part.fits(self.style) && (part != Part::Title || !self.at.upright());
-        let there = |s: &Slot| s.shown && fits(s.part) && self.width(*s, TITLE_MIN) > 0;
-        parts.on(side).filter(there).collect()
+        let there = |s: &Slot| s.shown && (s.part != Part::Title || !self.at.upright()) && self.width(*s, TITLE_MIN) > 0;
+        parts.seen(side, self.style).filter(there).collect()
     }
 
     /// Those of a side's parts that fit, and how long the title may be. What
     /// does not fit goes, one after the other: the title, the texts beside the
-    /// icons, the tray (the system popup has it too), the levels, and then the
-    /// icons from the middle on.
-    fn fit(&self, parts: &Parts, side: Side, room: u32) -> (Vec<Slot>, u32) {
+    /// icons, the tray (the system popup has it too), the levels, the date, and
+    /// then the icons from the middle on (of the middle, from its right). The
+    /// clock is the last.
+    pub(super) fn fit(&self, parts: &Parts, side: Side, room: u32) -> Fitting {
         let mut all = self.there(parts, side);
         let title = (room.saturating_sub(self.reach(&all, 0))).min(self.size.px(TITLE_MAX));
         if title >= TITLE_MIN {
-            return (all, title);
+            return Fitting { whole: self.reach(&all, title), slots: all, title };
         }
         all.retain(|s| s.part != Part::Title);
         // From the middle on.
         let inner = |all: &[Slot], is: &dyn Fn(&Slot) -> bool| match side {
-            Side::Left => all.iter().rposition(is),
+            Side::Left | Side::Middle => all.iter().rposition(is),
             Side::Right => all.iter().position(is),
         };
         while self.reach(&all, 0) > room {
-            let gone = [Part::Tray, Part::Brightness, Part::Volume];
+            let gone = [Part::Tray, Part::Brightness, Part::Volume, Part::Date];
             if let Some(i) = inner(&all, &|s| s.text && s.part.has_text()) {
                 all[i].text = false;
             } else if let Some(i) = gone.iter().find_map(|p| all.iter().position(|s| s.part == *p)) {
                 all.remove(i);
-            } else if let Some(i) = inner(&all, &|_| true) {
+            } else if let Some(i) = inner(&all, &|s| s.part != Part::Clock) {
                 all.remove(i);
+            } else {
+                all.clear();
             }
         }
-        (all, 0)
+        Fitting { whole: self.reach(&all, 0), slots: all, title: 0 }
     }
 
     fn reach(&self, slots: &[Slot], title: u32) -> u32 {
@@ -141,8 +155,13 @@ impl Show<'_> {
     }
 
     fn gap(&self, a: Part, b: Part) -> u32 {
-        // The speaker belongs to the level right of it.
-        self.size.px(if (a, b) == (Part::Sound, Part::Volume) { NEAR } else { GAP })
+        match (a, b) {
+            // The speaker belongs to the level right of it.
+            (Part::Sound, Part::Volume) => self.size.px(NEAR),
+            (Part::Clock, Part::Date) | (Part::Date, Part::Clock) if self.at.upright() => self.size.px(CLOCK_GAP) / 2,
+            (Part::Clock, Part::Date) | (Part::Date, Part::Clock) => self.size.px(CLOCK_GAP),
+            _ => self.size.px(GAP),
+        }
     }
 
     /// Draws a part from `x` on; how wide it is. 0: there is nothing to show.
@@ -156,6 +175,8 @@ impl Show<'_> {
             Part::Workspaces => self.workspaces(out, x, at),
             Part::NewWindows => self.new_windows(out, x, at, slot.text),
             Part::Title => self.title(out, x, at, title),
+            Part::Clock => self.hour(out, x, at, &self.model.clock, Target::Time),
+            Part::Date => self.hour(out, x, at, &self.model.date, Target::Date),
             Part::Tray => self.tray(out, x, at),
             Part::Volume => {
                 // Muted: the level stays, red (so "muted" and "0%" differ).
@@ -244,6 +265,19 @@ impl Show<'_> {
     fn title(&self, out: &mut Vec<Item>, x: u32, at: Place, room: u32) -> u32 {
         let Some(title) = self.title.filter(|t| !t.is_empty() && room > 0) else { return 0 };
         self.text(out, x, at, title, N::dim(), room)
+    }
+
+    /// The clock or the date: hovering it opens the calendar.
+    fn hour(&self, out: &mut Vec<Item>, x: u32, at: Place, text: &str, target: Target) -> u32 {
+        let (size, family, tracking, color) = match target {
+            Target::Time => (CLOCK_SIZE, Family::Mono, 0.0, N::fg()),
+            _ => (N::DATE_SIZE, Family::Sans, N::DATE_TRACK, N::dim()),
+        };
+        let size = self.size.scaled(size);
+        let w = self.fonts.measure(family, text, size, tracking);
+        let r = Rect::new(x, at.y, w + 2, at.h);
+        out.push(full::text(r, text.into(), fade(color, self.look.alpha), size, family, tracking, N::CALENDAR.then_some(target)));
+        w
     }
 
     fn tray(&self, out: &mut Vec<Item>, x: u32, at: Place) -> u32 {

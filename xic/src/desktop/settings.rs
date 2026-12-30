@@ -462,16 +462,12 @@ impl Desktop {
             Change::InactiveOpacity(opacity) => self.look.inactive_opacity = opacity,
             Change::Overlay(shown) => return self.show_overlay(shown),
             Change::Scale(scale) => return self.set_scale(scale),
-            Change::ScaleOf(connector, scale) => {
-                if let Some(number) = self.on_connector(&connector) {
-                    self.set_scale_of(number, scale);
-                }
-                return;
-            }
+            Change::ScaleOf(connector, scale) => return self.set_scale_on(&connector, scale),
             Change::Screens(places) => return self.set_places(places),
             Change::Modes(wishes) => return self.set_modes(wishes),
             Change::Primary(name) => return self.set_primary(name),
             Change::Workspaces(homes) => return self.set_homes(homes),
+            Change::FreeWorkspaces(on) => return self.set_free(on),
             Change::FocusFollowsMouse(follows) => self.follows_mouse = follows,
             Change::Animations(on) => return self.set_animations(on),
             Change::FadeMs(ms) => self.fades.duration = Duration::from_millis(ms),

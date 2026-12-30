@@ -42,7 +42,7 @@ type Group = (u8, &'static str, &'static [Known]);
 const PX: Unit = Unit::Of("px");
 const MS: Unit = Unit::Of("ms");
 
-const GROUPS: [Group; 14] = [
+const GROUPS: [Group; 15] = [
     (PAGE_WINDOWS, "New windows", &[Known { choices: &["Tiled", "Floating"], ..row("new-windows", "Windows are", "but on workspaces you switched with the icon in the bar", "floating tiling mode float tile default") }]),
     (PAGE_WINDOWS, "Titlebars", &[
         row("titlebars", "Titlebars", "for windows without one: drag to move, minimize, maximize or close", "title bar decoration header minimize maximize close button drag"),
@@ -61,7 +61,10 @@ const GROUPS: [Group; 14] = [
         number("swipe-speed", "Touchpad swipes", "how far the windows go", Unit::Of("px/mm"), "gesture speed scroll"),
         number("swipe-throw", "A flick carries on for", "", MS, "swipe throw touchpad gesture"),
     ]),
-    (PAGE_WINDOWS, "After a restart", &[row("reopen", "Open the windows again", "where they were", "session restore")]),
+    (PAGE_WINDOWS, "Workspaces", &[
+        row("free-workspaces", "Open on the screen you are on", "whichever it is; one with windows stays on its screen", "workspace monitor locked hyprland follow"),
+    ]),
+    (PAGE_WINDOWS, "After a restart", &[row("reopen", "Open the windows again", "where they were; otherwise you start with none", "session restore fresh")]),
     (PAGE_LOOKS, "Motion", &[
         row("animations", "Animations", "windows glide, open and close softly", "motion"),
         number("animation-ms", "Opening and closing takes", "", MS, "animation speed duration"),

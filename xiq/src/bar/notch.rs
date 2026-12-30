@@ -380,7 +380,7 @@ pub(crate) fn hit_targets(items: &[crate::ui::scene::Item], bar_h: u32) -> Vec<H
             | crate::ui::scene::Item::Text { rect, tag: Some(target), .. } => {
                 let pad = match target {
                     Target::Workspace(_) => N::WS_GAP / 2,
-                    Target::Date => 12,
+                    Target::Date | Target::Time => 12,
                     _ => N::LVL_GAP / 2,
                 };
                 // The clock bump is its own (taller) area.
