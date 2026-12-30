@@ -3,7 +3,7 @@
 
 mod client;
 
-use client::{Scenario, Seen, Shell};
+use client::{Scenario, Seen};
 use wire::proto::xic_press_drag_v1;
 use xic::backend::Event;
 use xic::event_loop::Input;
