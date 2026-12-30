@@ -182,6 +182,7 @@ impl Server {
                 dnd_actions: Actions::default(),
                 dnd_replies: Vec::new(),
                 gone_sources: Vec::new(),
+                process: std::process::id(),
                 changed: false,
                 told_anew: false,
                 dmabuf: None,
@@ -221,6 +222,13 @@ impl Server {
             Ok(offer) => self.shared.dmabuf = Some(offer),
             Err(error) => crate::log!(Level::Warn, "no dmabufs for clients: {error}"),
         }
+    }
+
+    /// Takes another process for xic's own: tests' clients connect from the
+    /// one that runs the server.
+    #[doc(hidden)]
+    pub fn be_process(&mut self, process: u32) {
+        self.shared.process = process;
     }
 
     pub fn add(&mut self, conn: Conn, trust: Trust) -> ClientId {
@@ -281,6 +289,7 @@ impl Server {
         if let Err(fault) = client.dispatch(id, &mut self.shared) {
             self.fail(id, fault);
         }
+        self.settle_press_drag();
     }
 
     /// Whatever displays a client's surface says whether it is in sight.

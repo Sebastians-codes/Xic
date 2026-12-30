@@ -2,7 +2,9 @@
 
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+
+use crate::backend::poll;
 
 /// More than an environment usually is; what is past it is not looked at.
 const MOST_ENVIRONMENT: u64 = 1 << 20;
@@ -21,6 +23,46 @@ pub fn user(socket: BorrowedFd<'_>) -> io::Result<u32> {
 /// The process that connected.
 pub fn process(socket: BorrowedFd<'_>) -> io::Result<u32> {
     Ok(credentials(socket)?.pid.cast_unsigned())
+}
+
+/// Whether the process at `asker` was started, however indirectly, by the one
+/// at `owner`, or is it: both still running, and `owner` not `xic`, whose
+/// pairs of sockets name it for every client it handed one.
+pub fn descends(asker: BorrowedFd<'_>, owner: BorrowedFd<'_>, xic: u32) -> bool {
+    let (Ok(from), Ok(to)) = (process(asker), process(owner)) else {
+        return false;
+    };
+    // Asked after the walk: a number is given away only once its process
+    // ended, so what runs now still had it on the way up.
+    to > 1 && to != xic && comes_from(from, |p| p == to) && running(asker) && running(owner)
+}
+
+/// Whether the process that connected has not ended (`SO_PEERPIDFD`).
+fn running(socket: BorrowedFd<'_>) -> bool {
+    handle(socket).is_ok_and(|it| poll::ready(it.as_fd()).is_ok_and(|ended| !ended))
+}
+
+/// A descriptor of the process that connected, which stays that one's when its
+/// number is given to another.
+fn handle(socket: BorrowedFd<'_>) -> io::Result<OwnedFd> {
+    let mut handle: libc::c_int = -1;
+    let mut length = size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: `handle` is writable for `length` bytes during the call, and
+    // `length` says so.
+    let done = unsafe {
+        libc::getsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERPIDFD,
+            (&raw mut handle).cast(),
+            &raw mut length,
+        )
+    };
+    match done {
+        // SAFETY: the kernel made this descriptor for us just now.
+        0 if handle >= 0 => Ok(unsafe { OwnedFd::from_raw_fd(handle) }),
+        _ => Err(io::Error::last_os_error()),
+    }
 }
 
 /// Processes looked at on the way up: more is a loop.

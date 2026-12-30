@@ -440,6 +440,10 @@ pub const SHELL_PROTOCOL: bool = true;
 /// (`ext-image-copy-capture-v1`), and the portal for it is started.
 pub const SCREEN_CAPTURE: bool = true;
 
+/// Whether a program inside a window, as in a terminal, may drag with the
+/// button held on it (`xic-press-drag-v1`).
+pub const PRESS_DRAG: bool = true;
+
 /// The clipboard for tools without a window, on trusted sockets only.
 pub const DATA_CONTROL: bool = true;
 

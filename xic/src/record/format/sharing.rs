@@ -49,6 +49,8 @@ pub(super) fn put_answer(out: &mut Vec<u8>, answer: Answer) {
         }
         Answer::Busy(false) => out.push(2),
         Answer::Busy(true) => out.push(3),
+        Answer::Descends(false) => out.push(4),
+        Answer::Descends(true) => out.push(5),
     }
 }
 
@@ -58,6 +60,8 @@ pub(super) fn answer(body: &mut Bytes<'_>) -> Option<Answer> {
         1 => Answer::Length(Some(body.u64()?)),
         2 => Answer::Busy(false),
         3 => Answer::Busy(true),
+        4 => Answer::Descends(false),
+        5 => Answer::Descends(true),
         _ => return None,
     })
 }

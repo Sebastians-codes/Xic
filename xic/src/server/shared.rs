@@ -58,6 +58,9 @@ pub struct Shared {
     pub(crate) dnd_replies: Vec<(drag::Giver, Reply)>,
     /// Data sources destroyed since the last look.
     pub gone_sources: Vec<(ClientId, u32)>,
+    /// xic's own process id: a client that connected from it, over a pair of
+    /// sockets xic made, says nothing of which process it is.
+    pub(crate) process: u32,
     /// The session lock.
     pub lock: Lock,
     pub layers: Layers,

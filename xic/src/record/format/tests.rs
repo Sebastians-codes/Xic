@@ -137,6 +137,8 @@ fn every_record() -> Vec<Record<'static>> {
         Record::Answer(Answer::Length(Some(4096))),
         Record::Answer(Answer::Busy(false)),
         Record::Answer(Answer::Busy(true)),
+        Record::Answer(Answer::Descends(false)),
+        Record::Answer(Answer::Descends(true)),
     ]);
     records.extend(events.map(Record::Event));
     records.extend(gestures().map(|g| Record::Event(Event::Gesture(g))));

@@ -1,6 +1,6 @@
 //! What the server asks of the system that no input says: how long a
-//! client's descriptor is, and whether a buffer is ready. A recording keeps
-//! the answers, and a replay, whose stand-ins would answer otherwise, gives
+//! client's descriptor is, whether a buffer is ready and which process
+//! started which. A recording keeps the answers, and a replay, whose stand-ins would answer otherwise, gives
 //! them back in the same order.
 
 use std::collections::VecDeque;
@@ -14,6 +14,8 @@ pub enum Answer {
     Length(Option<u64>),
     /// A commit had to wait for its buffer, or not.
     Busy(bool),
+    /// One client's process was started by another's, or not.
+    Descends(bool),
 }
 
 #[derive(Debug, Default)]
@@ -61,6 +63,15 @@ impl Answers {
             _ => ask(),
         };
         self.keep(Answer::Length(found));
+        found
+    }
+
+    pub fn descends(&mut self, ask: impl FnOnce() -> bool) -> bool {
+        let found = match self.next() {
+            Some(Answer::Descends(found)) => found,
+            _ => ask(),
+        };
+        self.keep(Answer::Descends(found));
         found
     }
 

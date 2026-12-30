@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="xic_press_drag_v1">
+  <copyright>
+    xic's own protocol, for programs that run inside another program's window,
+    as in a terminal. Not a standard.
+  </copyright>
+
+  <interface name="xic_press_drag_v1" version="1">
+    <description summary="drag with the button held on an ancestor's window">
+      Only the client a button was pressed on may start a drag with it. A
+      program running inside it has no window there, and may ask here for the
+      drag to be its own.
+
+      Allowed only while a button pressed on a window is held, and only for a
+      process started, however indirectly, by the process that window's client
+      connected from. That process must still be running. Nothing else about
+      the pointer can be asked or changed.
+    </description>
+
+    <enum name="error">
+      <entry name="role" value="0" summary="not a data source, or the icon has another role"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="nothing more is asked with this">
+        A drag already started goes on.
+      </description>
+    </request>
+
+    <request name="start_drag">
+      <description summary="drag this with the button held now">
+        As wl_data_device.start_drag, without a serial: the drag is this
+        client's, and its source is told what becomes of it. The window that had
+        the press hears the pointer leave and no release of the button.
+
+        Answered with started or refused, one answer for each request. A request
+        made before the last one was answered is refused.
+      </description>
+      <arg name="source" type="object" interface="wl_data_source"/>
+      <arg name="icon" type="object" interface="wl_surface" allow-null="true"/>
+    </request>
+
+    <event name="started">
+      <description summary="the drag is under way"/>
+    </event>
+
+    <event name="refused">
+      <description summary="no drag was started">
+        No button is held on a window this process comes from, or another drag
+        is under way. The source may be used again.
+      </description>
+    </event>
+  </interface>
+</protocol>
