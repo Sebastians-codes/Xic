@@ -3,30 +3,32 @@
 
 use super::Desktop;
 use crate::config::{self, ClipSound};
+use crate::input::bindings::Held;
 use crate::input::shortcut::Shortcut;
 
 /// A setting of clips and its new value.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Tune {
     On(bool),
-    Key(Shortcut),
-    RecordKey(Shortcut),
+    /// `None`: no key does it.
+    Key(Option<Shortcut>),
+    RecordKey(Option<Shortcut>),
     Seconds(u32),
     Megabits(u32),
     Rate(u32),
     Sound(ClipSound),
     Microphone(bool),
     Sounds(bool),
-    SoundKey(Shortcut),
+    SoundKey(Option<Shortcut>),
     SoundMicrophone(bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
     pub on: bool,
-    pub key: Shortcut,
+    pub key: Option<Shortcut>,
     /// The one that records anything.
-    pub record_key: Shortcut,
+    pub record_key: Option<Shortcut>,
     pub seconds: u32,
     /// A second's worth of pictures.
     pub megabits: u32,
@@ -38,7 +40,7 @@ pub struct Settings {
     /// Sound alone is kept too, game or not, for as long as a clip, and what
     /// saves it. Whether with the voice holds for all recorded without pictures.
     pub sounds: bool,
-    pub sound_key: Shortcut,
+    pub sound_key: Option<Shortcut>,
     pub sound_microphone: bool,
 }
 
@@ -46,15 +48,15 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             on: config::CLIPS,
-            key: Shortcut::save_clip(),
-            record_key: Shortcut::record(),
+            key: Some(Shortcut::save_clip()),
+            record_key: Some(Shortcut::record()),
             seconds: config::CLIP_SECONDS,
             megabits: config::CLIP_MEGABITS,
             rate: config::CLIP_RATE,
             sound: config::CLIP_SOUND,
             microphone: config::CLIP_MICROPHONE,
             sounds: config::SOUND_CLIPS,
-            sound_key: Shortcut::save_sound(),
+            sound_key: Some(Shortcut::save_sound()),
             sound_microphone: config::SOUND_MICROPHONE,
         }
     }
@@ -71,13 +73,17 @@ pub(super) struct Clips {
 
 impl Clips {
     /// Off, a key without Mod is the programs'.
-    pub fn takes(&self, code: u32, held: crate::input::bindings::Held) -> bool {
-        self.set.key.is(code, held) && (self.set.on || held.logo)
+    pub fn takes(&self, code: u32, held: Held) -> bool {
+        is(self.set.key, code, held) && (self.set.on || held.logo)
     }
 
     /// The same of the key for sound alone.
-    pub fn takes_for_sound(&self, code: u32, held: crate::input::bindings::Held) -> bool {
-        self.set.sound_key.is(code, held) && (self.set.sounds || held.logo)
+    pub fn takes_for_sound(&self, code: u32, held: Held) -> bool {
+        is(self.set.sound_key, code, held) && (self.set.sounds || held.logo)
+    }
+
+    pub fn records(&self, code: u32, held: Held) -> bool {
+        is(self.set.record_key, code, held)
     }
 
     pub fn tune(&mut self, tune: Tune) {
@@ -95,6 +101,10 @@ impl Clips {
             Tune::SoundMicrophone(on) => self.set.sound_microphone = on,
         }
     }
+}
+
+fn is(key: Option<Shortcut>, code: u32, held: Held) -> bool {
+    key.is_some_and(|key| key.is(code, held))
 }
 
 impl Desktop {

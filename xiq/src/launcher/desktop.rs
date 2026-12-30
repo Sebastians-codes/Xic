@@ -40,6 +40,14 @@ impl App {
         let id = self.id.trim_end_matches(".desktop");
         [id, id.rsplit('.').next().unwrap_or(id), &self.exec_name, &self.name].iter().any(|n| !n.is_empty() && n.eq_ignore_ascii_case(name))
     }
+
+    /// What starts it, one that needs a terminal in that one.
+    pub fn started_in(self, terminal: &[String]) -> Vec<String> {
+        if !self.terminal {
+            return self.argv;
+        }
+        terminal.iter().cloned().chain(["-e".into()]).chain(self.argv).collect()
+    }
 }
 
 /// Data directories in lookup order.

@@ -100,7 +100,7 @@ impl Desktop {
         if self.clips.takes_for_sound(code, held) {
             return Some(Command::SaveSound);
         }
-        if self.clips.set.record_key.is(code, held) {
+        if self.clips.records(code, held) {
             return Some(Command::Record);
         }
         self.shell_keys.takes(code, held).map(Command::Shell)

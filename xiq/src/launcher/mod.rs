@@ -802,14 +802,7 @@ impl Launcher {
             Action::App(a) => {
                 let app = self.apps.get(a)?.clone();
                 self.history.record(&app.id, &q, history::now());
-                if app.terminal {
-                    let mut v = self.terminal.clone();
-                    v.push("-e".into());
-                    v.extend(app.argv);
-                    Effect::Spawn(v)
-                } else {
-                    Effect::Spawn(app.argv)
-                }
+                Effect::Spawn(app.started_in(&self.terminal))
             }
             Action::Power(p) => {
                 let a = &C::POWER[p];

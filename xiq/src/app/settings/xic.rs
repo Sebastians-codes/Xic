@@ -210,7 +210,8 @@ fn row(c: &mut Ctx, v: &View, i: u8, s: &Setting, known: Option<&Known>) {
         }
         Control::Key => {
             let recording = v.recording.as_ref() == Some(&s.name);
-            let (w, text) = (150, if recording { "Press a key\u{2026}" } else { &s.value });
+            let now = if s.value == "none" { "" } else { &s.value };
+            let (w, text) = (150, if recording { "Press a key\u{2026}" } else { now });
             c.field(X1 - w, c.mid(y), w, text, "None", recording, Act::XicKey(i));
             reset(c, X1 - w - 10);
         }

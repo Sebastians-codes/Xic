@@ -29,7 +29,7 @@ impl Desktop {
     pub(super) fn in_use(&self, change: &Change) -> Option<String> {
         let keys = match change {
             Change::Clips(Tune::Key(key) | Tune::RecordKey(key) | Tune::SoundKey(key)) => {
-                std::slice::from_ref(key)
+                key.as_slice()
             }
             Change::ShellKeys(all) => all,
             _ => return None,
@@ -71,6 +71,9 @@ mod tests {
         let settings = ["clip-key", "record-key", "sound-key", "shell-keys"];
         let usual = desktop("none");
         let freed = desktop("Mod+Q=none F9=close");
+        for name in &settings[..3] {
+            assert!(freed.read_setting(name, "none").is_ok(), "{name}");
+        }
         for name in settings {
             let why = usual.read_setting(name, "Mod+Q").unwrap_err();
             assert_eq!(why, "Mod+Q is taken: close", "{name}");

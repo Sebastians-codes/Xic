@@ -176,11 +176,11 @@ the M2 layout spec and the default `config.rs`.
 - The save key writes them to `~/Videos/Clips` as an MP4 named after the game
   and the time, and says so, also while notifications are quiet.
 - Choosing a key for clips in xlip switches them on.
-- `clip-key` is any key that does nothing in xic, as it comes or as the user
-  changed it (Keys of the user's own): one that types needs Mod, Ctrl or Alt
-  with it, one that does not (F9, Insert) can stand alone, and so can those of
-  the number pad (`Num5`), whose signs are on the rest of the keyboard too. The
-  key is not the game's while clips are on.
+- `clip-key` is `none`, or any key that does nothing in xic, as it comes or as
+  the user changed it (Keys of the user's own): one that types needs Mod, Ctrl
+  or Alt with it, one that does not (F9, Insert) can stand alone, and so can
+  those of the number pad (`Num5`), whose signs are on the rest of the keyboard
+  too. The key is not the game's while clips are on.
 - Another window in front, or a locked screen: nothing new is kept, and what
   was can still be saved. The game closed: all is let go of.
 - What plays meanwhile is kept with it, each program's sound on a track of its
@@ -510,8 +510,9 @@ single one, and its title over it. A minimized window's own icon has that one.
 ## Keybindings (Mod = Super)
 
 As xic comes: `binds` changes them (Keys of the user's own). `shortcuts.txt`
-has them in a few plain words, for the page of them in xiq's settings; a test
-holds it against what the keys do.
+has them in a few plain words, each with the name of what it does, and
+`actions.txt` has all those names in words, for the page in xiq's settings where
+they are changed; tests hold both against what the keys do.
 
 | Keys | Action |
 |---|---|

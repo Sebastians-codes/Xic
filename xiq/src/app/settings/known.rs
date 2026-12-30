@@ -125,7 +125,7 @@ const GROUPS: [Group; 14] = [
 /// Those that other places see to: the bar the workspaces' windows, other pages the night light, the screens, the languages of
 /// the keyboard, and Settings → Theme with the one border, whose colours turn as xiq's do; the
 /// soundboard has its keys itself.
-const ELSEWHERE: [&str; 14] = ["shell-keys", "workspace-windows", "night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "modes", "primary", "workspaces", "free-workspaces", "keyboard-layouts"];
+const ELSEWHERE: [&str; 15] = ["binds", "shell-keys", "workspace-windows", "night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "modes", "primary", "workspaces", "free-workspaces", "keyboard-layouts"];
 
 fn elsewhere(name: &str) -> bool {
     ELSEWHERE.contains(&name) || theme::owns(name)

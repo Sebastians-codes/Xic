@@ -411,13 +411,11 @@ impl Desktop {
         {
             self.picking.modifiers = [depressed, latched, locked, group];
         }
-        let own = matches!(event, Event::Key { code, .. } if self.clips.set.record_key.is(code, self.held));
+        let own = matches!(event, Event::Key { code, .. } if self.clips.records(code, self.held));
         if !own && let Some(taken) = self.choose(event) {
             return taken;
         }
         let focused = self.focused_number();
-        let key = self.clips.set.record_key;
-        let held = self.held;
         let Some(open) = &mut self.picking.open else {
             return false;
         };
@@ -425,7 +423,7 @@ impl Desktop {
             Event::Key {
                 code,
                 pressed: true,
-            } if key.is(code, held) => {
+            } if own => {
                 self.swallow(code);
                 Answer::Leave
             }

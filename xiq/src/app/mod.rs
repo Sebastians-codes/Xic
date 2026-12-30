@@ -279,6 +279,8 @@ pub struct AppState {
     /// The clips of games.
     pub xlip: xlip::Xlip,
     pub xsboard: xsboard::Xsboard,
+    /// What the user has keys start.
+    commands: crate::services::commands::Commands,
     /// The pointer button pressed last, as the compositor numbers it.
     pub press_serial: u32,
     /// The surface of ours that has the keyboard, by its id.
@@ -326,6 +328,8 @@ pub struct AppState {
     settings_screens: settings::screens::State,
     /// The folder of the wallpapers, and the one looked for.
     settings_walls: settings::walls::State,
+    /// The Shortcuts page's: which is being changed, and to what.
+    settings_shortcuts: settings::shortcuts::State,
     /// The Keyboard page's: the languages there are, and the one looked for.
     settings_keyboard: settings::keyboard::State,
     /// A screen's size and rate that somebody has yet to say they can see.
@@ -425,6 +429,7 @@ impl AppState {
             wall_loader: crate::services::wallpaper::Loader::spawn(),
             xlip: xlip::Xlip::load(),
             xsboard: xsboard::Xsboard::load(),
+            commands: crate::services::commands::Commands::load(),
             ..Default::default()
         }
     }

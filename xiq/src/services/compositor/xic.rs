@@ -14,11 +14,11 @@ use std::time::{Duration, Instant};
 
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 
-use super::{Backend, BarPart, BarPiece, BarTitle, Cards, CompState, ScreenMode, SessionAct, Setting, Theme, WinAction};
+use super::{Backend, Caught, BarPart, BarPiece, BarTitle, Cards, CompState, ScreenMode, SessionAct, Setting, Theme, WinAction};
 use crate::app::AppState;
-use protocol::xic_shell_v1::{self, Event, TitlebarPart, XicShellV1};
+use protocol::xic_shell_v1::{self, CaughtOutcome, Event, TitlebarPart, XicShellV1};
 use saved::Saved;
 
 mod model;
@@ -50,12 +50,15 @@ pub const GLOBAL: &str = "xic_shell_v1";
 /// 6 on where Alt+Tab's titles go, from 8 on where floating windows lie, from
 /// 14 on what sizes and rates each output offers, and from 15 on which windows
 /// are minimized or have titlebars; it then draws windows small where it is told
-/// to. From 16 on it takes the pointer along to a window.
+/// to. From 16 on it takes the pointer along to a window, and from 17 on the
+/// user's keys can be other ones.
 const VERSION: u32 = 17;
 /// It can be asked to go to a window with the pointer.
 const GO_TO_SINCE: u32 = 16;
 /// xic can be asked to record.
 const RECORD_SINCE: u32 = 10;
+/// It can be asked for the next key.
+const CATCH_SINCE: u32 = 17;
 const CARDS_SINCE: u32 = 6;
 const TITLEBARS_SINCE: u32 = 15;
 /// It draws windows small on a surface of ours.
@@ -388,6 +391,12 @@ impl Backend for Xic {
         }
     }
 
+    fn catch_key(&self, on: bool) {
+        if self.shell.version() >= CATCH_SINCE {
+            self.shell.catch_key(on as u32);
+        }
+    }
+
     fn keeps(&self, name: &str) -> bool {
         self.saved.has(name)
     }
@@ -462,6 +471,15 @@ impl Backend for Xic {
     }
 }
 
+fn caught(outcome: WEnum<CaughtOutcome>) -> Caught {
+    match outcome {
+        WEnum::Value(CaughtOutcome::Fits) => Caught::Fits,
+        WEnum::Value(CaughtOutcome::Types) => Caught::Types,
+        WEnum::Value(CaughtOutcome::Nameless) => Caught::Nameless,
+        _ => Caught::GivenUp,
+    }
+}
+
 impl Dispatch<XicShellV1, Link> for AppState {
     fn event(
         state: &mut Self,
@@ -471,10 +489,12 @@ impl Dispatch<XicShellV1, Link> for AppState {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        // No part of the state: it is to be heard at once.
-        if let Event::Key { key } = event {
-            return state.xsboard_pressed(&key);
-        }
+        // These are no part of the state: they are to be heard at once.
+        let event = match event {
+            Event::Key { key } => return state.shell_key(&key),
+            Event::Caught { key, does, outcome } => return state.key_caught(&key, &does, caught(outcome)),
+            event => event,
+        };
         if link.hear(event) {
             state.on_backend_readable();
         }

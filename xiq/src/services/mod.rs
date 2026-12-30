@@ -15,6 +15,7 @@
 
 pub mod arrival;
 pub mod capture;
+pub mod commands;
 pub mod compositor;
 pub mod eq;
 pub mod mpris;

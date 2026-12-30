@@ -314,11 +314,31 @@ on the Advanced page under xic's name, so a newer xic loses nothing. The control
 comes from the shape that xic tells.
 
 The Shortcuts page (`settings/shortcuts.rs`) has every key there is, in two
-columns of small cards that it draws itself. `?` goes there and back, as does the
-button beside the cross. The list is xic's (`../xic/shortcuts.txt`), held against
-xic's keys by a test there; the keys that the user chose are said as xic tells
-them, one whose purpose is switched off is not there, and the soundboard's keys
-come from it. On niri `?` shows its own page of binds.
+columns of small cards that it draws itself, and is where they are changed. `?`
+goes there and back, as does the button beside the cross. On niri `?` shows its
+own page of binds.
+
+- What xic's keys do as it comes is xic's list (`../xic/shortcuts.txt`, read in
+  `shortcuts/list.rs`), and what a key can do its other one
+  (`../xic/actions.txt`). Tests there hold both against its keys, so what has a
+  key is reckoned here (`shortcuts/keys.rs`, pure): xic's binds with the user's
+  changes, the settings that say a key, the soundboard's sounds and the user's
+  commands. A key is of one of them.
+- Only what is different is kept, as xic's setting `binds` in `xic.json`; it is
+  sent before the settings that say a key, as those are refused one that does
+  something. What moves leaves its old key to the programs, and comes back to it
+  by itself if the new one is taken while the old one is free.
+- The next key is told by xic (`Backend::catch_key`): what does something already
+  would never come as a key of the keyboard. A row of two keys asks for one after
+  the other; one of ten digits changes by what is held with any of them.
+- A key that is something else's is asked about: they swap, or that one has none.
+  What lost its key is said at the top, and its row says "No key".
+- What the user has keys start is in `commands.json` (`services/commands.rs`), an
+  app by its desktop id. xic is told only `Mod+B=shell` and says when that is
+  pressed (`AppState::shell_key`); it never hears what is started.
+- With an xic from before `binds` the page shows the keys and changes none.
+
+`xic/scripts/shortcuts.sh` goes through it nested, by real keys.
 
 The Keyboard page (`settings/keyboard.rs`) has xic's `keyboard-layouts` as a
 list of languages by the names people know, from xkeyboard-config's `evdev.lst`,
