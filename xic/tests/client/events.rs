@@ -6,7 +6,7 @@ use wire::codec::Args;
 use wire::proto::ext_background_effect_manager_v1 as effects;
 use wire::proto::{
     Iface, wl_buffer, wl_callback, wl_display, wl_keyboard, wl_output, wl_registry, wl_seat,
-    wl_shm, wl_surface, xdg_popup, xdg_surface, xdg_toplevel, xdg_wm_base,
+    wl_shm, wl_surface, xdg_popup, xic_press_drag_v1, xdg_surface, xdg_toplevel, xdg_wm_base,
     zwp_linux_buffer_params_v1, zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_v1, zxdg_output_v1,
     zxdg_toplevel_decoration_v1,
 };
@@ -78,6 +78,10 @@ pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) ->
         Iface::ExtImageCopyCaptureSessionV1
         | Iface::ExtImageCopyCaptureFrameV1
         | Iface::XicPickV1 => super::capture::parse(iface, object, opcode, args),
+        Iface::XicPressDragV1 => Some(match xic_press_drag_v1::Event::parse(opcode, args).unwrap() {
+            xic_press_drag_v1::Event::Started => Seen::DragStarted,
+            xic_press_drag_v1::Event::Refused => Seen::DragRefused,
+        }),
         Iface::ZwpPointerGestureSwipeV1 | Iface::ZwpPointerGesturePinchV1 => {
             super::gestures::parse(iface, object, opcode, args)
         }
@@ -194,7 +198,7 @@ fn dmabuf(iface: Iface, opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
     if iface == Iface::ZwpLinuxBufferParamsV1 {
         return Some(match Params::parse(opcode, args).unwrap() {
             Params::Created { buffer } => Seen::Made(buffer),
-            Params::Failed => Seen::Refused,
+            Params::Failed => Seen::DragRefused,
         });
     }
     match Global::parse(opcode, args).unwrap() {

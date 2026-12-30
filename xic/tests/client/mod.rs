@@ -49,6 +49,9 @@ pub const LIMIT: Duration = Duration::from_secs(2);
 /// An event the client received.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Seen {
+    /// The answers to `xic_press_drag_v1.start_drag`.
+    DragStarted,
+    DragRefused,
     /// The background effects that can be had, as a bit set.
     Effects(u32),
     Global {

@@ -224,13 +224,6 @@ impl Server {
         }
     }
 
-    /// Takes another process for xic's own: tests' clients connect from the
-    /// one that runs the server.
-    #[doc(hidden)]
-    pub fn be_process(&mut self, process: u32) {
-        self.shared.process = process;
-    }
-
     pub fn add(&mut self, conn: Conn, trust: Trust) -> ClientId {
         self.connected += 1;
         self.clients

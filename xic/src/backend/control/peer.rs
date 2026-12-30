@@ -132,6 +132,64 @@ mod tests {
     use std::os::fd::AsFd;
     use std::os::unix::net::UnixStream;
 
+    use std::os::unix::net::UnixListener;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Child, Command};
+
+    /// The far end of a connection `run` made before it became what it is, so
+    /// that the kernel names it as the peer.
+    fn connected(mut run: Command, at: &str) -> (UnixStream, Child) {
+        let dir = std::env::temp_dir().join(format!("xic-peer-{}-{at}", std::process::id()));
+        let _ = std::fs::remove_file(&dir);
+        let listener = UnixListener::bind(&dir).unwrap();
+        let path = dir.clone();
+        // SAFETY: the test's child only connects a socket before it execs.
+        unsafe {
+            run.pre_exec(move || UnixStream::connect(&path).map(std::mem::forget));
+        }
+        let child = run.spawn().unwrap();
+        let socket = listener.accept().unwrap().0;
+        std::fs::remove_file(&dir).unwrap();
+        (socket, child)
+    }
+
+    fn sleeper(at: &str) -> (UnixStream, Child) {
+        let mut run = Command::new("sleep");
+        run.arg("5");
+        connected(run, at)
+    }
+
+    fn descends(asker: &UnixStream, owner: &UnixStream, xic: u32) -> bool {
+        super::descends(asker.as_fd(), owner.as_fd(), xic)
+    }
+
+    #[test]
+    fn accepts_a_process_the_windows_own_started() {
+        let (own, _other) = UnixStream::pair().unwrap();
+        let (child, mut running) = sleeper("child");
+        assert!(descends(&child, &own, 1));
+        assert!(descends(&child, &child, 1));
+        running.kill().unwrap();
+        running.wait().unwrap();
+    }
+
+    #[test]
+    fn rejects_a_process_the_window_did_not_start_and_xics_own() {
+        let (own, _other) = UnixStream::pair().unwrap();
+        let (child, mut running) = sleeper("parent");
+        assert!(!descends(&own, &child, 1));
+        assert!(!descends(&child, &own, std::process::id()));
+        running.kill().unwrap();
+        running.wait().unwrap();
+    }
+
+    #[test]
+    fn rejects_once_the_process_that_connected_has_ended() {
+        let (gone, mut child) = connected(Command::new("true"), "gone");
+        child.wait().unwrap();
+        assert!(!descends(&gone, &gone, 1));
+    }
+
     #[test]
     fn accepts_a_number_given_to_a_process_as_it_was_started() {
         let given = |all: &[u8]| super::number_in(all, "MARK");
