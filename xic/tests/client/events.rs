@@ -80,8 +80,8 @@ pub fn parse(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) ->
         | Iface::XicPickV1 => super::capture::parse(iface, object, opcode, args),
         Iface::XicPressDragV1 => Some(
             match xic_press_drag_v1::Event::parse(opcode, args).unwrap() {
-                xic_press_drag_v1::Event::Started => Seen::DragStarted,
-                xic_press_drag_v1::Event::Refused => Seen::DragRefused,
+                xic_press_drag_v1::Event::Started => Seen::PressDragAnswered(true),
+                xic_press_drag_v1::Event::Refused => Seen::PressDragAnswered(false),
             },
         ),
         Iface::ZwpPointerGestureSwipeV1 | Iface::ZwpPointerGesturePinchV1 => {
@@ -200,7 +200,7 @@ fn dmabuf(iface: Iface, opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
     if iface == Iface::ZwpLinuxBufferParamsV1 {
         return Some(match Params::parse(opcode, args).unwrap() {
             Params::Created { buffer } => Seen::Made(buffer),
-            Params::Failed => Seen::DragRefused,
+            Params::Failed => Seen::PressDragAnswered(false),
         });
     }
     match Global::parse(opcode, args).unwrap() {

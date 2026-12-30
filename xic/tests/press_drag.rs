@@ -75,8 +75,7 @@ fn answered(mut s: Scenario) -> Vec<bool> {
             .seen
             .iter()
             .filter_map(|e| match e {
-                Seen::DragStarted => Some(true),
-                Seen::DragRefused => Some(false),
+                Seen::PressDragAnswered(started) => Some(*started),
                 _ => None,
             })
             .collect();

@@ -1,6 +1,5 @@
-//! A scripted test client on the generated code, and the Scenario DSL. The
-//! server runs in the same thread: nothing sleeps, and a wait that cannot be
-//! satisfied fails as soon as both sides are quiet.
+//! A scripted test client and the Scenario DSL. The server runs in the same
+//! thread: nothing sleeps, and a wait that cannot be met fails once all is quiet.
 #![allow(dead_code, unused_imports)] // each test crate uses its own part
 
 mod capture;
@@ -49,9 +48,7 @@ pub const LIMIT: Duration = Duration::from_secs(2);
 /// An event the client received.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Seen {
-    /// The answers to `xic_press_drag_v1.start_drag`.
-    DragStarted,
-    DragRefused,
+    PressDragAnswered(bool),
     /// The background effects that can be had, as a bit set.
     Effects(u32),
     Global {
