@@ -6,7 +6,9 @@
 //! result count (eased), up to so many rows, but for the last two; content
 //! sits at its final position and is revealed by the moving edge. Until
 //! something is typed the apps can be a grid of icons or of tiles, or not show
-//! at all.
+//! at all. The pinned ones are on a shelf between the field and the others,
+//! which stays as those are searched and scrolled, and the icons to lock and to
+//! end the session can be at the bottom.
 //!
 //! Over the QML version: the characters your query matched are drawn in the
 //! accent colour, there's a real text cursor, and a long query scrolls to
@@ -15,6 +17,7 @@
 use super::{Launcher, Mode, Row};
 use crate::app::stand::{Apps, Panels, Place, Stand, Which};
 use crate::app::Hit;
+use crate::bar::syspanel;
 use crate::config as N;
 use crate::model::Target;
 use crate::ui::render::fb::{Buf, Rect};
@@ -31,6 +34,14 @@ pub const ICON: u32 = 22;
 const CELL: (u32, u32) = (116, 104);
 const LARGE_CELL: (u32, u32) = (152, 140);
 const TILE: (u32, u32) = (264, 60);
+/// A pinned app on the shelf, and its icon, where the others are no icons.
+const PINNED: (u32, u32) = (96, 78);
+const PINNED_ICON: u32 = 32;
+/// Around the shelf's lines, and above it.
+const EDGE: u32 = 4;
+const ABOVE: u32 = 10;
+/// The power icons with what is above them.
+const FOOT: u32 = syspanel::POWER_H + 8;
 /// How many lines of icons are seen where it is as high as what is in it.
 const LINES: u32 = 4;
 /// How wide the card in the middle is as a list, and the column at a side.
@@ -58,10 +69,31 @@ pub struct Geom {
     icon: u32,
     /// It is as high as that whatever is in it.
     tall: bool,
+    shelf: Shelf,
+    /// The power icons are at its bottom.
+    power: bool,
+}
+
+/// The shelf of the pinned apps: how many there are in a line and how many
+/// lines, none without any.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shelf {
+    across: u32,
+    lines: u32,
+    cell: (u32, u32),
+    icon: u32,
+}
+
+impl Shelf {
+    /// How high it is with so many lines, and what is above it.
+    fn high(&self, lines: u32) -> u32 {
+        if lines == 0 { 0 } else { ABOVE + lines * self.cell.1 + 2 * EDGE }
+    }
 }
 
 impl Geom {
-    pub fn for_screen((sw, sh): (u32, u32), chosen: &Panels) -> Self {
+    /// With so many apps pinned.
+    pub fn for_screen((sw, sh): (u32, u32), chosen: &Panels, pinned: usize) -> Self {
         let (spot, apps) = (chosen.spot(Which::Launcher), chosen.apps);
         let (place, full) = (spot.place, spot.place == Place::Full);
         let (cell, icon) = match apps {
@@ -89,19 +121,37 @@ impl Geom {
         let col = if full { of(8, 4, CARD_W).min(col) } else { col };
         let top = if full { sh / 9 } else { PAD_V };
         let tall = full || place.aside();
-        let (head, most) = (top + UNDER + PAD_V, place.tall(sh));
+        let foot = if chosen.power { FOOT } else { 0 };
+        let (head, most) = (top + UNDER + PAD_V + foot, place.tall(sh));
+        // (At most half of the room is the shelf's. Where the apps do not show
+        // it does not either.)
+        let (board, small) = if apps == Apps::Icons { (cell, icon) } else { (PINNED, PINNED_ICON) };
+        let across = (col / board.0).max(1);
+        let half = (most.saturating_sub(head) / 2 / board.1).max(1);
+        let lines = if apps == Apps::Search { 0 } else { (pinned as u32).div_ceil(across).min(half) };
+        let shelf = Shelf { across, lines, cell: board, icon: small };
+        let head = head + shelf.high(lines);
         let lines = match apps {
             Apps::Icons => LINES * cell.1,
             _ => chosen.rows as u32 * ROW_H,
         };
         // (What is typed is found in a list, which may be the higher one.)
         let h = if tall { most } else { (head + lines.max(chosen.rows as u32 * ROW_H)).min(most) };
-        Self { stand: Stand::new(spot, w, h), apps, top, col, cell, icon, tall }
+        Self { stand: Stand::new(spot, w, h), apps, top, col, cell, icon, tall, shelf, power: chosen.power }
     }
 
     /// What is below everything above the results.
     fn room(&self) -> u32 {
-        self.stand.h.saturating_sub(self.top + UNDER + PAD_V)
+        self.stand.h.saturating_sub(self.top + UNDER + PAD_V + self.shelf.high(self.shelf.lines) + self.foot())
+    }
+
+    fn foot(&self) -> u32 {
+        if self.power { FOOT } else { 0 }
+    }
+
+    /// How high the shelf is with what `l` has on it.
+    fn shelf_h(&self, l: &Launcher) -> u32 {
+        self.shelf.high((l.shelf as u32).div_ceil(self.shelf.across))
     }
 
     /// Tells the launcher how much it can show there.
@@ -112,29 +162,31 @@ impl Geom {
         let grid = ((self.col / self.cell.0).max(1) as usize, lines.max(1) as usize);
         l.grid = matches!(self.apps, Apps::Icons | Apps::Tiles).then_some(grid);
         l.bare = self.apps == Apps::Search;
+        l.board = (self.shelf.across as usize, self.shelf.lines as usize);
     }
 
-    /// How large the icons are of what `l` shows.
+    /// How large the largest icons are of what `l` shows.
     pub fn icon(&self, l: &Launcher) -> u32 {
-        if l.in_grid() { self.icon } else { ICON }
+        let shelf = if l.shelf > 0 { self.shelf.icon } else { 0 };
+        shelf.max(if l.in_grid() { self.icon } else { ICON })
     }
 
     /// How high it is with what `l` has found (it hugs the list).
     pub fn body_h(&self, l: &Launcher) -> f32 {
         if l.is_bare() && self.stand.spot.place != Place::Full {
-            return (self.top + SEARCH_H + PAD_V) as f32;
+            return (self.top + SEARCH_H + PAD_V + self.foot()) as f32;
         }
         if self.tall {
             return self.stand.h as f32;
         }
         let (across, down) = l.fits();
-        let lines = l.rows.len().div_ceil(across).min(down) as u32;
-        (self.top + UNDER + lines * if l.in_grid() { self.cell.1 } else { ROW_H } + PAD_V) as f32
+        let lines = l.below().div_ceil(across).min(down) as u32;
+        (self.top + UNDER + self.shelf_h(l) + lines * if l.in_grid() { self.cell.1 } else { ROW_H } + PAD_V + self.foot()) as f32
     }
 }
 
-/// From the top of the search field to the results: the field and the mode's
-/// name.
+/// From the top of the search field to the results, without the shelf: the
+/// field and the mode's name.
 const UNDER: u32 = SEARCH_H + GAP + MODE_H + GAP;
 
 /// Animated values the panel is drawn with.
@@ -238,12 +290,14 @@ pub fn items(
     if l.is_bare() {
         return (out, hits);
     }
+    shelf(&mut out, &mut hits, g, Rect::new(cx, field.bottom() + ABOVE, cw, 0), l, a.sel, fonts, &mut icon);
+    let above = field.bottom() + g.shelf_h(l);
     // Mode label (reserved row so the list never shifts).
     let label = l.mode_label();
     if !label.is_empty() {
         let color = if l.mode == Mode::Power { N::quiet_ink(N::ERROR) } else { N::dim() };
         out.push(Item::Text {
-            rect: Rect::new(cx + 4, field.bottom() + GAP, cw, MODE_H),
+            rect: Rect::new(cx + 4, above + GAP, cw, MODE_H),
             text: label.to_uppercase(),
             color,
             size: SUB_SIZE,
@@ -257,16 +311,17 @@ pub fn items(
     }
 
     // Result rows.
-    let list_top = field.bottom() + GAP + MODE_H + GAP;
+    let list_top = above + GAP + MODE_H + GAP;
     if l.in_grid() {
         grid(&mut out, &mut hits, g, Rect::new(cx, list_top, cw, 0), l, a.sel, fonts, icon);
         return (out, hits);
     }
     let (_, down) = l.fits();
-    let visible = l.rows.iter().enumerate().skip(l.scroll).take(down);
+    let first = l.shelf + l.scroll;
+    let visible = l.rows.iter().enumerate().skip(first).take(down);
     // Selection highlight, eased between rows; clamped to the visible list.
-    if !l.rows.is_empty() {
-        let s = (a.sel - l.scroll as f32).clamp(0.0, (down - 1) as f32);
+    if l.below() > 0 && !l.on_shelf() {
+        let s = (a.sel - first as f32).clamp(0.0, (down - 1) as f32);
         let y = list_top as f32 + s * ROW_H as f32;
         out.push(Item::Panel {
             rect: Rect::new(cx, y.round() as u32, cw, ROW_H),
@@ -307,30 +362,77 @@ fn picture(out: &mut Vec<Item>, row: &Row, at: Rect, icon: &mut impl FnMut(&str)
     }
 }
 
+/// The selected cell of a line lit. Along its line (`from` is its first) the
+/// light glides; to another one it goes at once.
+fn lit(out: &mut Vec<Item>, l: &Launcher, at: Rect, (from, across): (usize, usize), glide: f32) {
+    let near = glide.clamp(from as f32, (from + across - 1) as f32);
+    let x = at.x as f32 + (near - l.sel as f32) * at.w as f32;
+    out.push(Item::Panel {
+        rect: Rect::new(x.round() as u32 + 4, at.y + 2, at.w - 8, at.h - 4),
+        style: Style::default().bg(N::sel_tint()).radius(14.0),
+        tag: None,
+    });
+}
+
+/// An app in `r`: its icon, `size` large, over its name.
+fn iconed(out: &mut Vec<Item>, row: &Row, r: Rect, size: u32, fonts: &FontSet, icon: &mut impl FnMut(&str) -> Option<crate::launcher::icons::Pixels>) {
+    let top = (r.h - size - 26) / 2;
+    picture(out, row, Rect::new(r.x + (r.w - size) / 2, r.y + top, size, size), icon);
+    let name = fonts.elide(Family::Sans, &row.title, GRID_TEXT, r.w - 20);
+    out.push(text(Rect::new(r.x + 10, r.y + top + size + 8, r.w - 20, 18), name, N::fg(), GRID_TEXT, HAlign::Center));
+}
+
+/// The pinned apps, from the top of `area` on, on a ground of their own.
+#[allow(clippy::too_many_arguments)]
+fn shelf(out: &mut Vec<Item>, hits: &mut Vec<Hit>, g: &Geom, area: Rect, l: &Launcher, glide: f32, fonts: &FontSet, icon: &mut impl FnMut(&str) -> Option<crate::launcher::icons::Pixels>) {
+    if l.shelf == 0 {
+        return;
+    }
+    let (across, h) = (g.shelf.across as usize, g.shelf.cell.1);
+    let w = area.w / g.shelf.across;
+    let ground = Rect::new(area.x, area.y, area.w, g.shelf_h(l) - ABOVE);
+    out.push(Item::Panel { rect: ground, style: Style::default().bg(N::field_tint()).radius(14.0), tag: None });
+    let cell = |i: usize| Rect::new(area.x + (i % across) as u32 * w, area.y + EDGE + (i / across) as u32 * h, w, h);
+    if l.on_shelf() {
+        lit(out, l, cell(l.sel), (l.sel - l.sel % across, across), glide);
+    }
+    for (i, row) in l.rows[..l.shelf].iter().enumerate() {
+        let r = cell(i);
+        hits.push(Hit { area: r, track: r, target: Target::LauncherRow(i as u16) });
+        iconed(out, row, r, g.shelf.icon, fonts, icon);
+    }
+}
+
+/// The icons to lock and to end the session at the bottom left, if they were
+/// chosen, where they are once it is as high as it gets with what it has.
+pub fn power(g: &Geom, l: &Launcher, a: &Anim, fonts: &FontSet, hover: Option<Target>, sure: Option<u8>) -> (Vec<Item>, Vec<Hit>) {
+    let seen = a.seen(g);
+    if !g.power || seen.w == 0 || seen.h == 0 {
+        return Default::default();
+    }
+    let body = g.stand.seen(a.body_h.round() as u32, 1.0);
+    let bottom = body.y + g.body_h(l) as u32 - PAD_V;
+    let room = Rect::new(body.x + (body.w - g.col) / 2 + 10, bottom - syspanel::POWER_H, g.col - 20, syspanel::POWER_H);
+    syspanel::power_icons(room, hover, sure, fonts)
+}
+
 /// The apps as a grid in `area`, from its top on: each its icon over its name,
 /// or a tile with both and what it is. `glide` is where the selection is on its
 /// way to.
 #[allow(clippy::too_many_arguments)]
 fn grid(out: &mut Vec<Item>, hits: &mut Vec<Hit>, g: &Geom, area: Rect, l: &Launcher, glide: f32, fonts: &FontSet, mut icon: impl FnMut(&str) -> Option<crate::launcher::icons::Pixels>) {
     let (across, _) = l.fits();
+    let first = l.shelf + l.scroll;
     // (What is left over is shared by the cells.)
     let (w, h) = (area.w / across as u32, g.cell.1);
     let cell = |i: usize| {
-        let k = i.saturating_sub(l.scroll);
+        let k = i.saturating_sub(first);
         Rect::new(area.x + (k % across) as u32 * w, area.y + (k / across) as u32 * h, w, h)
     };
-    if !l.rows.is_empty() {
-        // Along its line it glides; to another one it goes at once.
-        let near = glide.clamp((l.sel - l.sel % across) as f32, (l.sel - l.sel % across + across - 1) as f32);
-        let to = cell(l.sel);
-        let x = to.x as f32 + (near - l.sel as f32) * w as f32;
-        out.push(Item::Panel {
-            rect: Rect::new(x.round() as u32 + 4, to.y + 2, w - 8, h - 4),
-            style: Style::default().bg(N::sel_tint()).radius(14.0),
-            tag: None,
-        });
+    if l.below() > 0 && !l.on_shelf() {
+        lit(out, l, cell(l.sel), (l.sel - (l.sel - l.shelf) % across, across), glide);
     }
-    for (i, row) in l.rows.iter().enumerate().skip(l.scroll).take(l.shown()) {
+    for (i, row) in l.rows.iter().enumerate().skip(first).take(l.shown()) {
         let r = cell(i);
         hits.push(Hit { area: r, track: r, target: Target::LauncherRow(i as u16) });
         if g.apps == Apps::Tiles {
@@ -346,10 +448,7 @@ fn grid(out: &mut Vec<Item>, hits: &mut Vec<Hit>, g: &Geom, area: Rect, l: &Laun
             }
             continue;
         }
-        let top = (r.h - g.icon - 26) / 2;
-        picture(out, row, Rect::new(r.x + (r.w - g.icon) / 2, r.y + top, g.icon, g.icon), &mut icon);
-        let name = fonts.elide(Family::Sans, &row.title, GRID_TEXT, r.w - 20);
-        out.push(text(Rect::new(r.x + 10, r.y + top + g.icon + 8, r.w - 20, 18), name, N::fg(), GRID_TEXT, HAlign::Center));
+        iconed(out, row, r, g.icon, fonts, &mut icon);
     }
 }
 
@@ -394,7 +493,7 @@ mod tests {
 
     #[test]
     fn geometry_matches_the_bar_and_hugs_results() {
-        let g = Geom::for_screen(SCREEN, &chosen(Place::Bottom, Apps::List, Panels::default().rows));
+        let g = Geom::for_screen(SCREEN, &chosen(Place::Bottom, Apps::List, Panels::default().rows), 0);
         assert_eq!((g.stand.w, g.stand.h), (1050, 14 * 2 + 40 + 6 + 18 + 6 + 12 * 36));
         let h = |n: usize| g.body_h(&launcher(n));
         assert!(h(3) < h(12) && h(40) == h(12), "grows with results, capped");
@@ -403,7 +502,7 @@ mod tests {
 
     #[test]
     fn a_bare_field_is_all_there_is_until_something_is_typed() {
-        let g = Geom::for_screen(SCREEN, &chosen(Place::Middle, Apps::Search, 8));
+        let g = Geom::for_screen(SCREEN, &chosen(Place::Middle, Apps::Search, 8), 0);
         let mut l = launcher(30);
         g.fit(&mut l);
         let draw = |l: &Launcher| items(&g, l, &Anim { ext: 1.0, body_h: g.body_h(l), sel: 0.0 }, &fonts(), |_| None).1.len();
@@ -420,28 +519,53 @@ mod tests {
         for screen in [(1024, 640), (1280, 720), SCREEN, (2560, 1440)] {
             for place in Place::ALL {
                 for (apps, rows, n) in [(Apps::List, 6, 40), (Apps::List, 12, 3), (Apps::Icons, 8, 60), (Apps::Icons, 8, 2), (Apps::Tiles, 12, 0), (Apps::Tiles, 12, 60), (Apps::Search, 12, 60)] {
-                    let g = Geom::for_screen(screen, &chosen(place, apps, rows));
-                    assert!(g.stand.w <= screen.0 && g.stand.h <= screen.1, "{screen:?} {place:?} {apps:?}");
-                    let mut l = launcher(n);
-                    g.fit(&mut l);
-                    let a = Anim { ext: 1.0, body_h: g.body_h(&l), sel: 0.0 };
-                    assert!(a.body_h <= g.stand.h as f32, "{screen:?} {place:?} {apps:?}");
-                    let (_, hits) = items(&g, &l, &a, &f, |_| None);
-                    assert_eq!(hits.len(), if l.is_bare() { 0 } else { n.min(l.shown()) });
-                    let body = a.seen(&g);
-                    for (i, h) in hits.iter().enumerate() {
-                        assert_eq!(Rect::intersect(h.area, body), h.area, "{screen:?} {place:?} {apps:?}");
-                        assert!(hits[..i].iter().all(|o| Rect::intersect(o.area, h.area).w == 0 || Rect::intersect(o.area, h.area).h == 0));
+                    for (pinned, power) in [(0, false), (0, true), (1, false), (5, true), (40, true)] {
+                        let case = format!("{screen:?} {place:?} {apps:?} {rows} {n} {pinned} {power}");
+                        let g = Geom::for_screen(screen, &Panels { power, ..chosen(place, apps, rows) }, pinned);
+                        assert!(g.stand.w <= screen.0 && g.stand.h <= screen.1, "{case}");
+                        let mut l = launcher(n + pinned);
+                        g.fit(&mut l);
+                        l.shelf = pinned.min(l.board.0 * l.board.1);
+                        assert_eq!(l.shelf == 0, pinned == 0 || apps == Apps::Search, "{case}");
+                        let a = Anim { ext: 1.0, body_h: g.body_h(&l), sel: 0.0 };
+                        assert!(a.body_h <= g.stand.h as f32, "{case}");
+                        let (_, mut hits) = items(&g, &l, &a, &f, |_| None);
+                        assert_eq!(hits.len(), if l.is_bare() { 0 } else { l.shelf + l.below().min(l.shown()) }, "{case}");
+                        let (_, icons) = super::power(&g, &l, &a, &f, None, None);
+                        assert_eq!(icons.len(), if power { N::POWER_ICONS.len() } else { 0 });
+                        hits.extend(icons);
+                        let body = a.seen(&g);
+                        for (i, h) in hits.iter().enumerate() {
+                            assert_eq!(Rect::intersect(h.area, body), h.area, "{case}");
+                            assert!(hits[..i].iter().all(|o| Rect::intersect(o.area, h.area).w == 0 || Rect::intersect(o.area, h.area).h == 0), "{case}");
+                        }
                     }
                 }
             }
         }
     }
 
+    /// The first pinned app makes room for its shelf, and takes none of the
+    /// others'.
+    #[test]
+    fn the_shelf_and_the_power_icons_come_to_what_was_there() {
+        let high = |power, pinned| {
+            let g = Geom::for_screen(SCREEN, &Panels { power, ..Default::default() }, pinned);
+            let mut l = launcher(40 + pinned);
+            g.fit(&mut l);
+            l.shelf = pinned;
+            assert_eq!(l.fits(), (1, Panels::default().rows));
+            g.body_h(&l) as u32
+        };
+        let bare = high(false, 0);
+        assert_eq!((high(false, 1) - bare, high(true, 0) - bare), (ABOVE + PINNED.1 + 2 * EDGE, FOOT));
+        assert_eq!(high(true, 7) - bare, ABOVE + 2 * PINNED.1 + 2 * EDGE + FOOT);
+    }
+
     #[test]
     fn rows_become_hit_targets_and_scroll() {
         let f = fonts();
-        let g = Geom::for_screen(SCREEN, &Panels::default());
+        let g = Geom::for_screen(SCREEN, &Panels::default(), 0);
         let mut l = launcher(30);
         let a = Anim { ext: 1.0, body_h: g.body_h(&l), sel: 0.0 };
         let (_, hits) = items(&g, &l, &a, &f, |_| None);
@@ -456,7 +580,7 @@ mod tests {
     #[test]
     fn everything_of_xiqs_own_has_an_icon_of_its_own() {
         let f = fonts();
-        let g = Geom::for_screen(SCREEN, &Panels::default());
+        let g = Geom::for_screen(SCREEN, &Panels::default(), 0);
         let mut l = launcher(0);
         for actions in [(0..N::ACTIONS.len()).map(Action::Xiq).collect::<Vec<_>>(), (0..N::POWER.len()).map(Action::Power).collect()] {
             let count = actions.len();
@@ -492,9 +616,9 @@ mod tests {
         fb.view().fill(0xFF_50_60_70);
         for (row, place) in Place::ALL.into_iter().enumerate() {
             for (column, apps) in looks.into_iter().enumerate() {
-                let mut p = chosen(place, apps, 10);
+                let mut p = Panels { power: true, ..chosen(place, apps, 10) };
                 p.spots[Which::Launcher as usize].off = column % 2 == 1;
-                let g = Geom::for_screen((w, h), &p);
+                let g = Geom::for_screen((w, h), &p, 6);
                 let mut l = launcher(0);
                 l.rows = (0..60)
                     .map(|i| match i % (N::POWER.len() + N::ACTIONS.len()) {
@@ -504,9 +628,11 @@ mod tests {
                     .map(|(action, title, sub)| Row { title: title.into(), sub: sub.into(), icon: String::new(), hl: Vec::new(), action })
                     .collect();
                 g.fit(&mut l);
+                l.shelf = 6.min(l.board.0 * l.board.1);
                 l.sel = 1;
                 let a = Anim { ext: 1.0, body_h: g.body_h(&l), sel: 1.0 };
                 let (mut out, _) = items(&g, &l, &a, &f, |_| None);
+                out.extend(super::power(&g, &l, &a, &f, None, (column == 1).then_some(4)).0);
                 let at = g.stand.origin((w as i32, h as i32));
                 // (A shadow's room may be off the screen.)
                 let at = (at.0 + (w * column as u32) as i32, at.1 + (h * row as u32) as i32);
@@ -520,7 +646,7 @@ mod tests {
     #[test]
     fn closed_panel_draws_nothing_and_highlight_splits_text() {
         let f = fonts();
-        let g = Geom::for_screen(SCREEN, &Panels::default());
+        let g = Geom::for_screen(SCREEN, &Panels::default(), 0);
         let l = launcher(2);
         let (it, hits) = items(&g, &l, &Anim { ext: 0.0, body_h: g.body_h(&l), sel: 0.0 }, &f, |_| None);
         assert!(it.is_empty() && hits.is_empty());

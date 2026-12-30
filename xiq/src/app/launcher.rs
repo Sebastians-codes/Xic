@@ -51,18 +51,58 @@ impl AppState {
             self.l_ext.set(0.0);
         }
         let comp = self.backend.as_ref().map_or("", |b| b.name());
-        let g = view::Geom::for_screen(self.outs[out].screen(), &self.panels);
-        g.fit(&mut self.launcher);
         self.launcher.open(mode, self.model.comp.windows.clone(), comp);
         self.l_out = Some(out);
         self.l_ext.to(1.0);
+        // (How much there is room for goes by how many of the pinned apps are
+        // installed, which it knows by now.)
+        self.launcher_geom(out).fit(&mut self.launcher);
+        self.launcher.rebuild();
         // Open at the right height for the results (no initial resize).
-        self.l_body.set(g.body_h(&self.launcher));
+        self.l_body.set(self.launcher_geom(out).body_h(&self.launcher));
         self.l_sel.set(0.0);
         self.dirty_launcher();
     }
 
+    /// Where it stands on monitor `i`, and how it shows what it has.
+    fn launcher_geom(&self, i: usize) -> view::Geom {
+        view::Geom::for_screen(self.outs[i].screen(), &self.panels, self.launcher.pinned())
+    }
+
+    /// Where on the screen the pointer is over it.
+    pub(super) fn over_launcher(&self) -> Option<(f64, f64)> {
+        let p = self.pointer.filter(|p| p.kind == Kind::Launcher)?;
+        let o = self.outs.get(p.out)?;
+        let at = o.launcher_geom?.stand.origin((o.screen_w as i32, o.screen().1 as i32));
+        Some((at.0 as f64 + p.x, at.1 as f64 + p.y))
+    }
+
+    /// Whether the pointer is elsewhere on the screen than it last was. (Where
+    /// the compositor puts it can be a pixel off.)
+    pub(super) fn launcher_ptr_moved(&mut self) -> bool {
+        let now = self.over_launcher();
+        if let (Some(was), Some(now)) = (self.l_ptr, now) {
+            if (was.0 - now.0).abs() < 1.5 && (was.1 - now.1).abs() < 1.5 {
+                return false;
+            }
+        }
+        self.l_ptr = now;
+        true
+    }
+
+    /// Pins an app to the launcher's shelf, or unpins it.
+    pub(super) fn launcher_pin_toggle(&mut self, id: &str) {
+        self.launcher.pins.toggle(id);
+        if let Some(o) = self.l_out.filter(|_| self.launcher.open) {
+            self.launcher_geom(o).fit(&mut self.launcher);
+            self.launcher.refresh();
+            self.l_sel.set(self.launcher.sel as f32);
+            self.dirty_launcher();
+        }
+    }
+
     pub(super) fn launcher_close(&mut self) {
+        self.power_sure = None;
         self.launcher.close();
         self.l_ext.to(0.0);
         self.dirty_launcher();
@@ -94,12 +134,25 @@ impl AppState {
         if !self.launcher.open {
             return;
         }
+        // An app's menu goes before anything else, and Escape is for it alone.
+        if self.menu.is_some() {
+            self.close_menu();
+            if k == Key::Escape {
+                return;
+            }
+        }
         if k == Key::Pin {
             if let Some(id) = self.launcher.selected_app_id() {
                 self.dock_pin_toggle(&id);
                 if let Some(o) = self.l_out.filter(|o| !self.dock_on(*o)) {
                     self.set_dock_on(o, true);
                 }
+            }
+            return;
+        }
+        if k == Key::Shelve {
+            if let Some(id) = self.launcher.selected_app_id() {
+                self.launcher_pin_toggle(&id);
             }
             return;
         }
@@ -209,8 +262,8 @@ impl AppState {
                 b.go_to_window(&id);
             }
         }
-        if let Some(o) = self.l_out.and_then(|i| self.outs.get(i)) {
-            self.l_body.to(view::Geom::for_screen(o.screen(), &self.panels).body_h(&self.launcher));
+        if let Some(i) = self.l_out.filter(|i| *i < self.outs.len()) {
+            self.l_body.to(self.launcher_geom(i).body_h(&self.launcher));
         }
         let sel = self.launcher.sel as f32;
         if (sel - self.l_sel.target()).abs() > 1.5 {
@@ -295,7 +348,7 @@ impl AppState {
             self.outs[i].drop_mut(Kind::Launcher).surf.change = Change::Nothing;
             return;
         }
-        let g = view::Geom::for_screen(self.outs[i].screen(), &self.panels);
+        let g = self.launcher_geom(i);
         self.place_launcher(i, g, qh);
         let (rolled, shows) = g.stand.comes(self.l_ext.value(), self.fade_mgr.is_some());
         let anim = view::Anim { ext: rolled, body_h: self.l_body.value(), sel: self.l_sel.value() };
@@ -303,7 +356,7 @@ impl AppState {
         let ext = seen.w.min(seen.h);
         let want_kb = self.launcher.open && self.l_out == Some(i);
         let (blur, frost_theme) = (self.blur(), AppState::frost_theme());
-        let AppState { fonts, outs, shm, comp, launcher, icons, trim_due, fade_mgr, .. } = self;
+        let AppState { fonts, outs, shm, comp, launcher, icons, trim_due, fade_mgr, drop_hover_target, power_sure, .. } = self;
         let (fonts, shm, comp) = (fonts.as_ref().unwrap(), shm.as_ref().unwrap(), comp.as_ref().unwrap());
         let o = &mut outs[i];
         let kb_change = o.launcher_kb != want_kb;
@@ -338,7 +391,10 @@ impl AppState {
         let veiled = d.surf.veil(fade_mgr.as_ref(), qh, shows);
         // Icons at the pixels they'll take (crisp at any UI scale).
         let icon_px = crate::app::up(g.icon(launcher), d.surf.sc());
-        let (items, hits) = view::items(&g, launcher, &anim, fonts, |name| icons.as_mut().and_then(|ic| ic.get_px(name, icon_px)));
+        let (mut items, mut hits) = view::items(&g, launcher, &anim, fonts, |name| icons.as_mut().and_then(|ic| ic.get_px(name, icon_px)));
+        let (power, its) = view::power(&g, launcher, &anim, fonts, *drop_hover_target, *power_sure);
+        items.extend(power);
+        hits.extend(its);
         d.hits = hits;
         let input = if anim.ext > 0.05 { g.stand.input(anim.body_h.round() as u32, anim.ext) } else { vec![] };
         let changed = if d.drawn_h.is_none() {

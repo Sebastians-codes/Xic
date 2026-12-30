@@ -68,6 +68,8 @@ pub enum Choice {
     Close,
     /// A tray menu entry (index into its entries).
     Tray(u16),
+    /// Pin / unpin the app on the launcher's shelf.
+    LauncherPin,
     /// Dock: pin / unpin the app, its look, its edge, its behaviour, hide it.
     DockPin,
     DockLook(u8),
@@ -105,7 +107,9 @@ pub struct DockMenu {
     pub more: super::dock::more::More,
     /// How high the screen is: the menu is no higher.
     pub tall: u32,
+    /// Whether it is pinned to the dock, and to the launcher, if it can be.
     pub pin: Option<bool>,
+    pub shelved: Option<bool>,
     pub look: super::dock::DockLook,
     pub edge: super::dock::Edge,
     pub mode: super::dock::Mode,
@@ -257,6 +261,9 @@ fn icon_rows_with(dm: &DockMenu, actions: &[u8], offered: usize) -> Vec<Row> {
     if dm.pin.is_some() {
         v.push(Row::Item(Choice::DockPin));
     }
+    if dm.shelved.is_some() {
+        v.push(Row::Item(Choice::LauncherPin));
+    }
     v.push(Row::Item(Choice::Settings));
     if !dm.wins.is_empty() {
         v.extend([Row::Sep, Row::Item(Choice::WinClose)]);
@@ -298,6 +305,7 @@ fn label(c: &Content, choice: Choice) -> (String, bool) {
         use super::dock::{DockLook, Edge, Mode};
         return match choice {
             Choice::DockPin => ((if *pin == Some(true) { "Unpin from dock" } else { "Pin to dock" }).into(), false),
+            Choice::LauncherPin => ((if dm.shelved == Some(true) { "Unpin from launcher" } else { "Pin to launcher" }).into(), false),
             Choice::DockLook(l) => (DockLook::ALL[l as usize].name().into(), dm.look == DockLook::ALL[l as usize]),
             Choice::DockEdge(e) => (Edge::ALL[e as usize].label().into(), *edge == Edge::ALL[e as usize]),
             Choice::DockMode(m) => (Mode::ALL[m as usize].label().into(), dm.mode == Mode::ALL[m as usize]),
@@ -581,7 +589,8 @@ impl AppState {
     }
 
     /// Right-click on launcher row `row` (launcher-surface point px, py):
-    /// the app's menu — pin to the dock, and its windows if it runs.
+    /// the app's menu — pin to the launcher or the dock, and its windows if it
+    /// runs.
     pub(super) fn open_launcher_menu(&mut self, out: usize, row: usize, px: f64, py: f64) {
         let Some(id) = self.launcher.row_app_id(row) else { return };
         let Some(g) = self.outs.get(out).and_then(|o| o.launcher_geom) else { return };
@@ -617,6 +626,7 @@ impl AppState {
             more: self.dock_more.clone(),
             tall: self.outs.get(out).map_or(u32::MAX, |o| o.screen().1).max(400),
             pin: key.as_ref().filter(|k| super::dock::of_app(k)).map(|k| self.dock.pinned.contains(k)),
+            shelved: key.as_ref().filter(|k| launchable && super::dock::of_app(k)).map(|k| self.launcher.pins.has(k)),
             look: self.dock_look(out),
             edge: self.dock_edge(out),
             mode: self.dock_mode(out),
@@ -649,6 +659,11 @@ impl AppState {
                 Some(Choice::DockPin) => {
                     if let Some(k) = self.dock_menu_key.clone() {
                         self.dock_pin_toggle(&k);
+                    }
+                }
+                Some(Choice::LauncherPin) => {
+                    if let Some(k) = self.dock_menu_key.clone() {
+                        self.launcher_pin_toggle(&k);
                     }
                 }
                 Some(Choice::DockLook(l)) => self.set_dock_look(m.out, DockLook::ALL[l as usize]),
@@ -833,7 +848,7 @@ impl AppState {
             }
             Choice::Close => self.reattach(wk, out),
             Choice::Tray(_) | Choice::Wallpapers | Choice::AddBackdrop | Choice::AddWorkspaces | Choice::Settings => {}
-            Choice::DockPin | Choice::DockLook(_) | Choice::Game(_) | Choice::DockEdge(_) | Choice::DockMode(_) | Choice::DockHide => {}
+            Choice::LauncherPin | Choice::DockPin | Choice::DockLook(_) | Choice::Game(_) | Choice::DockEdge(_) | Choice::DockMode(_) | Choice::DockHide => {}
             Choice::DockWin(_) | Choice::NewWindow | Choice::AppAction(_) | Choice::WinFullscreen | Choice::WinFloat | Choice::WinMove(_) | Choice::WinClose | Choice::WinCloseAll => {}
         }
         self.close_menu();
@@ -961,6 +976,7 @@ mod tests {
                 more: Default::default(),
                 tall: 1080,
                 pin: None,
+                shelved: None,
                 look: Default::default(),
                 edge: super::super::dock::Edge::Bottom,
                 mode: super::super::dock::Mode::ALL[0],
@@ -972,6 +988,96 @@ mod tests {
         assert!(offered(true).contains(&Choice::WinFloat));
         let without = offered(false);
         assert!(without.contains(&Choice::WinFullscreen) && !without.contains(&Choice::WinFloat));
+    }
+
+    /// `XIQ_PREVIEW=/x.ppm XIQ_PINS=foot.desktop,mpv.desktop cargo test pinning_preview -- --ignored`:
+    /// the launcher with this computer's apps, the last of those about to be
+    /// pinned to it (its menu shows if it is among the first by name), all of
+    /// them pinned, and something typed.
+    #[test]
+    #[ignore]
+    fn pinning_preview() {
+        use crate::launcher::{icons::Icons, view, Key, Launcher, Mode};
+        let (Ok(to), Ok(pins)) = (std::env::var("XIQ_PREVIEW"), std::env::var("XIQ_PINS")) else { return };
+        let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
+        let fonts = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
+        let mut icons = Icons::spawn(22).unwrap();
+        let pins: Vec<&str> = pins.split(',').collect();
+        let (w, h) = (960, 760);
+        let mut fb = crate::ui::render::fb::Framebuf::new(3 * w, h);
+        let panels = crate::app::stand::Panels { apps: crate::app::stand::Apps::Icons, power: true, ..Default::default() };
+        for (k, n) in [pins.len() - 1, pins.len(), pins.len()].into_iter().enumerate() {
+            let mut l = Launcher::default();
+            pins[..n].iter().for_each(|id| l.pins.toggle(id));
+            l.open(Mode::Apps, Vec::new(), "xic");
+            let g = view::Geom::for_screen((w, h), &panels, l.pinned());
+            g.fit(&mut l);
+            l.rebuild();
+            match k {
+                0 => l.sel = (0..l.rows.len()).find(|i| l.row_app_id(*i).as_deref() == Some(pins[n])).unwrap(),
+                2 => drop(l.key(Key::Text("s".into()))),
+                _ => {}
+            }
+            let a = view::Anim { ext: 1.0, body_h: g.body_h(&l), sel: l.sel as f32 };
+            let px = g.icon(&l);
+            let mut drawn = (Vec::new(), Vec::new());
+            // (Until each icon was looked for, which takes a while the first time.)
+            for _ in 0..100 {
+                let mut there = true;
+                drawn = view::items(&g, &l, &a, &fonts, |name| {
+                    let found = icons.get_px(name, px);
+                    there &= found.is_some() || name.is_empty() || icons.cache.contains_key(&format!("{name}@{px}"));
+                    found
+                });
+                if there {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                icons.take();
+            }
+            let (mut out, hits) = drawn;
+            out.extend(view::power(&g, &l, &a, &fonts, None, None).0);
+            if let Some(at) = hits.iter().find(|x| k == 0 && x.target == Target::LauncherRow(l.sel as u16)) {
+                let mut app = crate::app::input::tests::two_monitors(crate::app::STYLE_FULL, 0);
+                (app.dock_apps, app.dock_scan, app.dock_menu_key) = (crate::launcher::desktop::scan(), Some(Instant::now()), Some(pins[n].into()));
+                let dm = app.dock_menu(0);
+                let c = Content::Dock(&dm);
+                let row = choices(&c).iter().position(|c| *c == Choice::LauncherPin).unwrap();
+                let (mut menu, _) = layout(&c, Some(Target::MenuRow(row as u8)), &fonts);
+                crate::ui::scene::translate_items(&mut menu, at.area.x + at.area.w / 2, at.area.y + at.area.h / 2);
+                out.extend(menu);
+            }
+            let at = g.stand.origin((w as i32, h as i32));
+            crate::ui::scene::translate_items(&mut out, (at.0 + (k as u32 * w) as i32).max(0) as u32, at.1.max(0) as u32);
+            if k == 0 {
+                fb.view().fill(0xFF_50_60_70);
+            }
+            crate::ui::scene::CpuRenderer::new(&fonts).render(&out, &mut fb.view());
+        }
+        fb.save_ppm(&to);
+    }
+
+    #[test]
+    fn an_app_is_pinned_to_the_launcher_and_to_the_dock_apart() {
+        let mut app = crate::app::input::tests::two_monitors(crate::app::STYLE_FULL, 0);
+        app.dock_apps = vec![crate::launcher::desktop::App { id: "foot.desktop".into(), name: "foot".into(), ..Default::default() }];
+        app.dock_scan = Some(Instant::now());
+        app.dock.pinned = vec!["foot.desktop".into()];
+        let choose = |app: &mut AppState, c: Choice| {
+            app.dock_menu_key = Some("foot.desktop".into());
+            app.menu = Some(Menu { widget: Kind::Dock, tray: false, picker: false, out: 0, x: 0, y: 0, out_of: 0 });
+            let dm = app.dock_menu(0);
+            let i = choices(&Content::Dock(&dm)).iter().position(|o| *o == c).unwrap();
+            let said = label(&Content::Dock(&dm), c).0;
+            app.menu_choose(i as u8);
+            (said, app.launcher.pins.has("foot.desktop"), app.dock.pinned.len())
+        };
+        assert_eq!(choose(&mut app, Choice::LauncherPin), ("Pin to launcher".into(), true, 1));
+        assert_eq!(choose(&mut app, Choice::DockPin), ("Unpin from dock".into(), true, 0));
+        assert_eq!(choose(&mut app, Choice::LauncherPin), ("Unpin from launcher".into(), false, 0));
+        // The dock's own menu is about no app.
+        app.dock_menu_key = None;
+        assert!(!choices(&Content::Dock(&app.dock_menu(0))).contains(&Choice::LauncherPin));
     }
 
     #[test]

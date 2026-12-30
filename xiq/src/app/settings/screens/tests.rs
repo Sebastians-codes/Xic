@@ -21,7 +21,7 @@ pub(in crate::app::settings) fn sample(n: usize) -> PageView {
         moded: true,
         trial,
         changed: true,
-        free: Some(false),
+        free: Some(std::env::var_os("XIQ_FREE").is_some()),
         workspaces: (0..10).map(|k| ((k + 1).to_string(), Some(k * n / 10))).collect(),
         held: None,
     }

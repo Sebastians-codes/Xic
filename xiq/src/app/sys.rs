@@ -386,7 +386,7 @@ impl AppState {
                     self.sys_act(SysAction::Profile(id.to_string()));
                 }
             }
-            Target::SysPower(i) => self.power_press(i),
+            Target::SysPower(i) => self.power_press(i, Kind::Sys),
             Target::SysNight => self.toggle_night(),
             Target::SysNightSlider => {
                 self.drag = Some(Drag { target: t, track, press_x: x, dragged: true, left: true });
@@ -396,15 +396,21 @@ impl AppState {
         }
     }
 
-    /// A click on a power icon. What ends the session takes two: it is a small
-    /// thing beside others, and what is not saved would be gone.
-    fn power_press(&mut self, i: u8) {
+    /// A click on a power icon, in the popup or in the launcher. What ends the
+    /// session takes two: it is a small thing beside others, and what is not
+    /// saved would be gone.
+    pub(super) fn power_press(&mut self, i: u8, on: Kind) {
         let Some(action) = N::POWER.get(i as usize) else { return };
         if action.ends && self.power_sure.replace(i) != Some(i) {
-            return self.dirty_drop(Kind::Sys);
+            return if on == Kind::Launcher { self.dirty_launcher() } else { self.dirty_drop(Kind::Sys) };
         }
-        self.close_popup();
-        self.perform(self.launcher.power(i as usize));
+        match on {
+            Kind::Launcher => self.launcher_close(),
+            _ => self.close_popup(),
+        }
+        // (The launcher knows the compositor only once it was opened.)
+        let comp = self.backend.as_ref().map_or("", |b| b.name());
+        self.perform(crate::launcher::Launcher::power(i as usize, comp));
     }
 
     pub(super) fn toggle_night(&mut self) {
