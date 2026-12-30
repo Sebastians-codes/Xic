@@ -200,7 +200,7 @@ fn dmabuf(iface: Iface, opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
     if iface == Iface::ZwpLinuxBufferParamsV1 {
         return Some(match Params::parse(opcode, args).unwrap() {
             Params::Created { buffer } => Seen::Made(buffer),
-            Params::Failed => Seen::PressDragAnswered(false),
+            Params::Failed => Seen::Refused,
         });
     }
     match Global::parse(opcode, args).unwrap() {
