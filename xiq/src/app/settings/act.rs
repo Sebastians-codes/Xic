@@ -227,6 +227,15 @@ pub enum Act {
     /// The `k`th chosen: one place up, and away.
     LanguageUp(u8),
     LanguageRemove(u8),
+    // ---- the Shortcuts page (148–151) ----
+    /// The `k`th line that can be changed, and one of the keys of the one that
+    /// is being changed.
+    KeyLine(u8),
+    KeySlot(u8),
+    /// What there is to do with it: index into `shortcuts::Do::ALL`.
+    KeyDo(u8),
+    /// The `k`th found to have a key for.
+    KeyPick(u8),
     // ---- Autostart page (kind bytes 50–59) ----
     /// Select entry `k` in the list.
     AsSelect(u8),
@@ -357,6 +366,10 @@ impl Act {
             Act::ScreensReset => (123, 0, 0),
             Act::ScreenWsFree(on) => (146, on, 0),
             Act::AppsPower => (147, 0, 0),
+            Act::KeyLine(k) => (148, k, 0),
+            Act::KeySlot(k) => (149, k, 0),
+            Act::KeyDo(what) => (150, what, 0),
+            Act::KeyPick(k) => (151, k, 0),
             Act::ScreenSize(k) => (124, k, 0),
             Act::ScreenRate(k) => (125, k, 0),
             Act::ScreenKeep => (126, 0, 0),
@@ -514,6 +527,10 @@ impl Act {
             145 => Act::BarEdge(a),
             146 => Act::ScreenWsFree(a),
             147 => Act::AppsPower,
+            148 => Act::KeyLine(a),
+            149 => Act::KeySlot(a),
+            150 => Act::KeyDo(a),
+            151 => Act::KeyPick(a),
             _ => return None,
         })
     }

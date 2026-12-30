@@ -4,6 +4,7 @@
 
 mod animate;
 mod bars;
+pub mod binds;
 mod borders;
 mod clients;
 pub mod clips;
@@ -157,6 +158,7 @@ pub struct Desktop {
     game: Game,
     clips: clips::Clips,
     shell_keys: shell_keys::ShellKeys,
+    keys: binds::Keys,
     tap: tap::Tap,
     keymap: settings::keyboard::Keymap,
     /// Clients were told to draw while something moves: the next picture
@@ -236,6 +238,7 @@ impl Desktop {
             game: Game::default(),
             clips: Default::default(),
             shell_keys: Default::default(),
+            keys: Default::default(),
             tap: Default::default(),
             keymap: Default::default(),
             frame_hold: None,

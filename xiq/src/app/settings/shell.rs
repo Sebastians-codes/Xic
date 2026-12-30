@@ -36,7 +36,7 @@ pub(super) fn page<'a>(v: &'a View, p: u8, hover: Option<Target>, with: (&'a Fon
         None => {}
     }
     let h = c.end();
-    Page { items: c.items, hits: c.hits, names: c.names, h }
+    Page { items: c.items, hits: c.hits, names: c.names, h, open: c.open }
 }
 
 pub(super) struct Page {
@@ -44,6 +44,8 @@ pub(super) struct Page {
     pub hits: Vec<Hit>,
     pub names: Vec<Name>,
     pub h: u32,
+    /// From where to where something is open on it.
+    pub open: Option<(u32, u32)>,
 }
 
 /// The sidebar: the search, then the pages under what they are about.

@@ -261,12 +261,12 @@ pub enum Seen {
         window: u32,
         at: (i32, i32, i32, i32),
     },
-    /// The shell protocol said whether the screen is locked.
+    /// The shell protocol said whether the screen is locked, and the like.
     ShellLocked(u32),
-    /// The shell protocol said whether notifications are to stay quiet.
     ShellQuiet(u32),
     ShellRecording(u32, u32),
     ShellKey(String),
+    Caught(String, u32),
     /// The shell is to write what the user is asked to record, and one text.
     Choice(String),
     Label {

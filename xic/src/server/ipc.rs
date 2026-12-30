@@ -2,9 +2,11 @@
 //! must answer: the server's side of `xic_shell_v1`.
 
 use layout::{Point, Size};
-use wire::proto::xic_shell_v1::{ev, label_kind, mode_state, window_state};
+use wire::codec::{Error, Out};
+use wire::proto::xic_shell_v1::{caught_outcome, ev, label_kind, mode_state, window_state};
 
 use super::{ClientId, Cx, Data, Fault, Server};
+use crate::desktop::binds::{Caught, Outcome};
 use crate::shell::Kind;
 
 mod info;
@@ -34,6 +36,8 @@ const SHARE_SINCE: u32 = 11;
 const SOUND_SINCE: u32 = 12;
 /// And of keys of the shell's own.
 const KEY_SINCE: u32 = 13;
+/// And of a key it asked for.
+const CAUGHT_SINCE: u32 = 17;
 /// And of the sizes and rates its outputs offer.
 const MODES_SINCE: u32 = 14;
 /// And of minimized windows.
@@ -424,11 +428,31 @@ impl Server {
 
     /// Tells the listeners that this key of theirs was pressed.
     pub fn tell_key(&mut self, key: &str) {
+        self.tell_all_since(KEY_SINCE, |out, object| ev::key(out, object, key));
+    }
+
+    /// Tells the listeners what became of waiting for a key.
+    pub fn tell_caught(&mut self, caught: &Caught) {
+        let key = caught.key.map_or(String::new(), |key| key.to_string());
+        let outcome = match caught.outcome {
+            Outcome::Fits => caught_outcome::FITS,
+            Outcome::Types => caught_outcome::TYPES,
+            Outcome::Nameless => caught_outcome::NAMELESS,
+            Outcome::GivenUp => caught_outcome::GIVEN_UP,
+        };
+        self.tell_all_since(CAUGHT_SINCE, |out, object| {
+            ev::caught(out, object, &key, caught.does, outcome)
+        });
+    }
+
+    /// Sends the listeners of this version or a later one an event that is no
+    /// part of the state.
+    fn tell_all_since(&mut self, since: u32, event: impl Fn(&mut Out, u32) -> Result<(), Error>) {
         for Listener { client, object, .. } in self.shared.ipc.listeners.clone() {
             self.on_client(client, |cx| {
                 let version = cx.objects.get(object).map_or(0, |o| o.version);
-                match version >= KEY_SINCE {
-                    true => cx.send(object, |out| ev::key(out, object, key)),
+                match version >= since {
+                    true => cx.send(object, |out| event(out, object)),
                     false => Ok(()),
                 }
             });

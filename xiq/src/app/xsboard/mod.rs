@@ -113,8 +113,9 @@ pub struct Xsboard {
     last: u32,
     /// A key xic is asked for.
     trying: Option<Trying>,
-    /// The keys it was given last that it has not taken yet.
-    given: Option<String>,
+    /// The keys it was given last that it has not taken yet, and what the
+    /// user's other keys were then.
+    given: Option<(String, String)>,
 }
 
 impl Xsboard {

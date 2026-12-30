@@ -48,6 +48,7 @@ impl Page<'_> {
     /// The key that does `which`, or that it is waited for.
     fn key(&mut self, at: Rect, p: &Panel, which: Keyed, now: &str) {
         let waits = p.keying == Some(which);
+        let now = if now == "none" { "no key" } else { now };
         self.button(at, if waits { "press a key" } else { now }, Act::Key(which), waits);
     }
 }

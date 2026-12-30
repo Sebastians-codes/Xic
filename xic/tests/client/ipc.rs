@@ -39,6 +39,7 @@ pub fn parse(opcode: u16, args: &mut Args<'_, '_>) -> Option<Seen> {
         Event::Quiet { quiet } => Seen::ShellQuiet(quiet),
         Event::Recording { on, past } => Seen::ShellRecording(on, past),
         Event::Key { key } => Seen::ShellKey(key.to_owned()),
+        Event::Caught { key, does, outcome } => Seen::Caught(format!("{key}={does}"), outcome),
         Event::Choice { output } => Seen::Choice(output.to_owned()),
         Event::Label {
             kind,

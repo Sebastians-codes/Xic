@@ -1,0 +1,63 @@
+# Windows
+close | Close the window
+maximize | Maximize
+fullscreen | Fullscreen
+float | Float, or tile again
+focus-floating | Focus the floating windows, and back
+put-away | Put the window away
+bring-back | Bring back what was put away
+small-picture | A small live picture of the window
+next-width | Next width
+narrower | Narrower
+wider | Wider
+
+# Moving about
+focus-left | Focus left
+focus-right | Focus right
+focus-up | Focus up
+focus-down | Focus down
+move-left | Move left
+move-right | Move right
+move-up | Move up
+move-down | Move down
+stack-left | Stack to the left
+stack-right | Stack to the right
+move-column-left | Move the column left
+move-column-right | Move the column right
+overview | All windows and workspaces
+
+# Workspaces
+workspace-1–10 | Go to workspace 1–10
+move-to-workspace-1–10 | Move to workspace 1–10
+
+# Programs
+launcher | Launcher
+terminal | Terminal
+next-wallpaper | Next wallpaper
+pick-wallpaper | Pick a wallpaper
+
+# Screenshots
+screenshot | Screenshot of what you pick
+screenshot-monitor | Screenshot of the monitor
+
+# Sound and light
+volume-up | Louder
+volume-down | Quieter
+mute | Mute
+mute-microphone | Mute the microphone
+play-pause | Play or pause
+next-song | Next song
+previous-song | Previous song
+brightness-up | Brighter
+brightness-down | Darker
+
+# System
+lock | Lock
+power-menu | Log out, restart, shut down
+next-language | Next keyboard language
+frame-times | How fast xic draws
+direct-scanout | Direct scanout of games
+
+# Not on another key
+switch-window | Switch window
+switch-window-of-app | Switch window of the same app

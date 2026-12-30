@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use super::bindings::{self, Held, key};
+use super::bindings::{Held, key};
 
 /// A physical key and exactly what is held with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,7 +14,7 @@ pub struct Shortcut {
 
 /// Keys by the names a settings page gives them. The letters and digits are
 /// those of a US keyboard's places.
-pub(super) const NAMES: [(&str, u32); 92] = [
+pub(super) const NAMES: [(&str, u32); 126] = [
     ("A", 30),
     ("B", 48),
     ("C", 46),
@@ -57,11 +57,18 @@ pub(super) const NAMES: [(&str, u32); 92] = [
     ("Period", 52),
     ("Slash", 53),
     ("Semicolon", 39),
+    ("Quote", 40),
     ("Grave", 41),
+    ("LeftBracket", 26),
+    ("RightBracket", 27),
+    ("Backslash", 43),
+    // Beside the left Shift, where a keyboard has one there.
+    ("Less", 86),
     ("Space", 57),
     ("Enter", 28),
     ("Backspace", 14),
     ("Tab", 15),
+    ("Esc", 1),
     ("Up", 103),
     ("Down", 108),
     ("Left", 105),
@@ -82,6 +89,15 @@ pub(super) const NAMES: [(&str, u32); 92] = [
     ("F14", 184),
     ("F15", 185),
     ("F16", 186),
+    ("F17", 187),
+    ("F18", 188),
+    ("F19", 189),
+    ("F20", 190),
+    ("F21", 191),
+    ("F22", 192),
+    ("F23", 193),
+    ("F24", 194),
+    ("Print", 99),
     ("Insert", 110),
     ("Delete", 111),
     ("Home", 102),
@@ -107,6 +123,25 @@ pub(super) const NAMES: [(&str, u32); 92] = [
     ("NumMinus", 74),
     ("NumTimes", 55),
     ("NumDivide", 98),
+    ("Mute", 113),
+    ("VolumeDown", 114),
+    ("VolumeUp", 115),
+    ("MicMute", 248),
+    ("BrightnessDown", 224),
+    ("BrightnessUp", 225),
+    ("PlayPause", 164),
+    ("NextSong", 163),
+    ("PreviousSong", 165),
+    ("StopSong", 166),
+    ("Calculator", 140),
+    ("Mail", 155),
+    ("Browser", 150),
+    ("Search", 217),
+    ("Launch1", 148),
+    ("Launch2", 149),
+    ("Launch3", 202),
+    ("Launch4", 203),
+    ("Eject", 161),
 ];
 /// The keys of the number pad: who gives one of them a meaning of its own has
 /// the same on the rest of the keyboard.
@@ -114,7 +149,7 @@ const PAD: &str = "Num";
 
 /// Those that write nothing and move no text cursor: a bind of one alone
 /// takes nothing from a program that is typed in.
-const ALONE: [&str; 20] = [
+const ALONE: [&str; 48] = [
     "F1",
     "F2",
     "F3",
@@ -131,10 +166,38 @@ const ALONE: [&str; 20] = [
     "F14",
     "F15",
     "F16",
+    "F17",
+    "F18",
+    "F19",
+    "F20",
+    "F21",
+    "F22",
+    "F23",
+    "F24",
+    "Print",
     "Insert",
     "Pause",
     "ScrollLock",
     "Menu",
+    "Mute",
+    "VolumeDown",
+    "VolumeUp",
+    "MicMute",
+    "BrightnessDown",
+    "BrightnessUp",
+    "PlayPause",
+    "NextSong",
+    "PreviousSong",
+    "StopSong",
+    "Calculator",
+    "Mail",
+    "Browser",
+    "Search",
+    "Launch1",
+    "Launch2",
+    "Launch3",
+    "Launch4",
+    "Eject",
 ];
 
 impl Shortcut {
@@ -167,8 +230,9 @@ impl Shortcut {
         }
     }
 
-    /// `None` for what names no key, would take a key from typing, or is a
-    /// bind of xic's already.
+    /// `None` for what names no key or would take a key from typing. Whether
+    /// it does something already is whoever's to ask who knows what the user
+    /// changed (`Desktop::read_setting`).
     pub fn parse(text: &str) -> Option<Self> {
         let mut held = Held::default();
         let mut words = text.split('+').map(str::trim);
@@ -186,11 +250,24 @@ impl Shortcut {
             }
         }
         let named = NAMES.iter().find(|n| n.0.eq_ignore_ascii_case(last));
-        let &(name, code) = named?;
-        let modified = held.logo || held.ctrl || held.alt;
-        let free = bindings::press(code, held, false).is_none();
-        let alone = ALONE.contains(&name) || name.starts_with(PAD);
-        ((modified || alone) && free).then_some(Shortcut { code, held })
+        let key = Shortcut {
+            code: named?.1,
+            held,
+        };
+        (!key.types()).then_some(key)
+    }
+
+    /// What a settings page calls the key alone.
+    pub fn name(&self) -> Option<&'static str> {
+        let named = NAMES.iter().find(|n| n.1 == self.code);
+        named.map(|n| n.0)
+    }
+
+    /// Whether it writes something, or is needed for that.
+    pub fn types(&self) -> bool {
+        let modified = self.held.logo || self.held.ctrl || self.held.alt;
+        let alone = |name: &str| ALONE.contains(&name) || name.starts_with(PAD);
+        !modified && !self.name().is_some_and(alone)
     }
 
     pub fn is(&self, code: u32, held: Held) -> bool {
@@ -215,8 +292,7 @@ impl fmt::Display for Shortcut {
         for (_, word) in words.iter().filter(|w| w.0) {
             write!(f, "{word}+")?;
         }
-        let named = NAMES.iter().find(|n| n.1 == self.code);
-        f.write_str(named.map_or("?", |n| n.0))
+        f.write_str(self.name().unwrap_or("?"))
     }
 }
 
@@ -237,6 +313,9 @@ mod tests {
             "Mod+G",
             "Num5",
             "Ctrl+NumPlus",
+            "Mod+Esc",
+            "Print",
+            "Shift+VolumeUp",
         ] {
             let read = Shortcut::parse(text).unwrap_or_else(|| panic!("{text}"));
             assert_eq!(read.to_string(), text);
@@ -248,13 +327,10 @@ mod tests {
     }
 
     #[test]
-    fn rejects_what_types_what_is_taken_and_what_is_no_key() {
-        // P writes, Mod+P pins, Alt+Tab chooses, Ctrl+Alt+F1 leaves.
-        let bad = ["P", "Shift+P", "Mod+P", "Mod+Q", "Alt+Tab", "Ctrl+Alt+F1"];
-        for text in bad
-            .into_iter()
-            .chain(["", "Mod+", "Mod", "Mod+Mod+G", "Hyper+G", "F99"])
-        {
+    fn rejects_what_types_and_what_is_no_key() {
+        let types = ["P", "Shift+P", "Esc", "Shift+Tab", "Less"];
+        let none = ["", "Mod+", "Mod", "Mod+Mod+G", "Hyper+G", "F99"];
+        for text in types.into_iter().chain(none) {
             assert_eq!(Shortcut::parse(text), None, "{text:?}");
         }
     }

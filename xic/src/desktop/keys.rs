@@ -26,6 +26,9 @@ impl Desktop {
     pub(super) fn press(&mut self, code: u32) {
         // Whatever was repeating, a new key ends it.
         self.repeat.stop();
+        if self.catch_key(code) {
+            return;
+        }
         // Esc ends a drag, and is no client's.
         if code == key::ESC && self.drag_cursor().is_some() && !self.grab.pressed_small() {
             self.cancel_drag();
@@ -36,8 +39,8 @@ impl Desktop {
             return;
         }
         // No client can keep a bind from us: an inhibitor covers only what
-        // needs no Mod, and every bind we have needs it, is Alt+Tab or is a
-        // key of its own.
+        // needs no Mod, and every bind we have needs it, is Alt+Tab, is a
+        // key of its own or is one the user chose.
         let command = self.bound(code);
         // A locked screen's keys are the locker's.
         let command = command.filter(|c| !self.locked || bindings::while_locked(c));
@@ -59,7 +62,7 @@ impl Desktop {
         let command = self.arrow_places(code, &command).unwrap_or(command);
         self.swallow(code);
         // Reaching for Mod takes the pointer back from whoever holds it.
-        if bindings::modded(code, &command) {
+        if bindings::frees_pointer(&command) {
             self.order(Order::ReleaseHolds);
         }
         if repeats(&command) {

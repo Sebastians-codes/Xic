@@ -18,9 +18,9 @@ xic)
 xiq)
     # xiq generates its side of xic's protocols from them, speaks to PipeWire
     # as xic does, and shows its
-    # shortcuts.
+    # shortcuts and what a key can do.
     set -- xiq/build.rs xiq/Cargo.toml xiq/Cargo.lock xiq/.cargo xiq/src xic/protocols \
-        xic/pipewire xic/shortcuts.txt
+        xic/pipewire xic/shortcuts.txt xic/actions.txt
     ;;
 *)
     echo "usage: source-version.sh xic|xiq [--paths]" >&2

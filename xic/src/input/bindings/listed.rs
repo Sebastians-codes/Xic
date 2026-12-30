@@ -1,14 +1,21 @@
-//! `shortcuts.txt`, which the shell shows the user, against what the keys do.
+//! `shortcuts.txt` and `actions.txt`, which the shell shows the user, against
+//! what the keys do and what they can be given.
+
+use std::collections::HashMap;
 
 use super::*;
 use crate::input::shortcut::NAMES;
 
 const LIST: &str = include_str!("../../../shortcuts.txt");
-/// Keys that no bind of the user's can have, or that the list says as they are
-/// printed.
-const ODD: [(&str, u32); 14] = [
-    ("Esc", key::ESC),
-    ("Print", key::PRINT),
+const ACTIONS: &str = include_str!("../../../actions.txt");
+/// The heading of keys that do the same whatever is held.
+const ALWAYS: &str = "Not shown, whatever is held";
+/// The heading of what only its own keys do.
+const STAYS: &str = "Not on another key";
+/// What stands for ten names, or ten keys.
+const TEN: &str = "1–10";
+/// Keys that the list says as they are printed.
+const ODD: [(&str, u32); 12] = [
     ("-", key::MINUS),
     ("=", key::EQUAL),
     (",", key::COMMA),
@@ -23,12 +30,13 @@ const ODD: [(&str, u32); 14] = [
     ("Media keys", 0),
 ];
 /// What is done with the mouse, and by Super alone.
-const NO_KEYS: [&str; 5] = [
+const NO_KEYS: [&str; 6] = [
     "Super",
     "Super+Wheel",
     "Super+Left drag",
     "Super+Right drag",
     "Super+Right double click",
+    "Left drag",
 ];
 
 fn codes(name: &str) -> Vec<u32> {
@@ -64,23 +72,56 @@ fn presses(keys: &str) -> Vec<(u32, Held)> {
     codes.map(|code| (code, held)).collect()
 }
 
-fn keys() -> impl Iterator<Item = &'static str> {
-    let lines = LIST
-        .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'));
-    lines.map(|line| line.split(" | ").nth(1).expect(line))
-}
-
-#[test]
-fn accepts_every_shortcut_of_the_list_and_lists_every_command() {
-    let of_keys = keys().filter(|k| !k.starts_with('{') && !NO_KEYS.contains(k));
-    let mut listed = Vec::new();
-    for keys in of_keys.filter(|k| *k != "Left drag") {
-        for (code, held) in presses(keys) {
-            let command = press(code, held, false);
-            listed.push(command.unwrap_or_else(|| panic!("{keys} does nothing")));
+/// The lines of a list, split, each with the heading it is under.
+fn lines(list: &'static str) -> Vec<(&'static str, Vec<&'static str>)> {
+    let mut under = "";
+    let mut all = Vec::new();
+    for line in list.lines().filter(|l| !l.is_empty()) {
+        match line.strip_prefix("# ") {
+            Some(heading) => under = heading,
+            None => all.push((under, line.split(" | ").collect())),
         }
     }
+    all
+}
+
+/// `names` one by one: `workspace-1–10` is ten of them.
+fn each(names: &str) -> Vec<String> {
+    let one = |name: &str| match name.strip_suffix(TEN) {
+        Some(start) => (1..=10).map(|n| format!("{start}{n}")).collect(),
+        None => vec![name.to_owned()],
+    };
+    names.split(' ').flat_map(one).collect()
+}
+
+/// What each key does by the list, which says it to the shell; and with
+/// `None` for what is held, whatever is.
+fn listed() -> HashMap<(u32, Option<[bool; 4]>), String> {
+    let mut all = HashMap::new();
+    for (under, line) in lines(LIST) {
+        let [_, keys, names] = line[..] else { continue };
+        if names.starts_with("with ") {
+            continue;
+        }
+        let (keys, names) = (presses(keys), each(names));
+        assert_eq!(keys.len(), names.len(), "{line:?}");
+        for ((code, held), name) in keys.into_iter().zip(names) {
+            let held = (under != ALWAYS).then_some(bits(held));
+            assert_eq!(all.insert((code, held), name), None, "{line:?}");
+        }
+    }
+    all
+}
+
+fn bits(held: Held) -> [bool; 4] {
+    [held.shift, held.ctrl, held.alt, held.logo]
+}
+
+/// The shell reckons with the list to say what a key is taken by, so it has
+/// every one of them and no other.
+#[test]
+fn accepts_the_list_as_what_every_key_does() {
+    let listed = listed();
     for code in 0..=255 {
         for mask in 0..16u32 {
             let held = Held {
@@ -89,14 +130,56 @@ fn accepts_every_shortcut_of_the_list_and_lists_every_command() {
                 alt: mask & 4 != 0,
                 logo: mask & 8 != 0,
             };
-            let Some(command) = press(code, held, false) else {
+            if fixed(code, held).is_some() {
                 continue;
-            };
-            // (Shift turns any step around.)
-            let back = matches!(command, Command::Switch(Switch::Step { back: true, .. }));
-            let known = back || listed.contains(&command);
-            assert!(known, "{command:?} by {code} with {held:?} is not listed");
+            }
+            let does = press(code, held, false);
+            let does = does.as_ref().map(named::name);
+            let says = listed.get(&(code, Some(bits(held))));
+            let says = says.or_else(|| listed.get(&(code, None)));
+            assert_eq!(does, says.map(String::as_str), "{code} with {held:?}");
         }
+    }
+}
+
+/// What has no name in the list is no bind that could be changed.
+#[test]
+fn accepts_keys_without_a_name_only_where_they_stay() {
+    for (_, line) in lines(LIST).iter().filter(|(_, l)| l.len() == 2) {
+        let keys = line[1];
+        if keys.starts_with('{') || NO_KEYS.contains(&keys) {
+            continue;
+        }
+        for (code, held) in presses(keys) {
+            let stays = fixed(code, held).is_some() || hardware(code).is_some();
+            assert!(stays, "{keys}");
+        }
+    }
+}
+
+#[test]
+fn accepts_the_actions_as_all_that_a_key_can_do() {
+    let (mut given, mut stays) = (Vec::new(), Vec::new());
+    for (under, line) in lines(ACTIONS) {
+        let [names, words] = line[..] else {
+            panic!("{line:?}")
+        };
+        let ten = |text: &str| text.ends_with(TEN);
+        assert_eq!(ten(names), ten(words), "{line:?}");
+        let to = if under == STAYS {
+            &mut stays
+        } else {
+            &mut given
+        };
+        to.extend(each(names));
+    }
+    given.sort();
+    let mut names: Vec<_> = named::names().collect();
+    names.sort_unstable();
+    assert_eq!(given, names);
+    // And what the list says of a key has words.
+    for name in listed().into_values() {
+        assert!(given.contains(&name) || stays.contains(&name), "{name}");
     }
 }
 
@@ -105,12 +188,10 @@ fn accepts_the_settings_that_the_list_names() {
     let desktop = crate::desktop::Desktop::new(Default::default());
     let settings = desktop.settings();
     let there = |name: &str| settings.lines().any(|l| l.split(' ').next() == Some(name));
-    for line in LIST.lines() {
-        let mut parts = line.split(" | ").skip(1);
-        let key = parts
-            .next()
-            .and_then(|k| k.strip_prefix('{')?.strip_suffix('}'));
-        for name in key.into_iter().chain(parts) {
+    for (_, line) in lines(LIST) {
+        let key = line[1].strip_prefix('{').and_then(|k| k.strip_suffix('}'));
+        let with = line.get(2).and_then(|w| w.strip_prefix("with "));
+        for name in key.into_iter().chain(with) {
             assert!(there(name), "{name}");
         }
     }

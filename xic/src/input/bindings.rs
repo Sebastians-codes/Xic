@@ -6,6 +6,7 @@ use layout::{Action, Horizontal, Vertical, WorkspaceId};
 
 use super::shortcut::Shortcut;
 
+pub mod named;
 mod switch;
 
 pub use switch::{Switch, switching};
@@ -83,6 +84,20 @@ impl Held {
             ctrl: mask & 0x04 != 0,
             alt: mask & 0x08 != 0,
             logo: mask & 0x40 != 0,
+        }
+    }
+
+    /// The same where Alt without Super is Mod, if `alt_is_mod`: Ctrl then
+    /// stands in for `Mod+Alt`'s Alt.
+    pub fn with_mod(self, alt_is_mod: bool) -> Self {
+        match alt_is_mod && self.alt && !self.logo {
+            true => Held {
+                logo: true,
+                alt: self.ctrl,
+                ctrl: false,
+                ..self
+            },
+            false => self,
         }
     }
 }
@@ -203,30 +218,29 @@ struct Chord {
     alt: bool,
 }
 
-/// `None` unless Mod is held and nothing that no bind uses. With `alt_is_mod`,
-/// Alt without Super is Mod, and Ctrl then stands in for `Mod+Alt`'s Alt.
+/// `None` unless Mod is held and nothing that no bind uses.
 fn chord(held: Held, alt_is_mod: bool) -> Option<Chord> {
-    let (alt, ctrl) = if held.logo {
-        (held.alt, held.ctrl)
-    } else if alt_is_mod && held.alt {
-        (held.ctrl, false)
-    } else {
-        return None;
-    };
-    (!ctrl).then_some(Chord {
+    let held = held.with_mod(alt_is_mod);
+    (held.logo && !held.ctrl).then_some(Chord {
         shift: held.shift,
-        alt,
+        alt: held.alt,
     })
 }
 
-/// The command of a key press.
-pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
-    // Hard-coded, whatever Mod is.
+/// The ways out, whatever Mod is and whatever the user changed.
+pub fn fixed(code: u32, held: Held) -> Option<Command> {
     if code == key::BACKSPACE && held.ctrl && held.alt {
         return Some(Command::Quit);
     }
-    if let Some(vt) = terminal(code).filter(|_| held.ctrl && held.alt && !held.logo) {
-        return Some(Command::Session(Session::SwitchVt(vt)));
+    let vt = terminal(code).filter(|_| held.ctrl && held.alt && !held.logo)?;
+    Some(Command::Session(Session::SwitchVt(vt)))
+}
+
+/// The command of a key press as xic comes: the user may have changed it
+/// (`input/binds.rs`).
+pub fn press(code: u32, held: Held, alt_is_mod: bool) -> Option<Command> {
+    if let Some(command) = fixed(code, held) {
+        return Some(command);
     }
     if let Some(spawn) = hardware(code) {
         return Some(Command::Spawn(spawn));
@@ -297,14 +311,13 @@ pub fn while_locked(command: &Command) -> bool {
     }
 }
 
-/// Whether the command of this key is a `Mod` bind: not a key of its own, as
-/// the media keys are, not one
-/// pressed in the middle of a game, whose hold on the pointer stays, not
-/// Alt+Tab, which takes the keyboard and with it any
-/// hold on the pointer only while it lasts, and not the emergency exit.
-pub fn modded(code: u32, command: &Command) -> bool {
-    let own = hardware(code).is_some() || code == key::PRINT;
-    let stays = matches!(
+/// Whether a command takes the pointer back from whoever holds it, as what
+/// leaves a window does: not what is pressed in the middle of a game, as the
+/// media keys and the screenshots are, not Alt+Tab, which takes the keyboard
+/// and with it any hold on the pointer only while it lasts, and not the
+/// emergency exit.
+pub fn frees_pointer(command: &Command) -> bool {
+    !matches!(
         command,
         Command::Quit
             | Command::Switch(_)
@@ -312,8 +325,20 @@ pub fn modded(code: u32, command: &Command) -> bool {
             | Command::SaveSound
             | Command::Record
             | Command::Shell(_)
-    );
-    !own && !stays
+            | Command::PickShot
+            | Command::ShootMonitor
+            | Command::Spawn(
+                Spawn::VolumeUp
+                    | Spawn::VolumeDown
+                    | Spawn::Mute
+                    | Spawn::MicMute
+                    | Spawn::BrightnessUp
+                    | Spawn::BrightnessDown
+                    | Spawn::PlayPause
+                    | Spawn::NextSong
+                    | Spawn::PreviousSong
+            )
+    )
 }
 
 /// Whether holding the keys of an action does it again and again: focusing,

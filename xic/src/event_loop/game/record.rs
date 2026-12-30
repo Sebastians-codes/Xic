@@ -163,8 +163,11 @@ impl EventLoop {
 
     /// Over a game there is no bar to see it in.
     fn say_what_ends_it(&mut self) {
-        let key = format!("{} ends it.", self.desktop.clips().record_key);
-        self.say("Recording", &key);
+        let ends = match self.desktop.clips().record_key {
+            Some(key) => format!("{key} ends it."),
+            None => "xlip ends it.".to_owned(),
+        };
+        self.say("Recording", &ends);
     }
 
     /// Whether `argv` runs, to record `order` or sound alone; else the user

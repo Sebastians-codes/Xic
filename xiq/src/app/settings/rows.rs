@@ -26,6 +26,8 @@ pub(in crate::app) struct Ctx<'a> {
     flash: Option<&'a str>,
     /// The page's first row, scrolled.
     first: i32,
+    /// From where to where the page has something open, not scrolled.
+    pub open: Option<(u32, u32)>,
     group: String,
     /// The card that is open: its top, and where its rows' items begin.
     top: i32,
@@ -53,6 +55,7 @@ impl<'a> Ctx<'a> {
             page,
             flash: v.find.flash.as_deref(),
             first,
+            open: None,
             group: String::new(),
             top: 0,
             from: 0,
@@ -69,7 +72,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// Puts the card under its rows, and their names beside their controls.
-    fn close(&mut self) {
+    pub fn close(&mut self) {
         let (labels, controls) = (std::mem::take(&mut self.labels), std::mem::take(&mut self.controls));
         if self.y <= self.top + CARD_PAD {
             self.y = self.top;
@@ -120,6 +123,12 @@ impl<'a> Ctx<'a> {
     /// How much the row of that name lights up, as it was gone to.
     pub fn lit(&self, name: &str) -> f32 {
         if self.flash == Some(name) { self.anim.peek(KEY_FLASH).unwrap_or(0.0) } else { 0.0 }
+    }
+
+    /// What is open is `h` high from `y` on: it is to be seen whole.
+    pub fn open_at(&mut self, y: i32, h: u32) {
+        let top = (y - self.first).max(0) as u32;
+        self.open = Some((top, top + h));
     }
 
     /// All down to there the page drew itself: no card goes under it.

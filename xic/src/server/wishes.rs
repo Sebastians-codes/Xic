@@ -30,6 +30,8 @@ pub enum ShellWish {
     Quit,
     Lock,
     Record,
+    /// The next key is to be told, not done; or not any more.
+    CatchKey(bool),
 }
 
 /// What a window says of itself as it maps; `(0, 0)` limits are none.

@@ -49,8 +49,8 @@ mod tests {
     #[test]
     fn rejects_all_of_them_for_one_that_cannot_be() {
         let many = "F9 ".repeat(MOST + 1);
-        // P writes, Mod+P pins.
-        for value in ["", " ", "Num1 P", "Num1 Mod+P", "Num1 none", &many] {
+        // P writes.
+        for value in ["", " ", "Num1 P", "Num1 none", &many] {
             assert!(read("shell-keys", value).is_err(), "{value:?}");
         }
     }

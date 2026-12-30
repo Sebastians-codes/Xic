@@ -6,6 +6,7 @@ use crate::desktop::clips::Tune;
 use crate::input::shortcut::Shortcut;
 
 const SECONDS: std::ops::RangeInclusive<u32> = 10..=120;
+const NONE: &str = "none";
 const MEGABITS: std::ops::RangeInclusive<u32> = 10..=100;
 
 pub(super) const KEYS: [Key; 11] = [
@@ -19,19 +20,16 @@ pub(super) const KEYS: [Key; 11] = [
     Key {
         name: "clip-key",
         shape: "text",
-        takes: "a free key such as F9, Alt+F10 or Mod+Shift+P",
-        read: |v| Shortcut::parse(v).map(Tune::Key).map(Change::Clips),
-        show: |now| now.clips.key.to_string(),
+        takes: "a free key such as F9, Alt+F10 or Mod+Shift+P, or none",
+        read: |v| key(v).map(Tune::Key).map(Change::Clips),
+        show: |now| said(now.clips.key),
     },
     Key {
         name: "record-key",
         shape: "text",
-        takes: "a free key; it records a window, an area or a screen, and ends that",
-        read: |v| {
-            let key = Shortcut::parse(v).map(Tune::RecordKey);
-            key.map(Change::Clips)
-        },
-        show: |now| now.clips.record_key.to_string(),
+        takes: "a free key, or none; it records a window, an area or a screen, and ends that",
+        read: |v| key(v).map(Tune::RecordKey).map(Change::Clips),
+        show: |now| said(now.clips.record_key),
     },
     Key {
         name: "clip-seconds",
@@ -78,9 +76,9 @@ pub(super) const KEYS: [Key; 11] = [
     Key {
         name: "sound-key",
         shape: "text",
-        takes: "a free key; it saves the last seconds of sound",
-        read: |v| Shortcut::parse(v).map(Tune::SoundKey).map(Change::Clips),
-        show: |now| now.clips.sound_key.to_string(),
+        takes: "a free key, or none; it saves the last seconds of sound",
+        read: |v| key(v).map(Tune::SoundKey).map(Change::Clips),
+        show: |now| said(now.clips.sound_key),
     },
     Key {
         name: "sound-microphone",
@@ -93,6 +91,18 @@ pub(super) const KEYS: [Key; 11] = [
         show: |now| on_off(now.clips.sound_microphone),
     },
 ];
+
+/// A key, or that there is none.
+fn key(text: &str) -> Option<Option<Shortcut>> {
+    match text {
+        NONE => Some(None),
+        text => Shortcut::parse(text).map(Some),
+    }
+}
+
+fn said(key: Option<Shortcut>) -> String {
+    key.map_or(NONE.to_owned(), |key| key.to_string())
+}
 
 fn rate(text: &str) -> Option<u32> {
     text.parse().ok().filter(|n| CLIP_RATES.contains(n))
@@ -117,8 +127,9 @@ mod tests {
         let key = Shortcut::parse("Alt+F10").unwrap();
         assert_eq!(
             read("clip-key", "alt+f10"),
-            Ok(Change::Clips(Tune::Key(key)))
+            Ok(Change::Clips(Tune::Key(Some(key))))
         );
+        assert_eq!(read("clip-key", "none"), Ok(Change::Clips(Tune::Key(None))));
         assert_eq!(read("clips", "on"), Ok(Change::Clips(Tune::On(true))));
         assert_eq!(
             read("clip-seconds", "120"),
@@ -144,9 +155,7 @@ mod tests {
         );
         assert_eq!(
             read("sound-key", "F8"),
-            Ok(Change::Clips(Tune::SoundKey(
-                Shortcut::parse("F8").unwrap()
-            )))
+            Ok(Change::Clips(Tune::SoundKey(Shortcut::parse("F8"))))
         );
         assert_eq!(
             read("sound-clips", "on"),
@@ -155,9 +164,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_key_in_use_and_numbers_beyond() {
+    fn rejects_a_key_for_typing_and_numbers_beyond() {
         for (key, value) in [
-            ("clip-key", "Mod+Q"),
             ("clip-key", "g"),
             ("clips", "yes"),
             ("clip-seconds", "121"),

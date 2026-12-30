@@ -101,7 +101,8 @@ impl Model {
             }
             Event::FocusedOutput { output } => self.focused_output = output,
             Event::Quiet { quiet } => self.quiet = quiet != 0,
-            Event::Key { .. } => {}
+            // (A key is only told to whoever asks for one, which nothing here does yet.)
+            Event::Key { .. } | Event::Caught { .. } => {}
             Event::Recording { on, past } => {
                 let past = Duration::from_millis(past.into());
                 self.recording = Instant::now().checked_sub(past).filter(|_| on != 0);

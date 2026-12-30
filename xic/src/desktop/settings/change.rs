@@ -5,6 +5,7 @@ use layout::Tune;
 use crate::desktop::fades::Ring;
 use crate::desktop::monitors::screens::{Homes, Put};
 use crate::desktop::opens::Own;
+use crate::input::binds::Binds;
 use crate::input::layouts::{Caps, Layouts};
 use crate::input::shortcut::Shortcut;
 use crate::modes::Wish;
@@ -78,6 +79,8 @@ pub enum Change {
     Clips(crate::desktop::clips::Tune),
     /// The keys that are the shell's.
     ShellKeys(Vec<Shortcut>),
+    /// What keys do instead of what they do as xic comes.
+    Binds(Binds),
     /// Windows open floating, not in the strip.
     NewWindowsFloat(bool),
     /// Or on single workspaces, whatever they do elsewhere.

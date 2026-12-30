@@ -226,6 +226,19 @@ impl Theme {
     }
 }
 
+/// What became of a key asked for ([`Backend::catch_key`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caught {
+    /// Something can have it.
+    Fits,
+    /// It is needed for typing.
+    Types,
+    /// The compositor has no name for it.
+    Nameless,
+    /// None was pressed.
+    GivenUp,
+}
+
 pub trait Backend {
     /// Short name for logs.
     fn name(&self) -> &'static str;
@@ -297,6 +310,9 @@ pub trait Backend {
         &[]
     }
     fn set_setting(&self, _name: &str, _value: &str) {}
+    /// Asks for the next key pressed, to be told instead of done
+    /// ([`Caught`]), or not any more.
+    fn catch_key(&self, _on: bool) {}
     /// The sizes and rates that the output of this name can have, where the
     /// compositor says; none for one that can have no other.
     fn modes(&self, _output: &str) -> &[ScreenMode] {

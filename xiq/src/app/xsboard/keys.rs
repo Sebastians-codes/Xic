@@ -8,6 +8,7 @@ use crate::app::xlip::key_name;
 const KEY_WAIT: Duration = Duration::from_millis(600);
 /// What xic calls the keys that are ours, and those that are xlip's.
 const OURS: &str = "shell-keys";
+const BINDS: &str = "binds";
 const XLIPS: [&str; 3] = ["clip-key", "record-key", "sound-key"];
 
 /// What a key is for.
@@ -47,11 +48,17 @@ fn given(board: &Board, what: For, key: &str) -> (Board, Option<String>) {
 }
 
 impl Xsboard {
-    /// The keys there are, each with what it does.
-    pub(in crate::app) fn keyed(&self) -> Vec<(String, String)> {
-        let pads = self.board.pads.iter().filter_map(|p| Some((p.key.clone()?, p.name.clone())));
-        let stop = self.board.stop.iter().map(|key| (key.clone(), "Stop all sounds".to_string()));
+    /// The keys there are, each with which sound it plays, or none if it
+    /// stops them, and what that is called.
+    pub(in crate::app) fn keyed(&self) -> Vec<(Option<u32>, String, String)> {
+        let pads = self.board.pads.iter().filter_map(|p| Some((Some(p.id), p.key.clone()?, p.name.clone())));
+        let stop = self.board.stop.iter().map(|key| (None, key.clone(), "Stop all sounds".to_string()));
         pads.chain(stop).filter(|_| self.board.on).collect()
+    }
+
+    /// The next key is one of its own.
+    pub(in crate::app) fn is_keying(&self) -> bool {
+        self.panel.as_ref().is_some_and(|p| p.keying.is_some())
     }
 }
 
@@ -61,22 +68,51 @@ impl AppState {
         settings.iter().find(|s| s.name == name).map(|s| s.value.as_str())
     }
 
+    /// The keys of `board` as xic is asked for them: without those that the
+    /// user has do something else, for one of which it would refuse them all.
+    fn board_keys(&self, board: &Board) -> String {
+        let keys = board.keys();
+        let free: Vec<&str> = keys.split(' ').filter(|key| !self.is_bound(key)).collect();
+        if free.is_empty() { "none".into() } else { free.join(" ") }
+    }
+
+    /// The user has that key do something of xic's, or start a command.
+    fn is_bound(&self, key: &str) -> bool {
+        let binds = self.board_setting(BINDS).unwrap_or_default();
+        binds.split(' ').filter_map(|b| b.split_once('=')).any(|(bound, does)| bound == key && does != "none")
+    }
+
     /// Has xic give us the board's keys, if it does not; each list it does not
-    /// take is only asked for once.
+    /// take is only asked for once, and again after other keys changed.
     fn give_keys(&mut self) {
         if self.xsboard.trying.is_some() {
             return;
         }
-        let wanted = self.xsboard.board.keys();
+        let wanted = self.board_keys(&self.xsboard.board);
+        let asked = (wanted.clone(), self.board_setting(BINDS).unwrap_or_default().to_string());
         match self.board_setting(OURS) {
             None => {}
             Some(now) if now == wanted => self.xsboard.given = None,
-            Some(_) if self.xsboard.given.as_ref() == Some(&wanted) => {}
+            Some(_) if self.xsboard.given.as_ref() == Some(&asked) => {}
             Some(_) => {
                 self.backend.iter().for_each(|b| b.set_setting(OURS, &wanted));
-                self.xsboard.given = Some(wanted);
+                self.xsboard.given = Some(asked);
             }
         }
+    }
+
+    /// These sounds have those keys now, or none: chosen on the page of all
+    /// shortcuts, which knows what else has one.
+    pub(in crate::app) fn xsboard_take(&mut self, keys: &[(Option<u32>, Option<String>)]) {
+        let board = &mut self.xsboard.board;
+        for (id, key) in keys {
+            match id {
+                Some(id) => board.pad_mut(*id).into_iter().for_each(|p| p.key = key.clone()),
+                None => board.stop = key.clone(),
+            }
+        }
+        self.board_changed();
+        self.dirty_xsboard();
     }
 
     /// Something of the board is another now, its keys maybe.
@@ -135,9 +171,12 @@ impl AppState {
         if XLIPS.iter().any(|name| self.board_setting(name) == Some(&key)) {
             return self.xsboard.note(format!("{key} is a key of xlip: take another one"));
         }
+        if self.is_bound(&key) {
+            return self.xsboard.note(format!("{key} is a shortcut of yours: take another one"));
+        }
         let board = given(&self.xsboard.board, what, &key).0;
         if let Some(b) = &self.backend {
-            b.set_setting(OURS, &board.keys());
+            b.set_setting(OURS, &self.board_keys(&board));
         }
         self.xsboard.trying = Some(Trying { what, key, board, since: Instant::now() });
         self.wait_for_board_key();
@@ -146,7 +185,7 @@ impl AppState {
     /// Keeps the key xic was asked for once it took it, or says it did not.
     pub(super) fn wait_for_board_key(&mut self) {
         let Some(trying) = &self.xsboard.trying else { return };
-        let taken = self.board_setting(OURS) == Some(&trying.board.keys());
+        let taken = self.board_setting(OURS) == Some(&self.board_keys(&trying.board));
         if !taken && trying.since.elapsed() <= KEY_WAIT {
             return;
         }

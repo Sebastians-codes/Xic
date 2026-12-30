@@ -1,34 +1,34 @@
 # Windows
-Focus left, right | Super+H/L
-Focus down, up | Super+J/K
-Move left, right | Super+Shift+H/L
-Move down, up | Super+Shift+J/K
-In or out of a stack | Super+Alt+H/L
-Move the whole column | Super+Shift+,/.
-Next width | Super+R
-Narrower, wider | Super+-/=
-Maximize | Super+F
-Fullscreen | Super+Shift+F
-Close | Super+Q
-A small live picture that stays | Super+P
+Focus left, right | Super+H/L | focus-left focus-right
+Focus down, up | Super+J/K | focus-down focus-up
+Move left, right | Super+Shift+H/L | move-left move-right
+Move down, up | Super+Shift+J/K | move-down move-up
+In or out of a stack | Super+Alt+H/L | stack-left stack-right
+Move the whole column | Super+Shift+,/. | move-column-left move-column-right
+Next width | Super+R | next-width
+Narrower, wider | Super+-/= | narrower wider
+Maximize | Super+F | maximize
+Fullscreen | Super+Shift+F | fullscreen
+Close | Super+Q | close
+A small live picture that stays | Super+P | small-picture
 
 # Finding a window
-All windows and workspaces | Super+Tab
-Switch window | Alt+Tab
-The other way | Alt+Shift+Tab
-Of the same app | Alt+`
+All windows and workspaces | Super+Tab | overview
+Switch window | Alt+Tab | switch-window
+The other way | Alt+Shift+Tab | switch-window
+Of the same app | Alt+` | switch-window-of-app
 
 # Floating
-Float, or tile again | Super+V
-Focus them, and back | Super+Shift+V
-Maximize, its own size again | Super+↑/↓
-Left half, right half | Super+←/→
-Put away out of sight | Super+Shift+S
-Bring it here, or away again | Super+S
+Float, or tile again | Super+V | float
+Focus them, and back | Super+Shift+V | focus-floating
+Maximize, its own size again | Super+↑/↓ | focus-up focus-down
+Left half, right half | Super+←/→ | focus-left focus-right
+Put away out of sight | Super+Shift+S | put-away
+Bring it here, or away again | Super+S | bring-back
 
 # Workspaces
-Go to one | Super+1–0
-Move the column to one | Super+Shift+1–0
+Go to one | Super+1–0 | workspace-1–10
+Move the column to one | Super+Shift+1–0 | move-to-workspace-1–10
 Next, previous | Super+Wheel
 
 # Mouse
@@ -38,27 +38,37 @@ Its usual size | Super+Right double click
 Resize by its border | Left drag
 
 # Programs
-Launcher | Super | super-launcher
-Launcher | Super+Backspace
-Terminal | Super+Enter
-Next wallpaper | Super+W
-Pick a wallpaper | Super+Shift+W
+Launcher | Super | with super-launcher
+Launcher | Super+Backspace | launcher
+Terminal | Super+Enter | terminal
+Next wallpaper | Super+W | next-wallpaper
+Pick a wallpaper | Super+Shift+W | pick-wallpaper
 
 # Screenshots and recording
-Screenshot of what you pick | Print
-Screenshot of the monitor | Shift+Print
+Screenshot of what you pick | Print | screenshot
+Screenshot of the monitor | Shift+Print | screenshot-monitor
 Record, and stop | {record-key}
-Save a game's last seconds | {clip-key} | clips
-Save the last seconds of sound | {sound-key} | sound-clips
+Save a game's last seconds | {clip-key} | with clips
+Save the last seconds of sound | {sound-key} | with sound-clips
 
 # System
-Lock | Super+Ctrl+L
-Log out, restart, shut down | Super+Esc
-Next keyboard language | Super+Space
+Lock | Super+Ctrl+L | lock
+Log out, restart, shut down | Super+Esc | power-menu
+Next keyboard language | Super+Space | next-language
 Volume, music, brightness | Media keys
 
 # When something is wrong
 Leave xic at once | Ctrl+Alt+Backspace
 A text terminal | Ctrl+Alt+F1–F12
-How fast xic draws | Super+Shift+O
-Direct scanout of games | Super+Shift+D
+How fast xic draws | Super+Shift+O | frame-times
+Direct scanout of games | Super+Shift+D | direct-scanout
+
+# Not shown
+As the letters do | Super+Shift+←/→ | move-left move-right
+As the letters do | Super+Shift+↓/↑ | move-down move-up
+The other way | Alt+Shift+` | switch-window-of-app
+
+# Not shown, whatever is held
+Media keys | VolumeUp/VolumeDown/Mute/MicMute | volume-up volume-down mute mute-microphone
+Media keys | BrightnessUp/BrightnessDown | brightness-up brightness-down
+Media keys | PlayPause/NextSong/PreviousSong | play-pause next-song previous-song

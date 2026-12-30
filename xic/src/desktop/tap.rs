@@ -85,7 +85,9 @@ impl Desktop {
     }
 
     fn tapped(&mut self) {
-        if self.locked || self.switcher.active() || self.drag_cursor().is_some() {
+        // (Held for a key that is waited for, and let go of again.)
+        let busy = self.switcher.active() || self.keys.waiting();
+        if self.locked || busy || self.drag_cursor().is_some() {
             return;
         }
         // As the bind has it: it takes the keyboard, and the pointer back.

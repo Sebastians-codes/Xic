@@ -41,6 +41,7 @@ animation-ms|200|number 0 2000 50
 swipe-speed|25|number 5 100 5
 swipe-throw|300|number 0 1000 50
 clips|on|choice off on
+binds|none|text
 clip-key|Alt+F10|text
 record-key|Alt+F9|text
 clip-seconds|30|number 10 120 5
@@ -115,6 +116,8 @@ pub(super) fn view(n: usize) -> View {
         keyboard: keyboard::tests::state(std::env::var("XIQ_LANGUAGE").ok()),
         recording: None,
         sounds: Vec::new(),
+        commands: Vec::new(),
+        shortcuts: shortcuts::tests::state(std::env::var("XIQ_SHORTCUT").ok()),
         xic: std::env::var_os("XIQ_XIC").map(|_| told()),
         idle: Default::default(),
         night: crate::services::nightlight::Kept { timed: true, ..Default::default() },
@@ -146,7 +149,7 @@ pub(super) fn one_monitor() -> AppState {
 
 #[test]
 fn codes_round_trip() {
-    for a in [Act::Keys, Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::BarDate, Act::BarWidth(1), Act::BarHeight(2), Act::BarZoom(3), Act::PartShown(4), Act::PartText(5), Act::PartMove(6), Act::PartsUsual, Act::DockOn, Act::DockEdge(3), Act::BarEdge(2), Act::DockMode(2), Act::DockReserve, Act::DockLauncher, Act::DockHeight(4), Act::DockIcons(3), Act::DockWidth(2), Act::DockLook(4), Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::Page(2), Act::Border(3), Act::BorderWidth(6), Act::Frost(2), Act::Night, Act::NightWarmth, Act::NightHours(2, 1), Act::NightHere(1), Act::Find, Act::Found(3), Act::Close, Act::Everywhere, Act::PanelPlace(1, 2), Act::PanelOff(2), Act::PanelTry(1), Act::AppsLook(1), Act::AppsRows(2), Act::WallsLook(3), Act::Arrives(4), Act::ClipsLook(5), Act::Mirrored, Act::XicSlide(6), Act::XicColour(7, 8), Act::XicWidth(9, 1), Act::XicKey(2), Act::NightFull, Act::ScreenDrag(1), Act::ScreenPrimary, Act::ScreenScale(3), Act::ScreenWs(9), Act::ScreensReset, Act::ScreenWsFree(1), Act::AppsPower, Act::ScreenSize(3), Act::ScreenRate(2), Act::ScreenKeep, Act::ScreenBack, Act::FolderChange, Act::FolderField, Act::FolderUp, Act::FolderUsual, Act::FolderInto(7), Act::FolderUse, Act::LanguageAdd, Act::LanguageField, Act::LanguageTake(7), Act::LanguageUp(1), Act::LanguageRemove(3), Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh, Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh, Act::Input(5, 2)] {
+    for a in [Act::Keys, Act::Tab(1), Act::Scale(3), Act::BarNp, Act::BarClock, Act::ClockMode(2), Act::Reserve, Act::BarDate, Act::BarWidth(1), Act::BarHeight(2), Act::BarZoom(3), Act::PartShown(4), Act::PartText(5), Act::PartMove(6), Act::PartsUsual, Act::DockOn, Act::DockEdge(3), Act::BarEdge(2), Act::DockMode(2), Act::DockReserve, Act::DockLauncher, Act::DockHeight(4), Act::DockIcons(3), Act::DockWidth(2), Act::DockLook(4), Act::BarLook(1), Act::Colours, Act::Wallpapers, Act::BarStyle(2), Act::Nav(1, 3), Act::Page(2), Act::Border(3), Act::BorderWidth(6), Act::Frost(2), Act::Night, Act::NightWarmth, Act::NightHours(2, 1), Act::NightHere(1), Act::Find, Act::Found(3), Act::Close, Act::Everywhere, Act::PanelPlace(1, 2), Act::PanelOff(2), Act::PanelTry(1), Act::AppsLook(1), Act::AppsRows(2), Act::WallsLook(3), Act::Arrives(4), Act::ClipsLook(5), Act::Mirrored, Act::XicSlide(6), Act::XicColour(7, 8), Act::XicWidth(9, 1), Act::XicKey(2), Act::NightFull, Act::ScreenDrag(1), Act::ScreenPrimary, Act::ScreenScale(3), Act::ScreenWs(9), Act::ScreensReset, Act::ScreenWsFree(1), Act::AppsPower, Act::KeyLine(9), Act::KeySlot(1), Act::KeyDo(3), Act::KeyPick(7), Act::ScreenSize(3), Act::ScreenRate(2), Act::ScreenKeep, Act::ScreenBack, Act::FolderChange, Act::FolderField, Act::FolderUp, Act::FolderUsual, Act::FolderInto(7), Act::FolderUse, Act::LanguageAdd, Act::LanguageField, Act::LanguageTake(7), Act::LanguageUp(1), Act::LanguageRemove(3), Act::MonDrag(1), Act::MonMode(3), Act::MonScale(2), Act::MonTransform(5), Act::MonOn, Act::MonApply, Act::MonCancel, Act::MonRefresh, Act::AsSelect(2), Act::AsAdd, Act::AsEdit, Act::AsRemove, Act::AsToggle, Act::AsSave, Act::AsCancel, Act::AsRefresh, Act::Input(5, 2)] {
         assert_eq!(Act::from_code(a.code()), Some(a));
     }
     // Autostart stays in 50–59 and Input in 60–69.
@@ -245,7 +248,12 @@ fn every_name_has_the_room_it_needs() {
                     for said in [&n.name, &n.sub].into_iter().filter(|s| !s.is_empty()) {
                         let (r, size) = text(said).unwrap_or_else(|| panic!("{} is cut short: {said}", PAGES[p as usize].name));
                         let words = Rect::new(r.x, r.y, f.measure(Family::Sans, said, size, 0.0), r.h);
-                        let under = hits.iter().find(|h| Rect::intersect(h.area, words).w > 0 && Rect::intersect(h.area, words).h > 0);
+                        // (A row that is pressed itself has all of its name on it.)
+                        let part = |h: &&Hit| {
+                            let both = Rect::intersect(h.area, words);
+                            both.w > 0 && both.h > 0 && both.w < words.w
+                        };
+                        let under = hits.iter().find(part);
                         assert!(under.is_none(), "{said} is under {:?}", under.unwrap().target);
                     }
                 }
@@ -275,7 +283,7 @@ fn each_of_xics_settings_can_be_changed_and_put_back() {
     for (i, s) in told().iter().enumerate() {
         let i = i as u8;
         let number = s.shape.starts_with("number");
-        let of_others = ["night", "scale", "keyboard-layouts", "workspace-windows", "free-workspaces"].iter().any(|n| s.name.starts_with(n)) || crate::services::compositor::xic::theme::owns(&s.name);
+        let of_others = ["binds", "night", "scale", "keyboard-layouts", "workspace-windows", "free-workspaces"].iter().any(|n| s.name.starts_with(n)) || crate::services::compositor::xic::theme::owns(&s.name);
         let once = usize::from(!of_others);
         if number {
             assert_eq!([has(Act::XicStep(i, 0)), has(Act::XicStep(i, 1)), has(Act::XicSlide(i)), has(Act::XicReset(i))], [once; 4], "{}", s.name);
@@ -511,6 +519,7 @@ fn changing_page_resets_the_scroll_and_capture() {
 /// `XIQ_PAGE=n` picks a page, `XIQ_NIRI=1` shows the niri section,
 /// `XIQ_XIC=1` xic's, `XIQ_FOLDER=~/` looks for wallpapers there,
 /// `XIQ_LANGUAGE=ger` for a language called that,
+/// `XIQ_SHORTCUT=wait`, `ask`, `two`, `new` or `find` for a shortcut being changed,
 /// `XIQ_SCROLL=n` scrolls the page's rows, `XIQ_STYLE=n` has the bar in a style,
 /// `XIQ_FREE=1` workspaces that belong to no screen.
 #[test]

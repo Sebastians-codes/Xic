@@ -213,10 +213,10 @@ fn rejects_program_keys_without_mod_or_with_extra_modifiers() {
 }
 
 #[test]
-fn accepts_mod_binds_as_such_and_rejects_media_keys_and_the_exit() {
+fn accepts_mod_binds_as_freeing_the_pointer_and_rejects_media_keys_and_the_exit() {
     let bound = |code, mask| {
         let command = press(code, Held::from_xkb(mask), false).expect("a bind");
-        modded(code, &command)
+        frees_pointer(&command)
     };
     assert!(bound(key::H, 0x40));
     assert!(bound(key::ENTER, 0x40));
@@ -291,8 +291,8 @@ fn accepts_print_as_a_screenshot_of_a_region_and_shift_print_of_the_screen() {
     let screen = Some(Command::ShootMonitor);
     assert_eq!(shot(Held::default()), region);
     assert_eq!(shot(PLAIN_SHIFT), screen);
-    // Not a Mod bind: a locked pointer stays locked.
-    assert!(!modded(key::PRINT, &Command::PickShot));
+    // A locked pointer stays locked.
+    assert!(!frees_pointer(&Command::PickShot));
 }
 
 #[test]

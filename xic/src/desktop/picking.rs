@@ -392,7 +392,7 @@ impl Desktop {
     /// A press that means nothing to the picker: whether nothing else may have
     /// it. The media keys and the lock work as they do anywhere.
     fn kept_from_all(&mut self, code: u32) -> bool {
-        let command = bindings::press(code, self.held, self.options.alt_is_mod);
+        let command = self.bind(code, self.held);
         let kept = !command.is_some_and(|c| bindings::while_locked(&c));
         if kept {
             self.swallow(code);
@@ -411,13 +411,11 @@ impl Desktop {
         {
             self.picking.modifiers = [depressed, latched, locked, group];
         }
-        let own = matches!(event, Event::Key { code, .. } if self.clips.set.record_key.is(code, self.held));
+        let own = matches!(event, Event::Key { code, .. } if self.clips.records(code, self.held));
         if !own && let Some(taken) = self.choose(event) {
             return taken;
         }
         let focused = self.focused_number();
-        let key = self.clips.set.record_key;
-        let held = self.held;
         let Some(open) = &mut self.picking.open else {
             return false;
         };
@@ -425,7 +423,7 @@ impl Desktop {
             Event::Key {
                 code,
                 pressed: true,
-            } if key.is(code, held) => {
+            } if own => {
                 self.swallow(code);
                 Answer::Leave
             }

@@ -41,7 +41,7 @@ mod panels;
 mod rows;
 pub(super) mod screens;
 mod shell;
-mod shortcuts;
+pub(super) mod shortcuts;
 mod theme;
 pub(super) mod tiles;
 pub(super) mod walls;
@@ -221,7 +221,11 @@ pub struct View {
     /// The Keyboard page's.
     pub keyboard: keyboard::State,
     /// The soundboard's keys, each with what it plays.
-    pub sounds: Vec<(String, String)>,
+    pub sounds: Vec<shortcuts::Sound>,
+    /// What the user has keys start, and what is being changed on the
+    /// Shortcuts page.
+    pub commands: Vec<crate::services::commands::Command>,
+    pub shortcuts: shortcuts::State,
     /// xic's setting whose key is being recorded.
     pub recording: Option<String>,
     pub idle: super::idle::IdlePrefs,
@@ -532,6 +536,8 @@ impl AppState {
             walls: self.settings_walls.clone(),
             keyboard: self.settings_keyboard.clone(),
             sounds: self.xsboard.keyed(),
+            commands: self.commands.all.clone(),
+            shortcuts: self.settings_shortcuts.clone(),
             recording: self.settings_capture.and_then(|_| self.settings_key_for.clone()),
             idle: self.idle_prefs,
             night: self.night.as_ref().map(|n| (**n).clone()).unwrap_or_default(),
@@ -568,6 +574,7 @@ impl AppState {
         if p != self.settings_page_now() || self.settings_find.on {
             self.settings_scroll = 0;
             self.settings_capture = None;
+            self.shortcuts_rest();
             self.settings_anim.turn();
             self.settings_page_opened(p);
         }
@@ -640,6 +647,7 @@ impl AppState {
             if !self.settings_anim.closing {
                 self.settings_anim.close();
                 self.settings_capture = None;
+                self.shortcuts_rest();
                 (self.settings_drag, self.settings_carry) = (None, None);
                 self.dirty_settings();
             }
@@ -670,6 +678,8 @@ impl AppState {
     pub(super) fn finish_settings_close(&mut self) {
         self.settings_anim.closing = false;
         self.settings_capture = None;
+        self.shortcuts_rest();
+        self.settings_shortcuts = Default::default();
         self.settings_screens = Default::default();
         self.settings_walls = Default::default();
         self.settings_keyboard = Default::default();
@@ -704,7 +714,10 @@ impl AppState {
         let name = self.outs[i].name.clone();
         match act {
             Act::Tab(k) => self.settings_tab = Some(k as usize),
-            Act::Find => self.settings_find.on = true,
+            Act::Find => {
+                self.shortcuts_rest();
+                self.settings_find.on = true;
+            }
             Act::Found(k) => self.settings_go(k as usize),
             Act::Close => return self.toggle_settings(),
             Act::Nav(k, p) => {
@@ -842,6 +855,7 @@ impl AppState {
                 self.settings_find = Default::default();
                 self.settings_scroll = 0;
             }
+            Key::Escape if self.shortcuts_rest() => {}
             Key::Escape => return self.toggle_settings(),
             k if looking => self.settings_find_key(k),
             // (A page that has a field to type in comes first.)

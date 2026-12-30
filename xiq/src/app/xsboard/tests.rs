@@ -196,6 +196,29 @@ fn a_key_that_is_in_use_changes_nothing() {
     assert!(app.xsboard.trying.is_none() && panel(&mut app).note.contains("xiq xsboard play"));
 }
 
+/// xic refuses all of them for one that does something else.
+#[test]
+fn a_key_that_the_user_has_for_something_else_is_not_asked_for() {
+    let (mut app, _shelf) = app("bound");
+    let asked = Asked::default();
+    let bound = |app: &mut AppState, keys: &str, binds: &str| {
+        let setting = |name: &str, value: &str| Setting { name: name.into(), value: value.into(), takes: String::new(), shape: "text".into(), default: None, kept: false };
+        app.backend = Some(Box::new(Xic { settings: vec![setting("shell-keys", keys), setting("binds", binds)], asked: asked.clone(), ..Default::default() }));
+        app.xsboard_heard();
+        asked.borrow_mut().drain(..).collect::<Vec<_>>()
+    };
+    assert_eq!(bound(&mut app, "Num1 Num2", "Num2=close Num1=none"), ["Num1"]);
+    app.try_key(For::Pad(3), "Num2".into());
+    assert!(asked.borrow().is_empty() && panel(&mut app).note.contains("shortcut of yours"));
+    // It is refused still, and only asked for again as other keys changed.
+    assert!(bound(&mut app, "none", "Num2=close Num1=none").is_empty());
+    assert_eq!(bound(&mut app, "none", "Num2=close"), ["Num1"]);
+    assert_eq!(bound(&mut app, "Num1", "none"), ["Num1 Num2"]);
+    app.xsboard_take(&[(Some(1), None), (Some(2), Some("Num5".into())), (None, Some("Num0".into()))]);
+    assert_eq!((key_of(&app, 1), key_of(&app, 2), app.xsboard.board.stop.as_deref()), (None, Some("Num5"), Some("Num0")));
+    assert_eq!(asked.borrow_mut().pop().unwrap(), "Num5 Num0");
+}
+
 #[test]
 fn the_keys_are_given_back_while_they_are_switched_off() {
     let (mut app, _shelf) = app("off");
