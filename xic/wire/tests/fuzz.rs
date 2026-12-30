@@ -177,6 +177,7 @@ fn random_bodies_never_panic_any_parser_or_trace() {
         ext_data_control_device_v1,
         ext_data_control_source_v1,
         ext_data_control_offer_v1,
+        xic_press_drag_v1,
     );
     assert_eq!(all.len(), Iface::ALL.len(), "list every interface above");
     let mut random = Random(0x9e37_79b9_7f4a_7c15);
