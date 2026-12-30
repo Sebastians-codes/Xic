@@ -87,7 +87,10 @@ impl Layout {
         let workspaces = config
             .workspaces
             .iter()
-            .map(|d| Workspace::new(d.name.clone(), d.monitor.clone()))
+            .map(|d| {
+                let home = d.monitor.clone().filter(|_| !config.free_workspaces);
+                Workspace::new(d.name.clone(), home)
+            })
             .collect();
         Layout {
             config,

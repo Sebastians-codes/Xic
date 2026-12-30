@@ -30,11 +30,18 @@ impl Desktop {
                 actions.push(Action::MoveWorkspaceToMonitor { workspace, monitor });
             }
         }
-        let shown = session.shown.iter().filter(|(m, _)| on(m).is_some());
-        // The one with the focus last, which so keeps it.
-        for name in shown.map(|(_, name)| name).chain(&session.focus) {
+        let shown = session.shown.iter().filter_map(|(m, n)| Some((on(m)?, n)));
+        for (monitor, name) in shown {
+            // One that belongs to none opens where the focus is.
+            actions.push(Action::FocusMonitor(monitor));
             actions.extend(named.get(name).copied().map(Action::FocusWorkspace));
         }
+        // The one with the focus last, which so keeps it.
+        let focus = session.focus.as_ref().and_then(|name| named.get(name));
+        actions.extend(focus.copied().map(Action::FocusWorkspace));
+        let homes = session.homes.iter();
+        let homes = homes.filter_map(|(n, m)| Some((*named.get(n)?, on(m)?)));
+        let homes: Vec<_> = homes.collect();
         for action in actions {
             self.apply(action);
         }
@@ -49,7 +56,8 @@ impl Desktop {
                 focused: w.focused,
             },
         });
-        self.returning = Returning::new(places.collect(), self.now);
+        let places = places.collect();
+        self.returning = Returning::new(places, self.now).map(|r| r.at_home(homes));
     }
 
     /// The windows that are still coming back.
@@ -96,7 +104,19 @@ impl Desktop {
         }
         let returning = self.returning.as_mut();
         let seat = returning.and_then(|r| r.take(window, about.app, Self::by(about), self.now));
-        seat.map(|seat| self.apply(Action::Reopen(seat))).is_some()
+        let Some(seat) = seat else {
+            return false;
+        };
+        let workspace = seat.workspace;
+        let free = self.layout.is_free(workspace);
+        self.apply(Action::Reopen(seat));
+        let home = self.returning.as_ref().and_then(|r| r.home(workspace));
+        // It belonged to no monitor: it is where it was, now that a window is
+        // on it again.
+        if let Some(monitor) = home.filter(|_| free).cloned() {
+            self.apply(Action::MoveWorkspaceToMonitor { workspace, monitor });
+        }
+        true
     }
 
     pub(super) fn returning_heard(&mut self, event: Event) {
@@ -120,6 +140,7 @@ mod tests {
     use layout::{Point, Size};
 
     use super::*;
+    use crate::desktop::settings::Change;
     use crate::desktop::{Options, Plug};
 
     fn id(serial: &str) -> MonitorId {
@@ -164,6 +185,37 @@ mod tests {
         }
         assert!(layout.shown().any(|w| w == WorkspaceId(6)));
         assert_eq!(layout.current_workspace(), WorkspaceId(1));
+    }
+
+    #[test]
+    fn workspaces_that_belong_to_no_monitor_come_back_as_they_were() {
+        use layout::{Stand, Width};
+        let (mut desktop, names) = two();
+        desktop.change(Change::FreeWorkspaces(true));
+        let mut session = session(&names, "7");
+        let own = desktop.monitors.own().name().id.clone();
+        session.shown.push((own, names[1].clone()));
+        let stand = Stand::Tiled {
+            column: 0,
+            row: 0,
+            width: Width::Auto,
+            pinned: false,
+            share: None,
+        };
+        session.windows.push(crate::reopen::Window {
+            app: "org.example.app".into(),
+            process: 0,
+            workspace: names[4].clone(),
+            stand,
+            fullscreen: false,
+            focused: true,
+        });
+        desktop.reopen(&session);
+        assert!(desktop.layout.is_free(WorkspaceId(4)));
+        assert!(desktop.layout.shown().any(|w| w == WorkspaceId(6)));
+        assert_eq!(desktop.layout.current_workspace(), WorkspaceId(1));
+        let place = desktop.returning().and_then(|r| r.home(WorkspaceId(4)));
+        assert_eq!(place.map(|m| &m.id), Some(&id("7")));
     }
 
     #[test]

@@ -53,6 +53,8 @@ pub struct PageView {
     pub trial: Option<modes::Tried>,
     /// Something here was changed for good.
     pub changed: bool,
+    /// Workspaces belong to no screen: they open on the one the user is on.
+    pub free: bool,
     /// Each workspace's name, and the screen it is on.
     pub workspaces: Vec<(String, Option<usize>)>,
     /// The screen that is dragged: where it is now, and where it would stand.
@@ -142,6 +144,11 @@ fn workspaces(c: &mut Ctx, pv: &PageView, sel: usize) {
         return;
     }
     let y = c.y;
+    if pv.free {
+        c.label(y, "Workspaces", "each opens on the screen you are on, as chosen under Windows");
+        c.y += ROW_I;
+        return;
+    }
     c.label(y, "Workspaces", if pv.outs.len() > 1 { "press one to bring it here" } else { "all of them are here" });
     let x = c.x1 - n * WS_W - (n - 1) * WS_GAP;
     c.beside(x, y, ROW_H);
@@ -273,6 +280,7 @@ pub(super) fn view(app: &AppState, named: &[usize]) -> PageView {
         moded: value("modes").is_some(),
         trial: app.screen_trial.as_ref().and_then(|t| t.tried(&outs)),
         changed: OURS.iter().any(|name| backend.keeps(name)),
+        free: value("free-workspaces").is_some_and(|v| v == "on"),
         workspaces: all.into_iter().take(12).map(|w| (w.name.clone(), on(&w.output))).collect(),
         outs,
         held,

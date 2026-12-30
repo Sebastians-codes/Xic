@@ -13,6 +13,15 @@ the M2 layout spec and the default `config.rs`.
 - **Any number on any monitor, including none.** Each workspace is assigned
   to a monitor by identity (make/model/serial, never the connector name,
   which renumbers). Today: 1–5 on the laptop panel, 6–10 on the ASUS.
+- **Or on no monitor until they are opened,** with the setting
+  `free-workspaces`, which is off unless chosen. An empty workspace then opens
+  on the monitor with the focus, whichever that is, by a key, a click or a
+  column moved to it. One that is shown or has windows, minimized ones too,
+  stays on its monitor: `Mod+<n>` goes there. The wheel goes past those that
+  are open elsewhere, and a monitor with nothing to show takes the first that is
+  free. An unplugged monitor's come back to it. A session in which nothing was
+  opened yet begins with 1, 2 and so on. Switched on later, everything that is
+  open stays where it is; switched off, each goes back to its own monitor.
 - **Empty workspaces still exist** (so `Mod+7` always works) but the bar
   only shows them if xiq decides to.
 - **When a monitor is missing,** its workspaces live on a connected monitor
@@ -658,7 +667,8 @@ settings; a test holds it against what the keys do.
   or the first is it.
 - `workspaces` gives workspaces to monitors, as `HDMI-A-1@1,2,3`; the others
   stay where the config has them. One that a key moves stays where it went
-  until the setting or its monitor changes.
+  until the setting or its monitor changes. It counts for nothing while
+  `free-workspaces` is on, and again as soon as that is off.
 - A monitor is named by its connector, or by its make, model and serial, which
   are the same on any port. Clients get those as the output's description.
 
@@ -758,7 +768,9 @@ settings; a test holds it against what the keys do.
 
 ### Opening the windows of before a restart again
 
-- Which windows are open, and where, is noted down a while after it changes
+- Only where the setting `reopen` asks for it (on xiq's Windows page). It is off
+  unless chosen: a session starts with no windows, and nothing is noted.
+- With it on, which windows are open, and where, is noted down a while after it changes
   and at a quit in order. The next session starts their apps again once it is
   unlocked (at once, if it starts with no lock), each window at its place and
   size on its workspace and monitor. A monitor that is gone is as in a session
@@ -780,8 +792,11 @@ settings; a test holds it against what the keys do.
 - Should xic fail within a minute of beginning this, the next start opens
   nothing, and the one after is as any; later than that a failure is as a
   restart. `xic reopen` opens what such a start left closed.
-- The setting `reopen` (on xiq's xic page) turns all of it off, and removes
-  what was noted. For one start without: Mod held while the screen is unlocked
+- The shell says that it is on later than windows begin to come, so a note that
+  is there speaks for it: only a session that had it on leaves one. The first
+  start after it was switched on is thus the next one. Switched off, what was
+  noted is removed. A note from when it was on without being chosen counts for
+  nothing. For one start without: Mod held while the screen is unlocked
   (`xic reopen` still opens them), or `xic reopen skip` before the end, which
   forgets this session.
 - A nested xic remembers nothing unless `XIC_REOPEN_FILE` names a file.

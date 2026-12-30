@@ -195,16 +195,20 @@ impl Layout {
                 .map(WorkspaceId)
                 .filter(move |&ws| self.host_index(ws) == Some(monitor))
         };
-        let name = m.info.name();
-        let exact = self.remembered.iter().find(|r| r.0 == name);
-        let alike = || self.remembered.iter().find(|r| r.0.id == name.id);
-        let remembered = exact.or_else(alike).map(|r| r.1);
-        [m.own, remembered]
+        [m.own, self.showed(monitor)]
             .into_iter()
             .flatten()
             .find(|&ws| hosted().any(|h| h == ws))
             .or_else(|| hosted().find(|&ws| self.is_own(monitor, ws)))
             .or_else(|| hosted().next())
+    }
+
+    /// What the monitor showed when it was last unplugged.
+    pub(crate) fn showed(&self, monitor: usize) -> Option<WorkspaceId> {
+        let name = self.monitors[monitor].info.name();
+        let exact = self.remembered.iter().find(|r| r.0 == name);
+        let alike = || self.remembered.iter().find(|r| r.0.id == name.id);
+        exact.or_else(alike).map(|r| r.1)
     }
 
     /// Restores what must hold after monitors or homes changed: every monitor
@@ -213,7 +217,10 @@ impl Layout {
         for i in 0..self.monitors.len() {
             let active = self.monitors[i].active;
             if active.is_none_or(|ws| self.host_index(ws) != Some(i)) {
-                self.monitors[i].active = self.fallback_active(i);
+                self.monitors[i].active = match self.config.free_workspaces {
+                    true => self.take_free(i),
+                    false => self.fallback_active(i),
+                };
             }
             if let Some(ws) = self.monitors[i].active.filter(|&ws| self.is_own(i, ws)) {
                 self.monitors[i].own = Some(ws);
@@ -230,6 +237,7 @@ impl Layout {
         if let Some(ws) = self.monitors.get(self.focused).and_then(|m| m.active) {
             self.current = ws;
         }
+        self.lead_free();
     }
 
     /// Before a second monitor of an identity arrives, the workspaces of that

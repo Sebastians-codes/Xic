@@ -61,6 +61,8 @@ pub enum Change {
     Primary(Option<String>),
     /// Which workspaces belong to which monitor.
     Workspaces(Vec<Homes>),
+    /// Or to none, until something is on them.
+    FreeWorkspaces(bool),
     FocusFollowsMouse(bool),
     Animations(bool),
     /// Fullscreen clients' buffers go to the display as they are.

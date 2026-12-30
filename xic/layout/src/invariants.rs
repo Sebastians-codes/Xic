@@ -33,6 +33,7 @@ impl Layout {
         self.no_empty_columns()?;
         self.focus_is_live()?;
         self.workspaces_on_one_monitor()?;
+        self.free_go_along()?;
         self.columns_are_sound()?;
         self.floats_are_sound()?;
         let carried = self.carried();
@@ -131,6 +132,16 @@ impl Layout {
         ensure(agrees, NAME, || {
             format!("focus on monitor {} but {:?}", self.focused, self.current)
         })
+    }
+
+    /// A free workspace would open on the monitor with the focus.
+    fn free_go_along(&self) -> Check {
+        for ws in (0..self.workspaces.len()).map(WorkspaceId) {
+            let host = self.host_index(ws);
+            let ok = !self.is_free(ws) || host.is_none_or(|i| i == self.focused);
+            ensure(ok, "inv_free_go_along", || format!("{ws:?} is on {host:?}"))?;
+        }
+        Ok(())
     }
 
     fn columns_are_sound(&self) -> Check {

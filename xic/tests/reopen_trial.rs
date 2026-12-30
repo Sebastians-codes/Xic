@@ -157,6 +157,38 @@ fn switched_off_the_note_is_gone_and_on_again_it_is_kept_up() {
     assert_eq!(run.remembered().windows.len(), 2);
 }
 
+/// As `xic set` lists it.
+fn setting(run: &Run) -> String {
+    let all = run.server.desktop().settings();
+    let mut lines = all.lines().filter_map(|l| l.strip_prefix("reopen "));
+    let line = lines.next().unwrap();
+    line.split(' ').next().unwrap().to_owned()
+}
+
+#[test]
+fn a_note_says_that_it_was_on_before_the_shell_can() {
+    let mut run = Run::new(&[(WEB, 1, 0, 0)]);
+    assert_eq!(setting(&run), "off");
+    run.begin();
+    assert_eq!(setting(&run), "on");
+    assert_eq!(run.starts(), [start("web --new", 0)]);
+    // So does one that a start failed over.
+    assert_eq!(setting(&failed()), "on");
+}
+
+#[test]
+fn rejects_a_note_from_when_nobody_had_to_ask_for_it() {
+    let mut run = Run::new(&[(WEB, 1, 0, 0)]);
+    let text = std::fs::read_to_string(run.file()).unwrap();
+    let old = text.replace("xic-reopen 2", "xic-reopen 1");
+    assert_ne!(old, text);
+    std::fs::write(run.file(), old).unwrap();
+    run.begin();
+    assert_eq!((run.starts(), setting(&run)), (vec![], "off".into()));
+    run.until(|run| notes(run) == 0);
+    assert_eq!(run.server.sleep_limit(), None);
+}
+
 #[test]
 fn a_quit_with_it_off_leaves_nothing() {
     let mut run = tried();

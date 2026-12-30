@@ -60,7 +60,8 @@ night-temperature|4500|number 2500 6500 100
 night-hours|always|text
 night-except|none|text
 night-fullscreen|on|choice off on
-reopen|on|choice off on
+reopen|off|choice off on
+free-workspaces|off|choice off on
 focus-ring-end|#ffc53d|colour
 focus-ring-angle|135|number 0 360 15
 focus-ring-opacity|1|number 0.1 1 0.05

@@ -231,7 +231,7 @@ fn a_quit_while_they_come_leaves_the_file_as_it_was() {
 #[test]
 fn rejects_a_damaged_file_and_accepts_none() {
     let mut run = Run::new(&[(WEB, 1, 0, 0)]);
-    std::fs::write(run.file(), "xic-reopen 1\nwindow").unwrap();
+    std::fs::write(run.file(), "xic-reopen 2\nwindow").unwrap();
     run.begin();
     assert_eq!(run.starts(), []);
     let mut run = Run::new(&[]);

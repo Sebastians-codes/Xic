@@ -222,7 +222,7 @@ impl Desktop {
             titled: false,
             quit: false,
             locked: false,
-            reopens: true,
+            reopens: false,
             look: Look::default(),
             follows_mouse: true,
             settings_version: 0,

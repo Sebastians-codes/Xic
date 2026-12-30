@@ -9,7 +9,7 @@ use crate::monitor::MonitorName;
 
 impl Layout {
     /// Shows a workspace on the monitor that hosts it and focuses that monitor.
-    pub(super) fn focus_workspace(&mut self, ws: WorkspaceId) {
+    pub(crate) fn focus_workspace(&mut self, ws: WorkspaceId) {
         if self.workspace(ws).is_none() {
             return;
         }

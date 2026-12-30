@@ -59,6 +59,43 @@ fn shows(desktop: &Desktop, connector: &str) -> Option<usize> {
     desktop.layout().shown_on(monitor.name()).map(|ws| ws.0 + 1)
 }
 
+/// What the shell is told of where workspace `n` is.
+fn told(desktop: &Desktop, n: usize) -> String {
+    let mut snapshot = crate::server::Snapshot::default();
+    desktop.snapshot(&mut snapshot);
+    snapshot.workspaces[n - 1].output.clone()
+}
+
+#[test]
+fn free_workspaces_start_with_the_first_and_are_on_no_monitor_until_opened() {
+    let mut desktop = two();
+    assert_eq!(shows(&desktop, "HDMI-A-1"), Some(6));
+    assert_eq!(told(&desktop, 7), "HDMI-A-1");
+    set(&mut desktop, "free-workspaces", "on");
+    assert_eq!(shows(&desktop, "HDMI-A-1"), Some(2));
+    assert_eq!([2, 7].map(|n| told(&desktop, n)), ["HDMI-A-1", ""]);
+    let beside = desktop.monitors.named("HDMI-A-1").unwrap().name().clone();
+    desktop.apply(Action::FocusMonitor(beside));
+    desktop.apply(Action::FocusWorkspace(WorkspaceId(2)));
+    assert_eq!(shows(&desktop, "HDMI-A-1"), Some(3));
+    assert_eq!([2, 3].map(|n| told(&desktop, n)), ["", "HDMI-A-1"]);
+}
+
+#[test]
+fn workspaces_are_the_monitors_again_once_they_are_not_free() {
+    let mut desktop = two();
+    set(&mut desktop, "workspaces", "HDMI-A-1@2,3");
+    set(&mut desktop, "free-workspaces", "on");
+    // Asked for meanwhile, it holds afterwards.
+    set(&mut desktop, "workspaces", "HDMI-A-1@4");
+    assert_eq!(told(&desktop, 4), "");
+    set(&mut desktop, "free-workspaces", "off");
+    let on: Vec<_> = (1..=10).map(|n| told(&desktop, n)).collect();
+    let beside = |n: &usize| on[n - 1] == "HDMI-A-1";
+    let there: Vec<usize> = (1..=10).filter(beside).collect();
+    assert_eq!(there, [4, 6, 7, 8, 9, 10]);
+}
+
 #[test]
 fn accepts_a_monitor_beside_the_first_which_takes_its_workspaces() {
     let mut desktop = Desktop::new(Options::default());

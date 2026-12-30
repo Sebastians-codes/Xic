@@ -28,6 +28,7 @@ impl Run {
         };
         let config = Config {
             view_mode,
+            free_workspaces: rng.below(2) == 0,
             ..config(rng.below(11))
         };
         let mut run = Run {
@@ -266,6 +267,7 @@ impl Run {
             4 => Action::FocusMonitor([name_a(), name_b()][self.rng.below(2)].clone()),
             0 => Action::FocusWorkspace(workspace),
             1 => Action::MoveColumnToWorkspace(workspace),
+            2 if self.rng.below(8) == 0 => Action::StartFree,
             2 => Action::WheelWorkspace(self.vertical()),
             _ => Action::MoveWorkspaceToMonitor {
                 workspace,
@@ -277,7 +279,8 @@ impl Run {
     /// Any setting, values far apart among them.
     fn tune(&mut self) -> Tune {
         let share = [0.01, 0.1, 0.5, 0.9, 1.0][self.rng.below(5)];
-        match self.rng.below(9) {
+        match self.rng.below(10) {
+            8 => Tune::FreeWorkspaces(self.rng.below(2) == 0),
             0 => Tune::Gaps([0, 4, 40, 256][self.rng.below(4)]),
             1 => Tune::DefaultWidth(share),
             2 => Tune::Presets(vec![share / 2.0, share]),
