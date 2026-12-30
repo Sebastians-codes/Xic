@@ -155,9 +155,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_key_in_use_and_numbers_beyond() {
+    fn rejects_a_key_for_typing_and_numbers_beyond() {
         for (key, value) in [
-            ("clip-key", "Mod+Q"),
             ("clip-key", "g"),
             ("clips", "yes"),
             ("clip-seconds", "121"),

@@ -615,6 +615,21 @@ the grab moves it. xiq redraws for none of those: its dock and bar look at the
 place as they step, and a window whose place it was never told counts as
 covering them.
 
+## What a key does
+
+`Desktop::bind` (`desktop/binds.rs`) is the one place that says it, in this
+order: the ways out (`bindings::fixed`), the user's changes (`input/binds.rs`),
+the keys with a setting of their own, and `bindings::press`, which is xic as it
+comes. Never ask `press` alone what a key does: only tests may. A new command a
+key can have gets a name in `bindings/named.rs`, which a test asks for; a name
+is saved by the user, so it is never changed or given to something else. Whether
+a setting can have a key is asked as it is set (`Desktop::in_use`), of the binds
+as they are then: xiq sends its saved settings by name, `binds` before the
+others, and that has to stay so.
+
+A command says for itself whether it takes the pointer from a game
+(`frees_pointer`), whatever key it is on.
+
 ## Control socket
 
 `xic dump`, `xic windows`, `xic set` and `xic reopen` talk to

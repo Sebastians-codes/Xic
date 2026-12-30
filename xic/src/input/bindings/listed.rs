@@ -4,11 +4,8 @@ use super::*;
 use crate::input::shortcut::NAMES;
 
 const LIST: &str = include_str!("../../../shortcuts.txt");
-/// Keys that no bind of the user's can have, or that the list says as they are
-/// printed.
-const ODD: [(&str, u32); 14] = [
-    ("Esc", key::ESC),
-    ("Print", key::PRINT),
+/// Keys that the list says as they are printed.
+const ODD: [(&str, u32); 12] = [
     ("-", key::MINUS),
     ("=", key::EQUAL),
     (",", key::COMMA),

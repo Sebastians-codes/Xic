@@ -4,7 +4,7 @@
     xic's own protocol, between xic and its shell (xiq). Not a standard.
   </copyright>
 
-  <interface name="xic_shell_v1" version="16">
+  <interface name="xic_shell_v1" version="17">
     <description summary="what xic's shell sees of it, and asks of it">
       Offered only to programs xic starts itself. Binding it is answered with
       the whole state: every workspace, every window, the focused output, then
@@ -221,6 +221,18 @@
         pointer is.
       </description>
       <arg name="window" type="uint"/>
+    </request>
+
+    <request name="catch_key" since="17">
+      <description summary="have the next key told, not done">
+        The next key pressed that is no modifier goes to no window and does
+        nothing: a caught event tells of it, for the user to give it to
+        something. That ends it, and so do Esc alone, ten seconds without a
+        key, the screen being locked, and this request with on 0, each with a
+        caught event that says so. Asked again meanwhile it goes on, from the
+        start. Leaving xic and going to a text terminal work as ever.
+      </description>
+      <arg name="on" type="uint" summary="1 to have it told, 0 not any more"/>
     </request>
 
     <event name="workspace">
@@ -446,6 +458,27 @@
       <arg name="window" type="uint"/>
       <arg name="width" type="int"/>
       <arg name="height" type="int"/>
+    </event>
+
+    <enum name="caught_outcome" since="17">
+      <entry name="fits" value="0" summary="something can have the key"/>
+      <entry name="types" value="1" summary="it is needed for typing"/>
+      <entry name="nameless" value="2" summary="xic does not know it by a name"/>
+      <entry name="given_up" value="3" summary="no key was pressed"/>
+    </enum>
+
+    <event name="caught" since="17">
+      <description summary="what became of the key asked for">
+        The answer to catch_key, told at once and by itself, as key is. The
+        key is named as the setting binds has it, and does is what it does as
+        things are, by the name of that there, or by one of its own if no key
+        can be given it: switch-window and switch-window-of-app, and
+        clip-key, sound-key and record-key, which are settings. Each is empty
+        where there is none.
+      </description>
+      <arg name="key" type="string"/>
+      <arg name="does" type="string"/>
+      <arg name="outcome" type="uint" enum="caught_outcome"/>
     </event>
   </interface>
 </protocol>

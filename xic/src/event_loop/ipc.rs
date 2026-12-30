@@ -13,6 +13,9 @@ impl EventLoop {
         for key in self.desktop.take_shell_keys() {
             self.server.tell_key(&key.to_string());
         }
+        if let Some(caught) = self.desktop.take_caught() {
+            self.server.tell_caught(&caught);
+        }
         let layout = self.desktop.take_changed();
         let server = self.server.shared.ipc.take_dirty() || self.server.lock_news();
         if (layout || server) && self.server.shared.ipc.listened() {

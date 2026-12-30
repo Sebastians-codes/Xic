@@ -176,7 +176,8 @@ the M2 layout spec and the default `config.rs`.
 - The save key writes them to `~/Videos/Clips` as an MP4 named after the game
   and the time, and says so, also while notifications are quiet.
 - Choosing a key for clips in xlip switches them on.
-- `clip-key` is any key xic does not use: one that types needs Mod, Ctrl or Alt
+- `clip-key` is any key that does nothing in xic, as it comes or as the user
+  changed it (Keys of the user's own): one that types needs Mod, Ctrl or Alt
   with it, one that does not (F9, Insert) can stand alone, and so can those of
   the number pad (`Num5`), whose signs are on the rest of the keyboard too. The
   key is not the game's while clips are on.
@@ -225,6 +226,34 @@ the M2 layout spec and the default `config.rs`.
   its soundboard there.
 - A key that is xic's, or one of the clips', stays that. None are the shell's
   behind the lock.
+
+## Keys of the user's own
+
+- `binds` has what keys do instead of the table under Keybindings, and only
+  that: `Mod+X=close Mod+Q=none`. What is not in it stays, so a new bind of
+  xic's reaches everyone who has nothing else on its key. `none` for all of it
+  is no change.
+- A key is written as `clip-key` is, and can be one that xic uses, the media
+  keys and Print among them. It is a place on the keyboard: the name is what a
+  US keyboard has there, whatever the language.
+- What a key can do has a name (`input/bindings/named.rs`; `xic set binds`
+  with one that is not says them all). `none` gives the key up: programs get
+  it, or a setting such as `clip-key` can have it. `shell` has the shell told of it
+  (`xic_shell_v1.key`), for whatever the shell has it for. A command cannot be
+  named: xic runs only its own.
+- One key does one thing: the user's change goes before `clip-key`, `sound-key`,
+  `record-key` and `shell-keys`, and those before a bind of xic's that was given
+  up. They are refused a key that does something.
+- Not to be changed: Ctrl+Alt+Backspace, Ctrl+Alt+F1–F12, what the mouse does
+  with Mod held, the keys that count while Alt+Tab chooses or in the overview,
+  and which modifier Mod is. Alt+Tab can be given up or do something else, but
+  no other key starts it: it ends as Alt is let go of.
+- Behind the lock a key does what it could do there anyway (sound, brightness,
+  music, lock, the next language), whichever it is.
+- For a settings page that asks for a key, the shell can have the next one told
+  instead of done, with what it does now (`xic_shell_v1.catch_key`, 17): one
+  key, for ten seconds at most, never behind the lock. Esc alone ends it, and so
+  no shortcut can be changed to it.
 
 ## Sharing the screen
 
@@ -480,8 +509,9 @@ single one, and its title over it. A minimized window's own icon has that one.
 
 ## Keybindings (Mod = Super)
 
-`shortcuts.txt` has them in a few plain words, for the page of them in xiq's
-settings; a test holds it against what the keys do.
+As xic comes: `binds` changes them (Keys of the user's own). `shortcuts.txt`
+has them in a few plain words, for the page of them in xiq's settings; a test
+holds it against what the keys do.
 
 | Keys | Action |
 |---|---|

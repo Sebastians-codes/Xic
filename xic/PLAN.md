@@ -403,7 +403,7 @@ xic/                     cargo workspace
                          system answered (server/answers.rs: descriptor
                          lengths, whether a buffer was ready), which a replay
                          gives back in place of its stand-ins' own
-    input/               bindings.rs (evdev codes + xkb modifier bits),
+    input/               bindings.rs (evdev codes + xkb modifier bits), binds.rs (the user's),
                          layouts.rs (the layouts and Caps Lock chosen),
                          keymap.rs (the embedded keymap, and a compiled one's
                          modifier keys read), keyboard.rs, pointer.rs,

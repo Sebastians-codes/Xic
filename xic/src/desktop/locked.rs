@@ -16,6 +16,7 @@ impl Desktop {
             self.end_gesture();
             self.locked = locked;
             self.repeat.stop();
+            self.keys.give_up();
             self.end_switch(false);
             self.cancel_drag();
             self.apply(layout::Action::Overview(false));

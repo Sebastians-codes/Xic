@@ -148,6 +148,11 @@ impl Desktop {
             self.spawns.push(Spawn::Lock);
             return;
         }
+        // Answered at once behind the lock.
+        if let ShellWish::CatchKey(on) = wish {
+            self.wait_for_key(on);
+            return;
+        }
         // A locked session is not to be rearranged, nor ended: what lies
         // beneath it would show. The emergency exit still ends it.
         if self.locked {
@@ -188,7 +193,7 @@ impl Desktop {
             }
             ShellWish::Quit => self.quit = true,
             ShellWish::Record => self.toggle_recording(),
-            ShellWish::Lock => {}
+            ShellWish::Lock | ShellWish::CatchKey(_) => {}
         }
     }
 }

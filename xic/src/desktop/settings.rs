@@ -3,19 +3,20 @@
 //! `config.rs` stays what it starts with, and xiq sends again what was
 //! changed on its settings page.
 
-use std::fmt::Write;
 use std::time::Duration;
 
 use layout::{Action, Config, Tune, ViewMode};
 
 use super::Desktop;
 use crate::game as game_mode;
+use crate::input::binds::Binds;
 use crate::input::layouts::Chosen;
 use crate::input::shortcut::Shortcut;
 use crate::night::Night;
 use crate::render::scale;
 use crate::render::scene::Look;
 
+mod binds;
 mod change;
 mod clips;
 mod game;
@@ -76,6 +77,7 @@ struct Now<'a> {
     game: &'a game_mode::Settings,
     clips: super::clips::Settings,
     shell_keys: &'a [Shortcut],
+    binds: &'a Binds,
     keymap: &'a Chosen,
 }
 
@@ -95,6 +97,7 @@ fn keys() -> impl Iterator<Item = &'static Key> {
         .chain(game::KEYS.iter())
         .chain(clips::KEYS.iter())
         .chain(shell::KEYS.iter())
+        .chain(binds::KEYS.iter())
         .chain(windows::KEYS.iter())
         .chain(keyboard::KEYS.iter())
 }
@@ -385,7 +388,8 @@ pub(super) fn colour(value: &str) -> Option<u32> {
 pub fn read(key: &str, value: &str) -> Result<Change, String> {
     let found = keys().find(|k| k.name == key);
     let found = found.ok_or_else(|| format!("unknown setting {key:?}; `xic set` lists them"))?;
-    (found.read)(value).ok_or_else(|| format!("{key} takes {}, not {value:?}", found.takes))
+    let why = || format!("{key} takes {}, not {value:?}", found.takes);
+    (found.read)(value).ok_or_else(|| binds::why(key, value).unwrap_or_else(why))
 }
 
 impl Desktop {
@@ -396,20 +400,8 @@ impl Desktop {
             Change::ScaleOf(connector, _) if self.on_connector(&connector).is_none() => {
                 Err(format!("there is no monitor on {connector:?}"))
             }
-            change => Ok(change),
+            change => self.in_use(&change).map_or(Ok(change), Err),
         }
-    }
-
-    /// Every setting, as it is and as it may be: a line each.
-    pub fn settings(&self) -> String {
-        let now = self.settings_now();
-        let mut text = String::new();
-        for key in keys() {
-            let value = (key.show)(&now);
-            // Writing to a String cannot fail.
-            let _ = writeln!(text, "{} {value}    ({})", key.name, key.takes);
-        }
-        text
     }
 
     /// Whether surfaces that ask for blur behind them get it.
@@ -484,6 +476,7 @@ impl Desktop {
             Change::Game(tune) => return self.game.tune(tune),
             Change::Clips(tune) => return self.clips.tune(tune),
             Change::ShellKeys(all) => return self.shell_keys.set(all),
+            Change::Binds(binds) => return self.keys.binds = binds,
             Change::KeyboardLayouts(layouts) => return self.choose_layouts(layouts),
             Change::CapsLock(caps) => return self.choose_caps(caps),
         }

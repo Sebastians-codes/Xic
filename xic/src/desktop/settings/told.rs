@@ -1,6 +1,8 @@
-//! The settings as the shell is told of them: each one's value and what a
-//! normal run starts it at. Their names and what a value does are the
-//! parent's.
+//! The settings as they are told, by `xic set` and to the shell, which also
+//! hears what a normal run starts each at. Their names and what a value does
+//! are the parent's.
+
+use std::fmt::Write;
 
 use super::{Now, keys};
 use crate::config;
@@ -8,6 +10,18 @@ use crate::desktop::Desktop;
 use crate::server::{SettingInfo, Snapshot};
 
 impl Desktop {
+    /// Every setting, as it is and as it may be: a line each.
+    pub fn settings(&self) -> String {
+        let now = self.settings_now();
+        let mut text = String::new();
+        for key in keys() {
+            let value = (key.show)(&now);
+            // Writing to a String cannot fail.
+            let _ = writeln!(text, "{} {value}    ({})", key.name, key.takes);
+        }
+        text
+    }
+
     /// What each setting is in a normal run of xic, in the list's order: to
     /// be asked of a desktop nothing has changed yet. A run starts from this
     /// one with [`config::LOOK`] put on.
@@ -44,6 +58,7 @@ impl Desktop {
             game: &self.game.set,
             clips: self.clips.set,
             shell_keys: self.shell_keys.all(),
+            binds: &self.keys.binds,
             keymap: self.keymap(),
         }
     }

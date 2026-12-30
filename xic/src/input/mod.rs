@@ -3,6 +3,7 @@
 //! what they ask for, without a keymap compiler.
 
 pub mod bindings;
+pub mod binds;
 pub mod codes;
 pub mod devices;
 #[allow(unsafe_code)]
