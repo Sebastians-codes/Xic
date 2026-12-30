@@ -81,8 +81,10 @@ app/          orchestration
 
 bar/          the notch bar and the classic ones
   notch.rs      geometry, scene builder, workspace indicator, droplet, hits
-  full.rs       the classic bars: their frame, clock and song (pure)
-  parts.rs      what is at a bar's sides, as the user arranged it (pure)
+  full.rs       the classic bars: their frame and song (pure)
+  along.rs      where the middle, the song and the sides are along one (pure)
+  parts.rs      what is at a bar's sides and in its middle, as the user
+                arranged it (pure)
   status.rs     draws those parts, and leaves out what has no room (pure)
   size.rs       how wide and high a bar is, and how large its icons are
   syspanel.rs   what the icons' popups show (pure); syspanel/equalizer.rs:
@@ -270,6 +272,15 @@ tells (the window's title, names beside icons) is left out. Panels come out of
 its inner side: where that is, `Out::hang` tells, and `Out::panel_from` where a
 panel is on the screen. `Out::free` is what the bar leaves of the screen. Moved,
 the bar has its surface unmapped and set up afresh (`bar_moves`).
+
+The clock and the date are parts of a classic bar, usually in its middle; the
+notch has its own middle, where they stay (`Part::fits`), and shows what others
+have in theirs at its right (`Parts::seen`), so the arrangement is there again
+with another style. Whether they are shown is `BarMon::clock` and `date` for both.
+The middle is centred on the screen and the sides make way for it; only a title in
+it makes way for them (`bar/along.rs`). The song is left of the middle, or takes
+its place where that is empty. The calendar opens under whichever of the two is
+pointed at (`Laid::hours`).
 
 The bar begins with xic's mark (`Part::Launcher`), which opens the launcher on
 its monitor; it is moved and hidden as the other parts are.

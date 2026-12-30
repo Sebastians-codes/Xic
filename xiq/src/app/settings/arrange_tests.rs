@@ -54,7 +54,7 @@ fn a_part_is_dragged_within_its_side_and_to_the_other() {
     assert_eq!(on(&app, Side::Right), [System, Tray, NewWindows, Sound, Volume, Brightness, Net, Bluetooth, Battery]);
     drag(&mut app, Tray, (0.0, 3.0 * DOWN));
     assert_eq!(on(&app, Side::Right), [System, NewWindows, Sound, Volume, Tray, Brightness, Net, Bluetooth, Battery]);
-    let across = -((Columns::below(0).w + APART) as f64);
+    let across = -((Columns::below(0, STYLE_NOTCH).w + APART) as f64);
     drag(&mut app, Sound, (across, -2.0 * DOWN));
     assert_eq!((on(&app, Side::Left), on(&app, Side::Right).len()), (vec![Sound, Launcher, Workspaces], 8));
     // Far below the last of a side: at its end.
@@ -125,4 +125,61 @@ fn the_size_is_chosen_from_what_fits_the_style() {
     app.settings_press(Act::BarStyle(STYLE_FULL).target());
     app.settings_press(Act::BarWidth(2).target());
     assert_eq!(app.bar_prefs.of("A").size.width, 40, "a full one has the screen's");
+}
+
+/// The same page for a bar that is as wide as the screen.
+fn open_full() -> AppState {
+    let mut app = open();
+    app.settings_press(Act::BarStyle(STYLE_FULL).target());
+    app
+}
+
+#[test]
+fn the_clock_and_the_date_are_dragged_out_of_the_middle_and_others_into_it() {
+    use Part::*;
+    let mut app = open_full();
+    assert_eq!(on(&app, Side::Middle), [Clock, Date]);
+    let across = (Columns::below(0, STYLE_FULL).w + APART) as f64;
+    drag(&mut app, Clock, (across, 50.0 * DOWN));
+    drag(&mut app, Date, (-across, 0.0));
+    assert_eq!((on(&app, Side::Middle), on(&app, Side::Left)[0], on(&app, Side::Right).last()), (vec![], Date, Some(&Clock)));
+    drag(&mut app, Workspaces, (across, -2.0 * DOWN));
+    assert_eq!((on(&app, Side::Middle), on(&app, Side::Left)), (vec![Workspaces], vec![Date, Launcher, Title]));
+    app.settings_press(Act::PartsUsual.target());
+    assert_eq!((app.bar_prefs.of("A").parts, on(&app, Side::Middle)), (None, vec![Clock, Date]));
+}
+
+#[test]
+fn a_classic_bar_s_clock_and_date_are_switched_among_its_parts() {
+    let mut app = open_full();
+    let has = |app: &AppState, act: Act| drawn(app).hits.iter().any(|h| h.target == act.target());
+    assert!(has(&app, Act::PartShown(Part::Clock as u8)) && !has(&app, Act::PartsUsual));
+    app.settings_press(Act::PartShown(Part::Clock as u8).target());
+    app.settings_press(Act::PartShown(Part::Date as u8).target());
+    let bar = app.bar_prefs.of("A");
+    assert_eq!((bar.clock, bar.date, bar.parts), (false, false, None));
+    assert!(has(&app, Act::PartsUsual));
+    app.settings_press(Act::PartsUsual.target());
+    let bar = app.bar_prefs.of("A");
+    assert!(bar.clock && bar.date);
+    // The notch has them in its middle, where they stay.
+    app.settings_press(Act::BarStyle(STYLE_NOTCH).target());
+    assert!(!has(&app, Act::PartShown(Part::Clock as u8)));
+}
+
+#[test]
+fn what_is_in_the_middle_is_there_again_after_a_while_with_the_notch() {
+    use Part::*;
+    let mut app = open_full();
+    let across = (Columns::below(0, STYLE_FULL).w + APART) as f64;
+    drag(&mut app, Tray, (-across, 0.0));
+    assert_eq!(on(&app, Side::Middle), [Tray, Clock, Date]);
+    app.settings_press(Act::BarStyle(STYLE_NOTCH).target());
+    assert_eq!(on(&app, Side::Right)[..2], [Tray, NewWindows]);
+    // Let go where it was, and another one moved.
+    drag(&mut app, Tray, (0.0, 0.2 * DOWN));
+    drag(&mut app, System, (0.0, -2.0 * DOWN));
+    app.settings_press(Act::BarStyle(STYLE_FULL).target());
+    assert_eq!(on(&app, Side::Middle), [Tray, Clock, Date]);
+    assert_eq!(on(&app, Side::Right).last(), Some(&Battery));
 }

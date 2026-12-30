@@ -320,10 +320,10 @@ fn typing_looks_for_a_setting_and_enter_goes_there() {
     assert_eq!(app.settings_find.text, "cloc");
     app.settings_key(Key::Enter);
     assert_eq!((app.settings_page, app.settings_find.on), (PAGE_BAR, false));
-    assert_eq!(app.settings_find.flash.as_deref(), Some("Clock"));
+    assert_eq!(app.settings_find.flash.as_deref(), Some("Parts"), "it is among them");
     assert!(app.settings_scroll > 0, "it is in sight");
     let d = layout(&app.settings_view(0), None, &fonts(), &app.settings_anim, app.settings_scroll);
-    assert!(d.hits.iter().any(|h| h.target == Act::BarClock.target()));
+    assert!(d.hits.iter().any(|h| h.target == Act::PartShown(crate::bar::parts::Part::Clock as u8).target()));
     // The one chosen is one of those found, however far the arrow went.
     type_in(&mut app, "clock");
     let found = find::found(&app.settings_view(0), &fonts()).len();
@@ -510,7 +510,7 @@ fn changing_page_resets_the_scroll_and_capture() {
 /// `XIQ_PAGE=n` picks a page, `XIQ_NIRI=1` shows the niri section,
 /// `XIQ_XIC=1` xic's, `XIQ_FOLDER=~/` looks for wallpapers there,
 /// `XIQ_LANGUAGE=ger` for a language called that,
-/// `XIQ_SCROLL=n` scrolls the page's rows.
+/// `XIQ_SCROLL=n` scrolls the page's rows, `XIQ_STYLE=n` has the bar in a style.
 #[test]
 #[ignore]
 fn settings_preview() {
@@ -518,7 +518,11 @@ fn settings_preview() {
     let sc = std::env::var("XIQ_SCALE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
     let scroll = std::env::var("XIQ_SCROLL").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
     let f = fonts();
-    let v = view(2);
+    let mut v = view(2);
+    if let Some(style) = std::env::var("XIQ_STYLE").ok().and_then(|s| s.parse().ok()) {
+        v.mons.iter_mut().for_each(|m| m.bar.style = style);
+        v.missing = vec![crate::bar::parts::Part::Battery];
+    }
     let d = layout(&v, None, &f, &SetAnim::default(), scroll);
     let (w, h) = (up(W, sc), up(height(&v), sc));
     let mut fb = crate::ui::render::fb::Framebuf::new(w, h);

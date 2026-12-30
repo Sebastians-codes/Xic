@@ -69,12 +69,15 @@ fn layout(c: &mut Ctx, v: &View, m: &Mon) {
         }
     }
 
-    c.group("Clock and song");
-    c.toggle("Clock", "", m.bar.clock, Act::BarClock);
-    c.also("time");
-    c.toggle("Date", if notch { "in the middle of the open bar" } else { "beside the clock" }, m.bar.date, Act::BarDate);
-    c.also("day calendar");
-    let sub = if notch { "the song hangs under the clock" } else { "the song beside the clock" };
+    // (A classic bar has the clock and the date among its parts.)
+    c.group(if notch { "Clock and song" } else { "Song" });
+    if notch {
+        c.toggle("Clock", "", m.bar.clock, Act::BarClock);
+        c.also("time");
+        c.toggle("Date", "in the middle of the open bar", m.bar.date, Act::BarDate);
+        c.also("day calendar");
+    }
+    let sub = if notch { "the song hangs under the clock" } else { "the song, left of what is in the middle" };
     c.toggle("Now playing", sub, m.bar.np, Act::BarNp);
     c.also("music song media");
     if notch {

@@ -165,6 +165,8 @@ pub struct AppState {
     pub np_ext: crate::ui::anim::Tween,
     /// Calendar panel unroll, same animation.
     pub cal_ext: crate::ui::anim::Tween,
+    /// What it was last opened from: the clock or the date.
+    cal_from: Option<Target>,
     /// Workspaces droplet unroll (same animation).
     /// Playback position (s) shown in the panel; polled while it is open.
     pub np_pos: f64,
@@ -392,6 +394,7 @@ impl AppState {
             drop_w: crate::ui::anim::Anim::spring(N::DROP_PAD as f32 * 2.0, N::DROP_W_K, 1.0).with_eps(PX_EPS),
             np_ext: crate::ui::anim::Tween::new(0.0, N::UNROLL_S),
             cal_ext: crate::ui::anim::Tween::new(0.0, N::UNROLL_S),
+            cal_from: None,
             today: crate::bar::calendar::today(),
             art_loader: crate::bar::art::ArtLoader::spawn(crate::bar::art::Reach::Web),
             vol_disp: crate::ui::anim::Tween::out_cubic(0.0, N::FADE_S),

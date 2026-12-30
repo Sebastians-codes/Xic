@@ -249,6 +249,8 @@ fn bars_preview() {
         texts.change(part, |s| s.text = true);
     }
     texts.put(Part::Battery, Side::Left, Some(Part::Workspaces));
+    texts.put(Part::Clock, Side::Right, None);
+    texts.put(Part::Net, Side::Middle, None);
     let sizes = [Size::default(), Size { width: 80, height: 36, zoom: 85 }, Size { width: 140, height: 60, zoom: 140 }];
     let rows: Vec<(u8, Size, Parts)> = (0..BAR_STYLES.len() as u8).flat_map(|style| sizes.map(|s| (style, s, if s.zoom == 100 { Parts::usual(style) } else { texts }))).collect();
     let mut fb = crate::ui::render::fb::Framebuf::new(w, row * rows.len() as u32);
@@ -259,7 +261,7 @@ fn bars_preview() {
         bar.model.comp.opens = Some(Opens { float: i % 3 == 2, own: None });
         let mut items = bar.show(style, |s| {
             if style != STYLE_NOTCH {
-                return full::layout(s, &parts, full::Middle { clock: true, date: true, song: Some(("Artist \u{2014} Song", 1.0)) }, w).items;
+                return full::layout(s, &parts, Some(("Artist \u{2014} Song", 1.0)), w).items;
             }
             let g = notch::Geom::sized(w, size);
             let bump = notch::bump_width(&bar.model, g.bar_w, &fonts);

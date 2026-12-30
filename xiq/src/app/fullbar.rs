@@ -5,7 +5,7 @@
 
 use super::dock::Edge;
 use super::*;
-use crate::bar::full::{self, Laid, Middle};
+use crate::bar::full::{self, Laid};
 use crate::bar::size::Size;
 use crate::bar::status::{hangs_at, Show};
 use crate::bar::upright;
@@ -190,27 +190,31 @@ impl AppState {
         room
     }
 
-    /// Where the panels hang under a classic bar on a screen `sw` wide, its
-    /// clock from `clock.0` and `clock.1` wide, and the open popup's icon at
-    /// `icon`.
-    fn place_classic_panels(&mut self, i: usize, sw: u32, clock: (i32, u32), icon: Option<i32>, qh: &QueueHandle<AppState>) {
+    /// Where the panels hang under a classic bar on a screen `sw` wide, with
+    /// that in its middle: now playing beside it, or under the song (`song`)
+    /// where nothing is there, the calendar under the clock and the open popup
+    /// under its icon.
+    fn place_classic_panels(&mut self, i: usize, sw: u32, middle: (u32, u32), [song, clock, icon]: [Option<i32>; 3], qh: &QueueHandle<AppState>) {
+        const F: i32 = crate::bar::nowplaying::F as i32;
         let line_h = self.fonts.as_ref().unwrap().metrics(Family::Sans, 13.0).1;
-        let mid = clock.0 + clock.1 as i32 / 2;
-        // Now playing: under the song, ending short of the clock.
-        let right = clock.0 - 2 * N::FILLET as i32;
-        if right - NP_W >= crate::bar::nowplaying::F as i32 {
-            if let Some(g) = crate::bar::nowplaying::Geom::span(right - NP_W, right, line_h) {
-                self.place_drop(i, Kind::Np, g, qh);
-            }
+        let (sw_i, room) = (sw as i32, self.panel_room(i, sw));
+        // (Ending short of the middle, where it can.)
+        let left = match middle {
+            (from, 1..) => from as i32 - 2 * N::FILLET as i32 - NP_W,
+            _ => song.unwrap_or(sw_i / 2) - NP_W / 2,
+        };
+        let left = left.min(sw_i - F - NP_W).max(F);
+        if let Some(g) = crate::bar::nowplaying::Geom::span(left, left + NP_W, line_h).filter(|_| left + NP_W + F <= sw_i) {
+            self.place_drop(i, Kind::Np, g, qh);
         }
-        // The calendar: centred under the clock.
         if N::CALENDAR {
-            if let Some(g) = crate::bar::calendar::geom_at(sw, mid - crate::bar::calendar::WIDTH as i32 / 2) {
+            let long = crate::bar::calendar::WIDTH as i32;
+            // (A bar that is shorter than it has it under its middle.)
+            let room = if room.1 - room.0 < long { (F, sw_i - F) } else { room };
+            if let Some(g) = crate::bar::calendar::geom_at(sw, beside(clock.unwrap_or(sw_i / 2), long, room)) {
                 self.place_drop(i, Kind::Cal, g, qh);
             }
         }
-        // The popups: under their icons.
-        let room = self.panel_room(i, sw);
         self.place_popup(i, icon, room, qh);
     }
 
@@ -223,7 +227,7 @@ impl AppState {
         let size = prefs.size;
         let shift = self.bar_away(i);
         let tray = self.tray_icons();
-        let Laid { mut items, shapes: mut bar_shapes, holds, middle, np_zone } = {
+        let Laid { mut items, shapes: mut bar_shapes, holds, middle, hours, np_zone } = {
             let look = self.look(1.0);
             let focused = self.model.comp.focused_output == name || self.model.comp.focused_output.is_empty();
             let show = Show {
@@ -241,7 +245,7 @@ impl AppState {
                 fonts: self.fonts.as_ref().unwrap(),
             };
             let song = (self.model.np.song.as_str(), if prefs.np { self.drop_reveal.value() } else { 0.0 });
-            full::layout(&show, &prefs.arranged(), Middle { clock: prefs.clock, date: prefs.date, song: Some(song) }, long)
+            full::layout(&show, &prefs.arranged(), Some(song), long)
         };
         let mut hits = if edge.upright() { upright::hit_targets(&items, size.h()) } else { hit_targets(&items, size.h()) };
         let icon = hangs_at(&items, self.popups.from(), edge).map(|at| at as i32);
@@ -265,11 +269,13 @@ impl AppState {
             (items[0], bar_shapes[0]) = (shape.clone(), shape);
         }
         let (at, across) = (self.bar_at(i), self.frame_across(i, Kind::Bar));
+        // (Under the one that is pointed at, where they are apart.)
+        let clock = hours[(self.cal_from == Some(Target::Date)) as usize].or(hours[0]).or(hours[1]).map(|at| at as i32);
+        let song = np_zone.map(|z| (if edge.upright() { z.y + z.h / 2 } else { z.x + z.w / 2 }) as i32);
         if edge.upright() {
-            let mid = |from: u32, long: u32| Some((from + long / 2) as i32);
-            self.place_side_panels(i, h, [np_zone.and_then(|z| mid(z.y, z.h)), mid(middle.0, middle.1), icon], qh);
+            self.place_side_panels(i, h, [song, clock, icon], qh);
         } else {
-            self.place_classic_panels(i, w, (middle.0 as i32, middle.1), icon, qh);
+            self.place_classic_panels(i, w, middle, [song, clock, icon], qh);
         }
         // All along its edge (the compositor gives it the screen's length),
         // deeper while a panel is open: it draws their backgrounds.
