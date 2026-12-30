@@ -4,7 +4,7 @@
 
 use std::os::fd::AsFd;
 
-use wire::proto::xic_press_drag_v1;
+use wire::proto::{wl_pointer, xic_press_drag_v1};
 
 use crate::backend::control::peer;
 use crate::server::{ClientId, Cursor, Cx, Data, Fault, Server, Under};
@@ -30,8 +30,11 @@ impl Server {
             .press_held()
             .filter(|under| self.runs_inside(asked.client, under.hit.client));
         if let Some(under) = under {
+            let button = self.shared.seat.pressed;
+            let time = self.shared.stamp();
             self.on_client(under.hit.client, |cx| {
                 cx.set_cursor(Cursor::Default);
+                cx.end_press(button, time)?;
                 cx.pointer_crossed(under, false)
             });
         }
@@ -63,6 +66,18 @@ impl Server {
 }
 
 impl Cx<'_> {
+    /// Tells a window its button is up: it did not start this drag, so it
+    /// cannot know its press is over, and some keep a button down past a leave.
+    fn end_press(&mut self, button: u32, time: u32) -> Result<(), Fault> {
+        let serial = self.input_serial();
+        let state = wl_pointer::button_state::RELEASED;
+        self.each_pointer(|cx, object| {
+            cx.send(object, |out| {
+                wl_pointer::ev::button(out, object, serial, time, button, state)
+            })
+        })
+    }
+
     fn answer_press_drag(&mut self, asked: Asked, allowed: bool) -> Result<(), Fault> {
         let source = matches!(self.resources.data(asked.source), Data::Source(..));
         if !(allowed && source) {

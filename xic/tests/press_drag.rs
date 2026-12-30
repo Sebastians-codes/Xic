@@ -96,8 +96,11 @@ fn accepts_a_drag_with_the_press_held_on_the_window_the_asker_runs_inside() {
     let s = ask(s, &helper);
     assert!(dragging(&s));
     let s = s.client("terminal").run(|_| {}).check(|c| {
+        let up = |e: &Seen| matches!(e, Seen::Button { pressed: false, .. });
+        let up = c.seen.iter().position(up);
         let left = |e: &Seen| matches!(e, Seen::Unpointed(_));
-        assert!(c.seen.iter().any(left), "{:?}", c.seen);
+        let left = c.seen.iter().position(left);
+        assert!(up.is_some() && up < left, "{:?}", c.seen);
     });
     // Back over the window it is offered the drag, and takes the drop there.
     let s = pointer(s, ON).check(|c| {

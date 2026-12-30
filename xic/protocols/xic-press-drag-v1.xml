@@ -31,7 +31,8 @@
       <description summary="drag this with the button held now">
         As wl_data_device.start_drag, without a serial: the drag is this
         client's, and its source is told what becomes of it. The window that had
-        the press hears the pointer leave and no release of the button.
+        the press hears the button released and then the pointer leave: it did
+        not start the drag and is not to think the button still down.
 
         Answered with started or refused, one answer for each request. A request
         made before the last one was answered is refused.
