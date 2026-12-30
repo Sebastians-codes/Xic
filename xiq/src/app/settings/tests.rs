@@ -275,7 +275,7 @@ fn each_of_xics_settings_can_be_changed_and_put_back() {
     for (i, s) in told().iter().enumerate() {
         let i = i as u8;
         let number = s.shape.starts_with("number");
-        let of_others = ["night", "scale", "keyboard-layouts", "workspace-windows"].iter().any(|n| s.name.starts_with(n)) || crate::services::compositor::xic::theme::owns(&s.name);
+        let of_others = ["night", "scale", "keyboard-layouts", "workspace-windows", "free-workspaces"].iter().any(|n| s.name.starts_with(n)) || crate::services::compositor::xic::theme::owns(&s.name);
         let once = usize::from(!of_others);
         if number {
             assert_eq!([has(Act::XicStep(i, 0)), has(Act::XicStep(i, 1)), has(Act::XicSlide(i)), has(Act::XicReset(i))], [once; 4], "{}", s.name);
@@ -299,6 +299,7 @@ fn a_setting_is_found_by_any_of_its_words_wherever_it_is() {
     assert_eq!(first(&xic, "corner-radius"), at(PAGE_LOOKS, "Round corners of windows"));
     assert_eq!(first(&xic, "microphone"), at(PAGE_GAMES, "Your voice too"));
     assert_eq!(first(&xic, "a-new"), at(PAGE_XIC, "a-new-one"));
+    assert_eq!(first(&xic, "hyprland"), at(PAGE_SCREENS, "An empty workspace opens"));
     assert_eq!([first(&xic, "language"), first(&xic, "keyboard layout"), first(&xic, "swedish")], [at(PAGE_KEYBOARD, "Add a language"), at(PAGE_KEYBOARD, "Keyboard"), at(PAGE_KEYBOARD, "Swedish")]);
     assert_eq!([first(&xic, "caps lock"), first(&xic, "escape")], [at(PAGE_KEYBOARD, "Caps Lock is"), at(PAGE_KEYBOARD, "Caps Lock is")]);
     assert_eq!(first(&xic, "SHADOW colour"), at(PAGE_LOOKS, "Colour of the shadow"));
