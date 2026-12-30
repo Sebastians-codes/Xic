@@ -42,7 +42,7 @@ type Group = (u8, &'static str, &'static [Known]);
 const PX: Unit = Unit::Of("px");
 const MS: Unit = Unit::Of("ms");
 
-const GROUPS: [Group; 15] = [
+const GROUPS: [Group; 14] = [
     (PAGE_WINDOWS, "New windows", &[Known { choices: &["Tiled", "Floating"], ..row("new-windows", "Windows are", "but on workspaces you switched with the icon in the bar", "floating tiling mode float tile default") }]),
     (PAGE_WINDOWS, "Titlebars", &[
         row("titlebars", "Titlebars", "for windows without one: drag to move, minimize, maximize or close", "title bar decoration header minimize maximize close button drag"),
@@ -60,9 +60,6 @@ const GROUPS: [Group; 15] = [
         number("wheel-cooldown-ms", "Rest between turns of the wheel", "so that one turn moves one window", MS, "scroll cooldown mouse"),
         number("swipe-speed", "Touchpad swipes", "how far the windows go", Unit::Of("px/mm"), "gesture speed scroll"),
         number("swipe-throw", "A flick carries on for", "", MS, "swipe throw touchpad gesture"),
-    ]),
-    (PAGE_WINDOWS, "Workspaces", &[
-        row("free-workspaces", "Open on the screen you are on", "whichever it is; one with windows stays on its screen", "workspace monitor locked hyprland follow"),
     ]),
     (PAGE_WINDOWS, "After a restart", &[row("reopen", "Open the windows again", "where they were; otherwise you start with none", "session restore fresh")]),
     (PAGE_LOOKS, "Motion", &[
@@ -128,7 +125,7 @@ const GROUPS: [Group; 15] = [
 /// Those that other places see to: the bar the workspaces' windows, other pages the night light, the screens, the languages of
 /// the keyboard, and Settings → Theme with the one border, whose colours turn as xiq's do; the
 /// soundboard has its keys itself.
-const ELSEWHERE: [&str; 13] = ["shell-keys", "workspace-windows", "night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "modes", "primary", "workspaces", "keyboard-layouts"];
+const ELSEWHERE: [&str; 14] = ["shell-keys", "workspace-windows", "night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "modes", "primary", "workspaces", "free-workspaces", "keyboard-layouts"];
 
 fn elsewhere(name: &str) -> bool {
     ELSEWHERE.contains(&name) || theme::owns(name)

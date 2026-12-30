@@ -1,6 +1,7 @@
 //! The Screens page on xic: every screen where it stands, to be dragged beside
 //! another, and of the one that is chosen whether it is the primary one, how
-//! large everything is on it, which workspaces it has and its size and rate.
+//! large everything is on it, its size and rate, and which workspaces it has,
+//! unless they belong to no screen.
 //! xic is told at once, and again whenever it starts. ([`super::monitors`] is
 //! niri's.)
 
@@ -16,7 +17,7 @@ pub mod place;
 pub(in crate::app) mod trial;
 
 /// xic's settings that are this page's.
-const OURS: [&str; 4] = ["screens", "modes", "primary", "workspaces"];
+const OURS: [&str; 5] = ["screens", "modes", "primary", "workspaces", "free-workspaces"];
 
 const CANVAS: Rect = Rect { x: 0, y: 0, w: X1 - X0, h: 250 };
 const CANVAS_PAD: u32 = 16;
@@ -54,7 +55,8 @@ pub struct PageView {
     /// Something here was changed for good.
     pub changed: bool,
     /// Workspaces belong to no screen: they open on the one the user is on.
-    pub free: bool,
+    /// None if this xic knows nothing of that.
+    pub free: Option<bool>,
     /// Each workspace's name, and the screen it is on.
     pub workspaces: Vec<(String, Option<usize>)>,
     /// The screen that is dragged: where it is now, and where it would stand.
@@ -111,7 +113,8 @@ fn layout(c: &mut Ctx, v: &View, m: &Mon) {
     let Some(one) = pv.outs.get(v.sel) else { return };
     c.group(&m.called);
     let y = c.y;
-    c.label(y, "Primary screen", "you start here, and workspaces without a screen come here");
+    let free = pv.free == Some(true);
+    c.label(y, "Primary screen", if free { "you start here" } else { "you start here, and workspaces without a screen come here" });
     c.also("main monitor default first");
     if one.primary {
         let w = c.fonts.measure(Family::Sans, "This is it", 13.0, 0.0) + 4;
@@ -132,24 +135,30 @@ fn layout(c: &mut Ctx, v: &View, m: &Mon) {
     c.choose("Size of everything", "100 and 200% are the sharpest", &sizes, on, &|k| Act::ScreenScale(k as u8));
     c.also("scale zoom larger smaller resolution");
 
-    workspaces(c, pv, v.sel);
-
     modes::rows(c, pv, v.sel);
+
+    workspaces(c, pv, v.sel, &m.called);
 }
 
-/// The workspaces, those of this screen lit.
-fn workspaces(c: &mut Ctx, pv: &PageView, sel: usize) {
+/// Where an empty workspace opens. If that is on a screen of its own, also which
+/// one each has: those of the chosen screen are lit.
+fn workspaces(c: &mut Ctx, pv: &PageView, sel: usize, called: &str) {
     let n = pv.workspaces.len() as u32;
     if n == 0 {
         return;
     }
-    let y = c.y;
-    if pv.free {
-        c.label(y, "Workspaces", "each opens on the screen you are on, as chosen under Windows");
-        c.y += ROW_I;
-        return;
+    c.group("Workspaces");
+    if let Some(free) = pv.free {
+        let names = ["On its own screen", "On the screen you are on"];
+        c.choose("An empty workspace opens", "one with windows stays where it is", &names, Some(free as usize), &|k| Act::ScreenWsFree(k as u8));
+        c.also("free workspaces monitor locked fixed hyprland follow");
+        if free {
+            return;
+        }
     }
-    c.label(y, "Workspaces", if pv.outs.len() > 1 { "press one to bring it here" } else { "all of them are here" });
+    let y = c.y;
+    let says = if pv.outs.len() > 1 { format!("press one to bring it to {called}") } else { "all of them are here".into() };
+    c.label(y, "Workspaces of this screen", &says);
     let x = c.x1 - n * WS_W - (n - 1) * WS_GAP;
     c.beside(x, y, ROW_H);
     for (k, (name, on)) in pv.workspaces.iter().enumerate() {
@@ -280,7 +289,7 @@ pub(super) fn view(app: &AppState, named: &[usize]) -> PageView {
         moded: value("modes").is_some(),
         trial: app.screen_trial.as_ref().and_then(|t| t.tried(&outs)),
         changed: OURS.iter().any(|name| backend.keeps(name)),
-        free: value("free-workspaces").is_some_and(|v| v == "on"),
+        free: value("free-workspaces").map(|v| v == "on"),
         workspaces: all.into_iter().take(12).map(|w| (w.name.clone(), on(&w.output))).collect(),
         outs,
         held,
@@ -340,6 +349,7 @@ fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
             let Some((name, _)) = v.screens.workspaces.get(k as usize).filter(|(_, on)| *on != Some(sel)) else { return false };
             keep(app, "workspaces", |was| place::brought(was, name, &named));
         }
+        Act::ScreenWsFree(on) => keep(app, "free-workspaces", |_| if on == 1 { "on" } else { "off" }.into()),
         Act::ScreenSize(k) => {
             let all = &outs[sel].modes;
             let rate = chosen.map_or(0, |(_, rate)| rate);

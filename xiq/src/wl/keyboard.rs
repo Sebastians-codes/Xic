@@ -176,6 +176,7 @@ impl Keyboard {
             ks::KEY_Tab => Key::Tab,
             // Emacs/readline-style editing and vim-ish list movement.
             ks::KEY_w if ctrl => Key::BackWord,
+            ks::KEY_d | ks::KEY_D if ctrl && shift => Key::Shelve,
             ks::KEY_d if ctrl => Key::Pin,
             ks::KEY_u if ctrl => Key::BackAll,
             ks::KEY_z | ks::KEY_Z if ctrl && shift => Key::Redo,

@@ -1,4 +1,4 @@
-use super::super::tests::{fonts, view};
+use super::super::tests::{fonts, view, whole};
 use super::*;
 use crate::services::compositor::{Backend, CompState, ScreenMode, Setting, WinAction, Workspace};
 use crate::ui::render::fb::Rect;
@@ -21,7 +21,7 @@ pub(in crate::app::settings) fn sample(n: usize) -> PageView {
         moded: true,
         trial,
         changed: true,
-        free: false,
+        free: Some(std::env::var_os("XIQ_FREE").is_some()),
         workspaces: (0..10).map(|k| ((k + 1).to_string(), Some(k * n / 10))).collect(),
         held: None,
     }
@@ -237,19 +237,32 @@ fn a_larger_scale_leaves_no_gap_and_the_rest_is_of_the_chosen_screen() {
     assert_eq!(value(&app, "workspaces"), "Asus 27 F9@2", "the last one is there already");
 }
 
+/// The one choice is above the other, which is there only while it means something.
 #[test]
-fn workspaces_that_belong_to_no_screen_are_not_brought_to_one() {
-    let offered = |on: &str| {
-        let mut app = desk();
-        let setting = |name: &str, value: &str| Setting { name: name.into(), value: value.into(), takes: String::new(), shape: "text".into(), default: None, kept: false };
-        let mut all = OURS.map(|name| setting(name, "auto")).to_vec();
-        all.push(setting("free-workspaces", on));
-        app.backend = Some(xic(all, Default::default(), Vec::new(), false));
-        let v = app.settings_view(0);
-        let hits = |scroll| super::super::layout(&v, None, &fonts(), &SetAnim::default(), scroll).hits;
-        (0..20).any(|k| hits(k * 60).iter().any(|h| h.target == Act::ScreenWs(1).target()))
+fn workspaces_are_given_to_a_screen_only_where_each_has_one() {
+    let mut app = desk();
+    let offered = |app: &AppState| {
+        let (_, hits, _) = whole(&app.settings_view(0), PAGE_SCREENS, &fonts());
+        let top = |act: Act| hits.iter().find(|h| h.target == act.target()).map(|h| h.area.y);
+        (top(Act::ScreenWsFree(1)), top(Act::ScreenWs(1)))
     };
-    assert_eq!([offered("off"), offered("on")], [true, false]);
+    let (Some(choice), Some(which)) = offered(&app) else { panic!("{:?}", offered(&app)) };
+    assert!(choice < which);
+    app.settings_press(Act::ScreenWsFree(1).target());
+    assert_eq!(value(&app, "free-workspaces"), "on");
+    assert_eq!(offered(&app), (Some(choice), None));
+    app.settings_press(Act::ScreenWsFree(0).target());
+    assert_eq!((value(&app, "free-workspaces").as_str(), offered(&app)), ("off", (Some(choice), Some(which))));
+}
+
+#[test]
+fn an_xic_that_knows_no_free_workspaces_is_not_asked_for_them() {
+    let offers = |free| {
+        let v = View { screens: PageView { free, ..sample(2) }, xic: Some(Vec::new()), ..view(2) };
+        let (_, hits, _) = whole(&v, PAGE_SCREENS, &fonts());
+        [Act::ScreenWsFree(1), Act::ScreenWs(1)].map(|act| hits.iter().any(|h| h.target == act.target()))
+    };
+    assert_eq!([offers(None), offers(Some(false)), offers(Some(true))], [[false, true], [true, true], [true, false]]);
 }
 
 #[test]

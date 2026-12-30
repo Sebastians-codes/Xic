@@ -319,6 +319,8 @@ pub struct Panels {
     pub apps: Apps,
     /// How many of its rows the launcher shows at most.
     pub rows: usize,
+    /// It has the icons to lock and to end the session.
+    pub power: bool,
     pub walls: Walls,
     /// How a wallpaper comes to the screen.
     pub arrival: Arrival,
@@ -334,7 +336,7 @@ impl Default for Panels {
         // (The launcher in the middle, the others from below.)
         let mut spots = [Spot::default(); 4];
         spots[Which::Launcher as usize] = Place::Middle.into();
-        Self { spots, apps: Apps::List, rows: crate::launcher::MAX_ROWS, walls: Walls::Slices, arrival: Arrival::Surprise, clips: Clips::Pictures, mirrored: false }
+        Self { spots, apps: Apps::List, rows: crate::launcher::MAX_ROWS, power: false, walls: Walls::Slices, arrival: Arrival::Surprise, clips: Clips::Pictures, mirrored: false }
     }
 }
 
@@ -357,6 +359,7 @@ impl Panels {
             spots: Which::ALL.map(spot),
             apps: Apps::read(&v["apps"]),
             rows: v["rows"].as_u64().map(|r| r as usize).filter(|r| ROWS.contains(r)).unwrap_or(usual.rows),
+            power: v["power"].as_bool().unwrap_or(usual.power),
             walls: Walls::read(&v["walls"]),
             arrival: Arrival::read(&v["arrival"]),
             clips: Clips::read(&v["clips"]),
@@ -368,6 +371,7 @@ impl Panels {
         let mut v = serde_json::json!({
             "apps": self.apps.name(),
             "rows": self.rows,
+            "power": self.power,
             "walls": self.walls.name(),
             "arrival": self.arrival.name(),
             "clips": self.clips.name(),
@@ -535,7 +539,7 @@ mod tests {
     #[test]
     fn what_is_chosen_is_kept_and_nonsense_is_as_usual() {
         let spot = |place, off| Spot { place, off };
-        let p = Panels { spots: [spot(Place::Middle, true), spot(Place::Full, false), spot(Place::Left, true), spot(Place::Top, false)], apps: Apps::Search, rows: 8, walls: Walls::Ring, arrival: Arrival::Burn, clips: Clips::List, mirrored: true };
+        let p = Panels { spots: [spot(Place::Middle, true), spot(Place::Full, false), spot(Place::Left, true), spot(Place::Top, false)], apps: Apps::Search, rows: 8, power: true, walls: Walls::Ring, arrival: Arrival::Burn, clips: Clips::List, mirrored: true };
         assert_eq!(Panels::read(&p.kept()), p);
         assert_eq!(Panels::read(&serde_json::Value::Null), Panels::default());
         let odd = serde_json::json!({"launcher": "left", "picker": {"place": 3}, "rows": 4000, "apps": 3, "walls": "Tapestry"});

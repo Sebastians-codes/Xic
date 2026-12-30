@@ -163,6 +163,7 @@ const TRAY_GAP: u32 = 10;
 /// From one power icon to the next, and the room each has.
 const POWER_STEP: u32 = 30;
 const POWER_W: u32 = 26;
+pub const POWER_H: u32 = 26;
 /// So many tray icons fit beside the power icons and what those say; more have
 /// a row of their own. (Not by the width: see `sys_panel_h`.)
 const TRAY_BESIDE: usize = 2;
@@ -737,8 +738,33 @@ fn profile(b: &mut B, v: &View, sections: &mut Vec<(W, u32, u32)>) {
     }
 }
 
-/// Lock, log out, restart and shut down (left), and the tray (right). The name
-/// of the one under the pointer is between them.
+/// Lock, log out, restart and shut down, from the left of `room` on, and after
+/// them the name of the one under the pointer or what a second click on it does
+/// (`sure`). The launcher has them too.
+pub fn power_icons(room: Rect, hover: Option<Target>, sure: Option<u8>, fonts: &FontSet) -> (Vec<Item>, Vec<Hit>) {
+    let (mut out, mut hits) = (Vec::new(), Vec::new());
+    let names = room.x + POWER_STEP * N::POWER_ICONS.len() as u32;
+    for (k, i) in N::POWER_ICONS.into_iter().enumerate() {
+        let action = &N::POWER[i as usize];
+        let target = Target::SysPower(i);
+        // The icon itself begins where the labels do.
+        let r = Rect::new(room.x + k as u32 * POWER_STEP - (POWER_W - 16) / 2, room.y, POWER_W, POWER_H);
+        let (hov, sure) = (hover == Some(target), sure == Some(i));
+        if hov || sure {
+            out.push(Item::Panel { rect: r, style: Style::default().bg(if sure { N::accent() } else { N::hover_tint() }).radius(8.0), tag: None });
+            let says = if sure { format!("{}? click again", action.name) } else { action.name.to_string() };
+            let rect = Rect::new(names, room.y, room.right().saturating_sub(names), POWER_H);
+            let text = fonts.elide(Family::Sans, &says, 12.0, rect.w);
+            out.push(Item::Text { rect, text, color: if sure { N::fg() } else { N::dim() }, size: 12.0, family: Family::Sans, tracking: 0.0, halign: HAlign::Left, valign: Align::Center, clip: false, tag: None });
+        }
+        let color = if sure { N::on_accent() } else if hov { N::fg() } else { N::dim() };
+        out.push(Item::Icon { rect: Rect::new(r.x + (POWER_W - 16) / 2, room.y + 5, 16, 16), icon: action.icon, color });
+        hits.push(Hit { area: r, track: r, target });
+    }
+    (out, hits)
+}
+
+/// Those (left), and the tray (right).
 fn power_and_tray(b: &mut B, v: &View) {
     b.separator();
     let ic = crate::services::tray::ICON;
@@ -747,22 +773,10 @@ fn power_and_tray(b: &mut B, v: &View) {
     let (x, w) = (b.x, b.w);
     let y = b.next(26);
     let names = x + POWER_STEP * N::POWER_ICONS.len() as u32;
-    for (k, i) in N::POWER_ICONS.into_iter().enumerate() {
-        let action = &N::POWER[i as usize];
-        let target = Target::SysPower(i);
-        // The icon itself begins where the labels do.
-        let r = Rect::new(x + k as u32 * POWER_STEP - (POWER_W - 16) / 2, y, POWER_W, 26);
-        let (hov, sure) = (b.hover == Some(target), v.sure == Some(i));
-        if hov || sure {
-            b.rect(r, if sure { N::accent() } else { N::hover_tint() }, 8.0);
-            let says = if sure { format!("{}? click again", action.name) } else { action.name.to_string() };
-            let room = Rect::new(names, y, (x + w).saturating_sub(names + if beside { tray_w } else { 0 }), 26);
-            b.text(room, &says, if sure { N::fg() } else { N::dim() }, 12.0, Family::Sans, 0.0, HAlign::Left);
-        }
-        let color = if sure { N::on_accent() } else if hov { N::fg() } else { N::dim() };
-        b.out.push(Item::Icon { rect: Rect::new(r.x + (POWER_W - 16) / 2, y + 5, 16, 16), icon: action.icon, color });
-        b.hit(r, r, target);
-    }
+    let room = Rect::new(x, y, w.saturating_sub(if beside { tray_w } else { 0 }), POWER_H);
+    let (items, hits) = power_icons(room, b.hover, v.sure, b.fonts);
+    b.out.extend(items);
+    b.hits.extend(hits);
     let y = if beside { y } else { b.next(26) };
     let mut tx = x + w;
     for (i, t) in v.tray.iter().enumerate().rev() {

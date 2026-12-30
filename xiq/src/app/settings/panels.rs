@@ -55,6 +55,8 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     let rows = ROWS.map(|n| n.to_string());
     c.choose("Rows at most", "", &rows.each_ref().map(String::as_str), ROWS.iter().position(|r| *r == p.rows), &|k| Act::AppsRows(k as u8));
     c.also("launcher height results");
+    c.toggle("Power buttons", "lock, log out, restart and shut down, at the bottom left", p.power, Act::AppsPower);
+    c.also("launcher session logout reboot poweroff icons");
 
     c.group("Wallpapers");
     walls::rows(c, v);
@@ -185,6 +187,7 @@ fn press(app: &mut AppState, act: Act, _i: usize, _name: &str) -> bool {
         Act::PanelOff(which) => spot(app, which, &|s| s.off = !s.off),
         Act::AppsLook(k) => of(Apps::ALL, k, &mut app.panels.apps),
         Act::AppsRows(k) => of(&ROWS, k, &mut app.panels.rows),
+        Act::AppsPower => app.panels.power = !app.panels.power,
         Act::WallsLook(k) => of(Walls::ALL, k, &mut app.panels.walls),
         Act::Arrives(k) => of(Arrival::ALL, k, &mut app.panels.arrival),
         Act::ClipsLook(k) => of(Clips::ALL, k, &mut app.panels.clips),
@@ -217,12 +220,12 @@ mod tests {
         let mut app = one_monitor();
         app.settings = Some(0);
         app.settings_page = PAGE_PANELS;
-        for act in [Act::PanelPlace(1, 3), Act::PanelOff(1), Act::AppsLook(2), Act::AppsRows(3), Act::WallsLook(7), Act::Arrives(19), Act::ClipsLook(3), Act::Mirrored] {
+        for act in [Act::PanelPlace(1, 3), Act::PanelOff(1), Act::AppsLook(2), Act::AppsRows(3), Act::AppsPower, Act::WallsLook(7), Act::Arrives(19), Act::ClipsLook(3), Act::Mirrored] {
             app.settings_press(act.target());
         }
         let p = app.panels;
         assert_eq!((p.place(Which::Picker), p.spot(Which::Picker).off), (Place::Left, true));
-        assert_eq!((p.apps, p.rows, p.walls, p.arrival, p.clips, p.mirrored), (Apps::Tiles, 12, Walls::Flow, Arrival::Burn, Clips::List, true));
+        assert_eq!((p.apps, p.rows, p.power, p.walls, p.arrival, p.clips, p.mirrored), (Apps::Tiles, 12, true, Walls::Flow, Arrival::Burn, Clips::List, true));
         app.settings_press(Act::WallsLook(200).target());
         assert_eq!(app.panels, p, "there is no such look");
     }

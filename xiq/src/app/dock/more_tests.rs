@@ -34,6 +34,7 @@ fn steam(more: More, wins: usize) -> DockMenu {
         more,
         tall: 1080,
         pin: Some(true),
+        shelved: Some(false),
         look: DockLook::Droplet,
         edge: Edge::Bottom,
         mode: Mode::Dodge,

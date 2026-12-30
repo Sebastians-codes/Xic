@@ -19,6 +19,7 @@ pub mod desktop;
 pub mod fuzzy;
 pub mod history;
 pub mod icons;
+pub mod pins;
 pub mod view;
 
 use std::path::PathBuf;
@@ -28,6 +29,7 @@ use crate::config as C;
 use crate::services::compositor::{SessionAct, Window};
 use desktop::App;
 use history::History;
+use pins::Pins;
 
 /// Rows visible at once (the panel grows up to this, then scrolls).
 pub const MAX_ROWS: usize = 12;
@@ -125,6 +127,8 @@ pub enum Key {
     Escape,
     /// Ctrl+D: pin / unpin the selected app on the dock.
     Pin,
+    /// Ctrl+Shift+D: the same on the launcher's shelf.
+    Shelve,
     /// Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y.
     Undo,
     Redo,
@@ -156,8 +160,14 @@ pub struct Launcher {
     pub cursor: usize,
     pub rows: Vec<Row>,
     pub sel: usize,
-    /// First visible row.
+    /// First visible row of those below the shelf.
     pub scroll: usize,
+    pub pins: Pins,
+    /// How many of `rows` are on the shelf, the pinned apps above the others:
+    /// the first ones.
+    pub shelf: usize,
+    /// How many a line of the shelf holds, and how many lines there is room for.
+    pub board: (usize, usize),
     /// How many rows are shown at most, if not [`MAX_ROWS`].
     pub most: Option<usize>,
     /// How many apps a line of their grid holds, and how many lines are seen;
@@ -209,7 +219,7 @@ fn score_terms(ts: &[&str], fields: &[(&str, f32)]) -> Option<(f32, Vec<usize>)>
 
 impl Launcher {
     pub fn new() -> Self {
-        Self { history: History::load(), ..Default::default() }
+        Self { history: History::load(), pins: Pins::load(), ..Default::default() }
     }
 
     /// Open in `mode`: rescans apps (new installs appear), takes the current
@@ -255,18 +265,63 @@ impl Launcher {
 
     pub fn rebuild(&mut self) {
         let q = self.query.clone();
-        self.rows = match self.mode {
+        let pins: Vec<usize> = self.pinned_apps().collect();
+        self.shelf = if self.mode == Mode::Apps { pins.len().min(self.board.0 * self.board.1) } else { 0 };
+        let found = match self.mode {
             Mode::Windows => self.window_rows(&q),
             Mode::Power => self.power_rows(&q, true),
             Mode::Apps if q.starts_with('!') => run_rows(&q[1..]),
             Mode::Apps if q.starts_with('/') => self.file_rows(&q[1..]),
-            Mode::Apps => self.app_rows(&q),
+            Mode::Apps => self.app_rows(&q, &pins),
         };
-        self.sel = 0;
+        self.rows = pins[..self.shelf].iter().map(|i| self.app_row(*i, Vec::new())).chain(found).collect();
+        // (What is typed is looked for: Enter starts the best of what is found.)
+        self.sel = if q.is_empty() { 0 } else { self.shelf };
         self.scroll = 0;
     }
 
-    fn app_rows(&self, q: &str) -> Vec<Row> {
+    /// The same again once an app was pinned or there is other room: what was
+    /// selected stays so.
+    pub fn refresh(&mut self) {
+        let (was, scroll) = (self.selected_app_id(), self.scroll);
+        self.rebuild();
+        let (across, down) = self.fits();
+        let last = self.below().div_ceil(across).saturating_sub(down);
+        self.scroll = (scroll / across).min(last) * across;
+        // (While something is typed it can be both on the shelf and found.)
+        let mut all = (self.shelf..self.rows.len()).chain(0..self.shelf);
+        if let Some(i) = was.and_then(|id| all.find(|i| self.row_app_id(*i).as_ref() == Some(&id))) {
+            self.sel = i;
+        }
+        self.reveal();
+    }
+
+    /// The pinned apps that are installed.
+    fn pinned_apps(&self) -> impl Iterator<Item = usize> + '_ {
+        self.pins.iter().filter_map(|id| self.apps.iter().position(|a| a.id == id))
+    }
+
+    pub fn pinned(&self) -> usize {
+        self.pinned_apps().count()
+    }
+
+    /// Whether what is selected is on the shelf.
+    pub fn on_shelf(&self) -> bool {
+        self.sel < self.shelf
+    }
+
+    /// How many rows there are below the shelf.
+    pub fn below(&self) -> usize {
+        self.rows.len() - self.shelf.min(self.rows.len())
+    }
+
+    fn app_row(&self, i: usize, hl: Vec<usize>) -> Row {
+        let a = &self.apps[i];
+        let sub = if !a.generic.is_empty() { a.generic.clone() } else { a.comment.clone() };
+        Row { title: a.name.clone(), sub, icon: a.icon.clone(), hl, action: Action::App(i) }
+    }
+
+    fn app_rows(&self, q: &str, pins: &[usize]) -> Vec<Row> {
         let now = history::now();
         let ts = terms(q);
         let mut scored: Vec<(f32, Row)> = Vec::new();
@@ -286,8 +341,7 @@ impl Launcher {
                 let learned = self.history.learned(&a.id, q, now) as f32;
                 (100.0 * quality + 18.0 * (1.0 + fr).ln() * quality + 90.0 * learned, hl)
             };
-            let sub = if !a.generic.is_empty() { a.generic.clone() } else { a.comment.clone() };
-            scored.push((rank, Row { title: a.name.clone(), sub, icon: a.icon.clone(), hl, action: Action::App(i) }));
+            scored.push((rank, self.app_row(i, hl)));
         }
         if !ts.is_empty() {
             for row in self.power_rows(q, false) {
@@ -312,8 +366,13 @@ impl Launcher {
         }
         // Stable sort: ties keep name order (apps are scanned sorted by name).
         scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let list: Vec<Row> = scored.into_iter().map(|(_, r)| r).collect();
+        let mut list: Vec<Row> = scored.into_iter().map(|(_, r)| r).collect();
         if ts.is_empty() {
+            // Those on the shelf are not here too, and pinned ones it has no
+            // room for come first.
+            let pin = |r: &Row| pins.iter().position(|p| r.action == Action::App(*p));
+            list.retain(|r| pin(r).is_none_or(|k| k >= self.shelf));
+            list.sort_by_key(|r| pin(r).unwrap_or(usize::MAX));
             return list;
         }
         // Calculator first (if math), best match, then web search, the rest.
@@ -601,8 +660,8 @@ impl Launcher {
             // (What isn't seen is not to be started.)
             Key::Up | Key::Down | Key::PageUp | Key::PageDown if self.is_bare() => self.bare = false,
             Key::Enter if self.is_bare() => {}
-            Key::Left if self.in_grid() => self.move_sel(-1),
-            Key::Right if self.in_grid() => self.move_sel(1),
+            Key::Left if self.in_grid() || self.on_shelf() => self.move_sel(-1),
+            Key::Right if self.in_grid() || self.on_shelf() => self.move_sel(1),
             Key::Left => self.cursor = self.cursor.saturating_sub(1),
             Key::Right => self.cursor = (self.cursor + 1).min(len),
             Key::Home => self.cursor = 0,
@@ -630,35 +689,59 @@ impl Launcher {
         if n == 0 {
             return;
         }
-        let next = self.sel as isize + d;
+        let (next, was) = (self.sel.min(n - 1) as isize + d, self.on_shelf());
         self.sel = if d.unsigned_abs() > 1 {
             next.clamp(0, n as isize - 1) as usize
         } else {
             next.rem_euclid(n as isize) as usize
         };
+        // Around the end, or all the way up: from the top again.
+        if self.on_shelf() && !was {
+            self.scroll = 0;
+        }
         self.reveal();
     }
 
     /// The row above or below; in the grid the app there, and at its first and
-    /// last line nothing.
+    /// last line nothing. The shelf's lines are above the first.
     fn move_line(&mut self, down: bool) {
-        let (across, _) = self.fits();
-        if across == 1 {
-            return self.move_sel(if down { 1 } else { -1 });
+        let ((across, _), board, shelf) = (self.fits(), self.board.0.max(1), self.shelf);
+        let (rest, all) = (self.below(), self.rows.len());
+        // Which one of a line of `to` is where the `k`th of `of` is.
+        let near = |k: usize, of: usize, to: usize| if of == 1 { 0 } else { (2 * k + 1) * to / (2 * of) };
+        if self.on_shelf() {
+            let last = shelf - 1;
+            if down && self.sel / board < last / board {
+                self.sel = (self.sel + board).min(last);
+            } else if down && rest > 0 {
+                self.sel = shelf + (self.scroll + near(self.sel % board, board, across)).min(rest - 1);
+            } else if !down && self.sel >= board {
+                self.sel -= board;
+            } else if !down && across == 1 {
+                self.sel = all - 1;
+            }
+            return self.reveal();
         }
-        let last = self.rows.len().saturating_sub(1);
-        if down && self.sel / across < last / across {
-            self.sel = (self.sel + across).min(last);
-        } else if !down && self.sel >= across {
+        let (at, last) = (self.sel - shelf, rest.saturating_sub(1));
+        if !down && at < across && shelf > 0 {
+            self.sel = ((shelf - 1) / board * board + near(at, across, board)).min(shelf - 1);
+        } else if across == 1 {
+            return self.move_sel(if down { 1 } else { -1 });
+        } else if down && at / across < last / across {
+            self.sel = shelf + (at + across).min(last);
+        } else if !down && at >= across {
             self.sel -= across;
         }
         self.reveal();
     }
 
-    /// Scrolls to where the selection is seen.
+    /// Scrolls to where the selection is seen. The shelf always is.
     fn reveal(&mut self) {
+        if self.on_shelf() {
+            return;
+        }
         let (across, down) = self.fits();
-        let (line, first) = (self.sel / across, self.scroll / across);
+        let (line, first) = ((self.sel - self.shelf) / across, self.scroll / across);
         self.scroll = first.clamp((line + 1).saturating_sub(down), line) * across;
     }
 
@@ -673,7 +756,8 @@ impl Launcher {
         self.bare && self.mode == Mode::Apps && self.query.is_empty()
     }
 
-    /// How many there are in a line, and how many lines are seen at once.
+    /// How many there are in a line, and how many lines are seen at once, below
+    /// the shelf.
     pub fn fits(&self) -> (usize, usize) {
         match self.grid.filter(|_| self.in_grid()) {
             Some((across, down)) => (across.max(1), down.max(1)),
@@ -681,7 +765,7 @@ impl Launcher {
         }
     }
 
-    /// How many rows are seen at once.
+    /// How many rows are seen at once below the shelf.
     pub fn shown(&self) -> usize {
         let (across, down) = self.fits();
         across * down
@@ -697,10 +781,13 @@ impl Launcher {
     /// Scroll the list by `d` rows (wheel), keeping the selection visible.
     pub fn scroll_by(&mut self, d: isize) {
         let (across, down) = self.fits();
-        let max = self.rows.len().div_ceil(across).saturating_sub(down) as isize;
+        let max = self.below().div_ceil(across).saturating_sub(down) as isize;
         self.scroll = ((self.scroll / across) as isize + d).clamp(0, max) as usize * across;
-        let last = (self.scroll + self.shown() - 1).min(self.rows.len().saturating_sub(1));
-        self.sel = self.sel.clamp(self.scroll, last);
+        if !self.on_shelf() {
+            let first = self.shelf + self.scroll;
+            let last = (first + self.shown() - 1).min(self.rows.len().saturating_sub(1));
+            self.sel = self.sel.clamp(first.min(last), last);
+        }
     }
 
     // ------------------------------------------------------- activation --
@@ -708,7 +795,8 @@ impl Launcher {
     /// Activate row `i`: learn from it, close, and say what to do.
     pub fn activate(&mut self, i: usize) -> Option<Effect> {
         let row = self.rows.get(i)?.clone();
-        let q = self.query.clone();
+        // (One from the shelf is not what was looked for.)
+        let q = if i < self.shelf { String::new() } else { self.query.clone() };
         let eff = match row.action {
             Action::Nothing => return None,
             Action::App(a) => {
@@ -726,7 +814,7 @@ impl Launcher {
             Action::Power(p) => {
                 let a = &C::POWER[p];
                 self.history.record(&power_id(a.name), &q, history::now());
-                self.power(p)
+                Self::power(p, self.compositor)
             }
             Action::Xiq(x) => {
                 let a = &C::ACTIONS[x];
@@ -747,12 +835,12 @@ impl Launcher {
         Some(eff)
     }
 
-    /// How power action `p` is done here.
-    pub fn power(&self, p: usize) -> Effect {
+    /// How power action `p` is done on that compositor.
+    pub fn power(p: usize, compositor: &str) -> Effect {
         let a = &C::POWER[p];
-        match a.session.filter(|_| self.compositor == "xic") {
+        match a.session.filter(|_| compositor == "xic") {
             Some(act) => Effect::Session(act),
-            None => Effect::Shell(if self.compositor == "hyprland" { a.hyprland } else { a.niri }.to_string()),
+            None => Effect::Shell(if compositor == "hyprland" { a.hyprland } else { a.niri }.to_string()),
         }
     }
 
@@ -1017,6 +1105,110 @@ mod tests {
         l.query.clear();
         l.mode = Mode::Windows;
         assert!(!l.in_grid());
+    }
+
+    /// With room for three in a line, two lines of them, over a list.
+    fn with_pins(ids: &[&str]) -> Launcher {
+        let mut l = launcher();
+        l.board = (3, 2);
+        ids.iter().for_each(|id| l.pins.toggle(&format!("{id}.desktop")));
+        l.rebuild();
+        l
+    }
+
+    #[test]
+    fn pinned_apps_are_on_a_shelf_and_not_among_the_others_too() {
+        let mut l = with_pins(&["steam", "gone", "code"]);
+        assert_eq!((l.shelf, titles(&l)), (2, vec!["Steam", "Visual Studio Code", "Firefox", "Signal", "Spotify"]), "in the order they were pinned");
+        assert_eq!((l.sel, l.below(), l.pinned()), (0, 3, 2));
+        l.mode = Mode::Windows;
+        l.rebuild();
+        assert_eq!((l.shelf, l.rows.len()), (0, 0));
+        // Those there is no room for come first below it.
+        let mut l = with_pins(&["steam", "code", "spotify"]);
+        l.board = (1, 1);
+        l.rebuild();
+        assert_eq!((l.shelf, titles(&l)), (1, vec!["Steam", "Visual Studio Code", "Spotify", "Firefox", "Signal"]));
+    }
+
+    #[test]
+    fn the_shelf_stays_while_the_others_are_searched_and_enter_is_for_what_is_found() {
+        let mut l = with_pins(&["steam", "code"]);
+        typed(&mut l, "s");
+        assert_eq!((l.shelf, l.sel, titles(&l)[..2].to_vec()), (2, 2, vec!["Steam", "Visual Studio Code"]));
+        typed(&mut l, "steam");
+        assert_eq!((l.sel, titles(&l)[2]), (2, "Steam"), "a pinned one is found as any");
+        typed(&mut l, "fire");
+        assert_eq!(l.key(Key::Enter), Some(Effect::Spawn(vec!["firefox".into()])));
+    }
+
+    /// It was not what was looked for.
+    #[test]
+    fn an_app_started_from_the_shelf_is_not_learned_for_what_is_typed() {
+        let mut l = with_pins(&["steam"]);
+        typed(&mut l, "fire");
+        assert!(l.activate(0).is_some());
+        let now = history::now();
+        assert!(l.history.learned("steam.desktop", "fire", now) == 0.0 && l.history.frecency("steam.desktop", now) > 0.9);
+    }
+
+    #[test]
+    fn the_arrows_go_from_the_shelf_to_what_is_below_it_and_back() {
+        let mut l = with_pins(&["steam", "code", "spotify", "signal"]);
+        l.apps.extend((0..20).map(|i| app(&format!("x{i:02}"), &format!("X{i:02}"), "", "x")));
+        l.rebuild();
+        let all = l.rows.len();
+        assert_eq!((l.shelf, all), (4, 25));
+        let go = |l: &mut Launcher, keys: &[Key]| {
+            keys.iter().for_each(|k| drop(l.key(k.clone())));
+            l.sel
+        };
+        assert_eq!(go(&mut l, &[Key::Right]), 1);
+        assert_eq!(go(&mut l, &[Key::Down]), 3, "the shelf's last line has one");
+        assert_eq!(go(&mut l, &[Key::Down]), 4, "the list's first");
+        assert_eq!(go(&mut l, &[Key::Up]), 3);
+        assert_eq!(go(&mut l, &[Key::Up, Key::Up]), all - 1, "around, as in a list without a shelf");
+        assert_eq!(l.scroll, 21 - MAX_ROWS);
+        assert_eq!((go(&mut l, &[Key::Down]), l.scroll), (0, 0));
+        // Over a grid the one that is about there.
+        l.grid = Some((6, 2));
+        l.rebuild();
+        assert_eq!(go(&mut l, &[Key::Right, Key::Right, Key::Down, Key::Down]), 4 + 1);
+        assert_eq!(go(&mut l, &[Key::Right, Key::Right, Key::Right, Key::Up]), 3);
+        assert_eq!(go(&mut l, &[Key::Up, Key::Up]), 0, "nothing above");
+        // The wheel is for what is below; what is on the shelf stays selected.
+        l.scroll_by(1);
+        assert_eq!((l.sel, l.scroll), (0, 6));
+        assert_eq!(go(&mut l, &[Key::Right, Key::Right, Key::Right, Key::Down]), 4 + 6 + 1, "of those in sight");
+    }
+
+    #[test]
+    fn nothing_found_below_the_shelf_is_nothing_to_start() {
+        let mut l = with_pins(&["steam"]);
+        typed(&mut l, "!");
+        assert_eq!((l.shelf, l.below()), (1, 0));
+        assert!(l.key(Key::Enter).is_none() && l.open);
+        l.key(Key::Down);
+        assert_eq!(l.sel, 0);
+        l.key(Key::Up);
+        assert_eq!(l.sel, 0);
+    }
+
+    #[test]
+    fn what_is_pinned_stays_selected_where_it_goes() {
+        let mut l = with_pins(&["steam"]);
+        l.sel = l.rows.iter().position(|r| r.title == "Spotify").unwrap();
+        l.pins.toggle("spotify.desktop");
+        l.refresh();
+        assert_eq!((l.shelf, l.sel, titles(&l)[1]), (2, 1, "Spotify"));
+        l.pins.toggle("spotify.desktop");
+        l.refresh();
+        assert_eq!((l.shelf, titles(&l)[l.sel]), (1, "Spotify"));
+        // Searched for, it stays where it was found.
+        typed(&mut l, "spotify");
+        l.pins.toggle("spotify.desktop");
+        l.refresh();
+        assert_eq!((l.shelf, l.sel, titles(&l)[2]), (2, 2, "Spotify"));
     }
 
     #[test]

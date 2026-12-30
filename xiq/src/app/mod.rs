@@ -211,6 +211,9 @@ pub struct AppState {
     l_ext: crate::ui::anim::Tween,
     l_body: crate::ui::anim::Tween,
     l_sel: crate::ui::anim::Tween,
+    /// Where on the screen the pointer was over the launcher when it last moved
+    /// there.
+    l_ptr: Option<(f64, f64)>,
     pub(crate) l_out: Option<usize>,
     pub icons: Option<crate::launcher::icons::Icons>,
     pub keyboard: crate::wl::keyboard::Keyboard,
@@ -407,6 +410,7 @@ impl AppState {
             l_ext: crate::ui::anim::Tween::new(0.0, N::UNROLL_S),
             l_body: crate::ui::anim::Tween::new(0.0, 0.22),
             l_sel: crate::ui::anim::Tween::out_cubic(0.0, 0.06),
+            l_ptr: None,
             icons: crate::launcher::icons::Icons::spawn(crate::launcher::view::ICON),
             sys_ext: crate::ui::anim::Tween::new(0.0, N::UNROLL_S),
             sys_body: crate::ui::anim::Tween::new(0.0, 0.22),

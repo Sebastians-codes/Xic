@@ -96,6 +96,7 @@ bar/          the notch bar and the classic ones
 launcher/     the app launcher
   fuzzy.rs    optimal-alignment fuzzy matching (DP), 0..1 quality
   calc.rs     calculator row (arithmetic parser)
+  pins.rs     the apps pinned to its shelf, as a file
 
 services/     talking to the system
   mod.rs        volume/backlight read, set, change events; command runner
@@ -588,6 +589,25 @@ has a look of its own; `Panels` holds that and is kept in `panels.json`. A
 `Stand` says what follows from a place: the surface and its margins, what shows
 while it unrolls, its shape, where it takes the pointer. Content is laid out
 from the body's corner and knows nothing of the place but the room it has.
+
+Apps are pinned to the launcher from the same menu as to the dock, or with
+Ctrl+Shift+D (Ctrl+D is the dock's), each apart (`launcher/pins.rs`,
+`launcher-pins.json`). They stand on a shelf between the field and the others.
+In `Launcher::rows` the first `shelf` ones are on it, so a click, the menu and
+the selection know nothing of it; `scroll` and `fits` are of those below. It
+stays while something is typed, but what is selected then is the best of what is
+found, for Enter. An app is not on it and among the others too, unless it is
+searched for. It has at most half of the room (`view::Shelf`); pinned ones that
+do not fit come first below it, and so do all where the launcher is only a field.
+
+`Panels::power` has the icons to lock and to end the session at its bottom left:
+the ones of the machine's popup (`syspanel::power_icons`), with the same second
+click (`power_press`).
+
+It grows as the first app is pinned, so rows can come under a pointer that
+rests: one is selected only as the pointer moves on the screen
+(`launcher_ptr_moved`). `xic/scripts/launcher.sh` pins, searches and opens an
+app's menu nested, and looks that no picture is without the launcher meanwhile.
 
 The picker's looks are in `app/carousel/`: `grid.rs`, the row of slices, and
 `cards.rs`, where a look is a function from how many places a card is from the

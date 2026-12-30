@@ -175,6 +175,8 @@ pub enum Act {
     /// Each an index into what there is.
     AppsLook(u8),
     AppsRows(u8),
+    /// The power icons in the launcher.
+    AppsPower,
     WallsLook(u8),
     Arrives(u8),
     ClipsLook(u8),
@@ -197,6 +199,8 @@ pub enum Act {
     ScreenScale(u8),
     /// Bring workspace `k` to it.
     ScreenWs(u8),
+    /// An empty workspace opens on its own screen (0) or the user's (1).
+    ScreenWsFree(u8),
     ScreensReset,
     /// Its size and its rate: which of those offered.
     ScreenSize(u8),
@@ -351,6 +355,8 @@ impl Act {
             Act::ScreenScale(k) => (121, k, 0),
             Act::ScreenWs(k) => (122, k, 0),
             Act::ScreensReset => (123, 0, 0),
+            Act::ScreenWsFree(on) => (146, on, 0),
+            Act::AppsPower => (147, 0, 0),
             Act::ScreenSize(k) => (124, k, 0),
             Act::ScreenRate(k) => (125, k, 0),
             Act::ScreenKeep => (126, 0, 0),
@@ -506,6 +512,8 @@ impl Act {
             143 => Act::DockWidth(a),
             144 => Act::Keys,
             145 => Act::BarEdge(a),
+            146 => Act::ScreenWsFree(a),
+            147 => Act::AppsPower,
             _ => return None,
         })
     }
