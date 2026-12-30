@@ -26,8 +26,11 @@ impl Server {
         let Some(asked) = self.shared.dnd.asked.take() else {
             return;
         };
+        // The source first: a window is told its press is over only for a
+        // drag that will start.
         let under = self
             .press_held()
+            .filter(|_| self.has_source(asked))
             .filter(|under| self.runs_inside(asked.client, under.hit.client));
         if let Some(under) = under {
             let button = self.shared.seat.pressed;
@@ -41,6 +44,13 @@ impl Server {
         self.on_client(asked.client, |cx| {
             cx.answer_press_drag(asked, under.is_some())
         });
+    }
+
+    /// Whether what was offered to drag is still there.
+    fn has_source(&self, asked: Asked) -> bool {
+        self.clients.get(asked.client).is_some_and(|client| {
+            matches!(client.resources.data(asked.source), Data::Source(..))
+        })
     }
 
     /// Where the pointer is, if a button is held that was pressed on the
@@ -79,8 +89,7 @@ impl Cx<'_> {
     }
 
     fn answer_press_drag(&mut self, asked: Asked, allowed: bool) -> Result<(), Fault> {
-        let source = matches!(self.resources.data(asked.source), Data::Source(..));
-        if !(allowed && source) {
+        if !allowed {
             return self.refuse_press_drag(asked.object);
         }
         self.start_drag(Some(asked.source), asked.icon)?;

@@ -4,7 +4,7 @@
 mod client;
 
 use client::{Scenario, Seen};
-use wire::proto::xic_press_drag_v1;
+use wire::proto::{wl_data_source, xic_press_drag_v1};
 use xic::backend::Event;
 use xic::event_loop::Input;
 
@@ -152,6 +152,24 @@ fn rejects_a_second_request_while_the_first_waits_and_while_it_drags() {
     assert!(dragging(&s));
     // The one refused at once is heard first.
     assert_eq!(answered(s), [false, true, false]);
+}
+
+#[test]
+fn rejects_a_source_destroyed_before_the_answer_and_leaves_the_window_its_press() {
+    let (s, helper) = pressed();
+    let mut s = s.client("terminal");
+    s.make(|_, c| c.seen.clear());
+    let (drags, source) = (helper.drags, helper.source);
+    let s = s.client("helper").run(|c| {
+        c.send(|out| xic_press_drag_v1::req::start_drag(out, drags, source, None));
+        c.send(|out| wl_data_source::req::destroy(out, source));
+    });
+    assert!(!dragging(&s));
+    let s = s.client("terminal").run(|_| {}).check(|c| {
+        let told = |e: &Seen| matches!(e, Seen::Button { .. } | Seen::Unpointed(_));
+        assert!(!c.seen.iter().any(told), "{:?}", c.seen);
+    });
+    assert_eq!(answered(s.client("helper")), [false]);
 }
 
 #[test]
