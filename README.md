@@ -27,9 +27,10 @@ That is all: the installer has pacman get whatever is missing, Rust included,
 and asks nothing but your password. On NVIDIA, have the card's
 [driver](https://wiki.archlinux.org/title/NVIDIA) installed before.
 
-Super+Return opens [hyq](https://codeberg.org/pmp/hyq), ghostty or foot. Any
-other terminal you open from the launcher. To have one of the three installed
-too (hyq is cloned beside this folder and built), name it:
+Super+Return opens the terminal you choose in the settings, under Default apps;
+until you do, that is [hyq](https://codeberg.org/pmp/hyq), ghostty, foot or
+whichever is there. To have one of the three installed too (hyq is cloned
+beside this folder and built), name it:
 
     sh install.sh --terminal hyq
 
@@ -57,7 +58,7 @@ What it installs, if it is not there yet:
 | X11 programs, Steam among them | `xwayland-satellite` |
 | Screen sharing, file choosers in apps | `xdg-desktop-portal-gtk` |
 | To build hyq, with `--terminal hyq` | `make`, `clang`, `lld` |
-| The rest | `ffmpeg` (editing clips), `fd` (finding files in the launcher), `curl` (album covers), `libnotify`, `xdg-utils`, `brightnessctl` (laptops) |
+| The rest | `ffmpeg` (editing clips), `fd` (finding files in the launcher), `curl` (album covers), `libnotify`, `xdg-utils`, `xdg-terminal-exec` (GTK apps open the terminal you chose), `brightnessctl` (laptops) |
 
 To do without some of it, get the others yourself and run
 `sh install.sh --no-packages`.
@@ -85,7 +86,7 @@ If xic fails you are back where you started it. Logs are in
 
 | Keys | |
 |---|---|
-| Super+Return | terminal: hyq, ghostty or foot, the first there is |
+| Super+Return | the terminal chosen in the settings, else hyq, ghostty or foot |
 | Super alone, Super+Backspace, or the x at the left of the bar | launcher; the settings are in there too |
 | Super+Q | close the window |
 | Super+H/J/K/L or arrows | move the focus |

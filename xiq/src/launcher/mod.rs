@@ -27,6 +27,7 @@ use std::sync::mpsc::Receiver;
 
 use crate::config as C;
 use crate::services::compositor::{SessionAct, Window};
+use crate::services::defaults::Terminal;
 use desktop::App;
 use history::History;
 use pins::Pins;
@@ -176,7 +177,7 @@ pub struct Launcher {
     /// Nothing but the field shows until something is typed or asked for.
     pub bare: bool,
     apps: Vec<App>,
-    terminal: Vec<String>,
+    terminal: Terminal,
     windows: Vec<Window>,
     /// "xic" / "niri" / "hyprland" (picks power commands and launch prep).
     compositor: &'static str,
@@ -817,9 +818,7 @@ impl Launcher {
             Action::Window(id) => Effect::FocusWindow(id),
             Action::Run(cmd) => Effect::Shell(cmd),
             Action::File(p) => {
-                let mut v = self.terminal.clone();
-                v.extend(["-e".into(), "nvim".into(), p.to_string_lossy().into_owned()]);
-                Effect::Spawn(v)
+                Effect::Spawn(self.terminal.running(vec!["nvim".into(), p.to_string_lossy().into_owned()]))
             }
             Action::Calc(v) => Effect::Copy(calc::format(v)),
             Action::Search(url) => Effect::Spawn(vec!["xdg-open".into(), url]),
@@ -920,7 +919,6 @@ mod tests {
             app("steam.desktop", "Steam", "Game Launcher", "steam"),
             app("code.desktop", "Visual Studio Code", "Text Editor", "code"),
         ];
-        l.terminal = vec!["ghostty".into()];
         l.open = true;
         l.compositor = "niri";
         l
@@ -1016,7 +1014,7 @@ mod tests {
         l.apps[0].terminal = true;
         typed(&mut l, "firefox");
         let i = l.rows.iter().position(|r| r.title == "Firefox").unwrap();
-        assert_eq!(l.activate(i), Some(Effect::Spawn(vec!["ghostty".into(), "-e".into(), "firefox".into()])));
+        assert_eq!(l.activate(i), Some(Effect::Spawn(vec!["foot".into(), "-e".into(), "firefox".into()])));
     }
 
     #[test]

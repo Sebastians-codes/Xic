@@ -253,6 +253,11 @@ pub enum Act {
     AsCancel,
     /// Re-read the sources.
     AsRefresh,
+    // ---- the Default apps page (kind bytes 152 and 153) ----
+    /// Shows what default `a` can be, or no longer.
+    DefaultOpen(u8),
+    /// It is to be the one numbered `b`.
+    DefaultTake(u8, u8),
     // ---- Input page (kind byte 60; `a` = control, `b` = value) ----
     /// Input / cursor control `a` with value `b`.
     Input(u8, u8),
@@ -393,6 +398,8 @@ impl Act {
             Act::AsSave => (55, 0, 0),
             Act::AsCancel => (56, 0, 0),
             Act::AsRefresh => (57, 0, 0),
+            Act::DefaultOpen(k) => (152, k, 0),
+            Act::DefaultTake(k, n) => (153, k, n),
             Act::Input(a, b) => (60, a, b),
         }
     }
@@ -531,6 +538,8 @@ impl Act {
             149 => Act::KeySlot(a),
             150 => Act::KeyDo(a),
             151 => Act::KeyPick(a),
+            152 => Act::DefaultOpen(a),
+            153 => Act::DefaultTake(a, b),
             _ => return None,
         })
     }

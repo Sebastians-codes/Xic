@@ -91,6 +91,7 @@ impl Machine {
         command.env("XIC_PAM_DIR", self.home.join("pam.d"));
         command.env("XIC_LOGIN_DIR", self.home.join("logins"));
         command.env("XIC_SYS_DIR", self.home.join("sys"));
+        command.env("XIC_APPS_DIR", self.home.join("applications"));
         said(&mut command)
     }
 
@@ -267,6 +268,14 @@ fn a_terminal_is_installed_if_named_and_only_hinted_at_otherwise() {
     let (text, done) = m.install();
     assert!(done && text.contains("no terminal"), "{text}");
     assert!(m.ran().is_empty());
+    // Another one is as good: it can be chosen in the settings.
+    let entry = m.home.join("applications/kitty.desktop");
+    write(
+        &entry,
+        "[Desktop Entry]\nCategories=System;TerminalEmulator;\n",
+    );
+    assert!(!m.install().0.contains("no terminal"));
+    fs::remove_file(entry).unwrap();
     for name in ["ghostty", "foot"] {
         m.lacks(&none);
         assert!(m.install_with(&["--terminal", name]).1);

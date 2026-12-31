@@ -126,16 +126,17 @@ macro_rules! xiq {
 /// What the program binds of SPEC.md run.
 pub fn command(spawn: Spawn) -> &'static [&'static str] {
     match spawn {
-        // hyq, installed for the user alone. When it is missing or gives up
-        // at once ghostty takes its place, and foot that one's: a way in is
-        // always left. ghostty must not hand the window to an instance
-        // running on the host.
+        // The one chosen in the settings, which xiq knows. When that gives up
+        // at once, or there is no xiq, hyq takes its place (installed for the
+        // user alone), then ghostty and then foot: a way in is always left.
+        // ghostty must not hand the window to an instance running on the host.
         Spawn::Terminal => &[
             "sh",
             "-c",
             "PATH=$PATH:$HOME/.local/bin; \
              tried() { start=$(date +%s); \"$@\" && exit; \
              [ $(($(date +%s) - start)) -lt 5 ] || exit; }; \
+             tried \"${XIC_XIQ:-$HOME/.local/bin/xiq}\" terminal; \
              tried hyq; tried ghostty --gtk-single-instance=false; exec foot",
         ],
         Spawn::Launcher => xiq!("launcher toggle"),
@@ -165,7 +166,8 @@ pub const ENVIRONMENT: [(&str, &str); 4] = [
     ("XDG_CURRENT_DESKTOP", "xic:GNOME"),
     ("QT_QPA_PLATFORMTHEME", "kde"),
     ("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1"),
-    // For whatever opens a terminal itself.
+    // For whatever opens a terminal itself, until xiq, which knows the one
+    // that was chosen, says it to what it starts.
     ("TERMINAL", "hyq"),
 ];
 

@@ -22,7 +22,12 @@ fn tried(terminals: &[(&str, i32)]) -> String {
     let dir = scratch("term");
     let ran = dir.join("ran");
     for (name, status) in terminals {
-        let path = dir.join(name);
+        // (What it is asked to do is xiq's alone to be told.)
+        let (path, name) = match *name {
+            "xiq" => (dir.join("home/.local/bin/xiq"), "xiq $1"),
+            name => (dir.join(name), name),
+        };
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
         let script = format!(
             "#!/bin/sh\necho {name} >>'{}'\nexit {status}\n",
             ran.display()
@@ -42,6 +47,17 @@ fn tried(terminals: &[(&str, i32)]) -> String {
     shell.stderr(Stdio::null()).status().unwrap();
     let ran = fs::read_to_string(ran).unwrap_or_default();
     ran.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn accepts_the_one_chosen_in_the_settings_before_any_other() {
+    let all = [("xiq", 0), ("hyq", 0), ("ghostty", 0), ("foot", 0)];
+    assert_eq!(tried(&all), "xiq terminal");
+}
+
+#[test]
+fn rejects_a_chosen_one_that_does_not_start_for_the_usual_ones() {
+    assert_eq!(tried(&[("xiq", 1), ("hyq", 0)]), "xiq terminal hyq");
 }
 
 #[test]

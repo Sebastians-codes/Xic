@@ -254,8 +254,9 @@ def prepare(run):
     # And ghostty when hyq does: never the user's own sessions.
     write(f"{run}/bin/hyq", "#!/bin/sh\nexit 1\n", 0o755)
     write(f"{run}/bin/t", f'#!/bin/sh\necho "$PPID" >"{run}/$1"\n', 0o755)
-    # No bar is checked here: something that just stays stands in for xiq.
-    write(f"{run}/bin/xiq", "#!/bin/sh\nexec sleep 600\n", 0o755)
+    # No bar is checked here: something that just stays stands in for xiq. It
+    # has no terminal chosen, so that Mod+Return goes on to those above.
+    write(f"{run}/bin/xiq", '#!/bin/sh\n[ "$1" != terminal ] || exit 1\nexec sleep 600\n', 0o755)
 
 
 class Session:

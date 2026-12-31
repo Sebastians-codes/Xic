@@ -308,9 +308,9 @@ impl AppState {
         let snap = &mut self.sys_snap;
         match t {
             Target::SysUpdates => {
-                let term = std::env::var("TERMINAL").ok().filter(|t| !t.is_empty()).unwrap_or_else(|| "foot".into());
                 let cmd = "fedup update; exec \"$SHELL\"".to_string();
-                self.spawn_detached(&[term, "-e".into(), "sh".into(), "-c".into(), cmd]);
+                let terminal = crate::launcher::desktop::terminal(self.dock_apps());
+                self.spawn_detached(&terminal.running(vec!["sh".into(), "-c".into(), cmd]));
             }
             Target::SysWifi => {
                 snap.wifi_on = !snap.wifi_on;

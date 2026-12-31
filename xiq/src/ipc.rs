@@ -110,6 +110,7 @@ usage: xiq                      run the bar
        xiq scale 1.5            xiq's own size on the focused monitor
        xiq dock on|off|toggle   show / hide the dock
        xiq dock pin APP         pin / unpin an app (name or desktop id)
+       xiq terminal             open the terminal chosen in the settings
        xiq status               current state as JSON";
 
 const STEP: i32 = 5;

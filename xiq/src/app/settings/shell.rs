@@ -79,7 +79,7 @@ fn side(v: &View, h: u32, hover: Option<Target>, (fonts, anim): (&FontSet, &SetA
     // (As high as they like, but all of them are to fit.)
     let (heads, rows) = (topics.len() as u32 * SIDE_HEAD, topics.iter().map(|(_, pages)| pages.len() as u32).sum::<u32>());
     let mut y = field.bottom() + 6;
-    let row_h = ((h - y - heads - SIDE_PAD) / rows.max(1)).min(SIDE_ROW);
+    let row_h = ((h - y - heads - PAD) / rows.max(1)).min(SIDE_ROW);
     for (name, pages) in topics {
         items.push(rows::text(fonts, Rect::new(x + 12, y + 8, w - 12, SIDE_HEAD - 8), &name.to_uppercase(), N::small_on(&[under]), 11.0, 1.5, HAlign::Left));
         y += SIDE_HEAD;

@@ -13,6 +13,7 @@
 #   XIC_PAM_DIR=DIR    default /etc/pam.d
 #   XIC_LOGIN_DIR=DIR  default /usr/share/wayland-sessions
 #   XIC_SYS_DIR=DIR    default /sys
+#   XIC_APPS_DIR=DIR   default /usr/share/applications
 set -eu
 repo=$(cd "$(dirname "$0")" && pwd -P)
 PATH=$HOME/.cargo/bin:$PATH
@@ -20,6 +21,7 @@ pam=${XIC_PAM_DIR:-/etc/pam.d}/xiq-lock
 # Where every login screen looks; not all do in /usr/local.
 login=${XIC_LOGIN_DIR:-/usr/share/wayland-sessions}/xic.desktop
 sys=${XIC_SYS_DIR:-/sys}
+apps=${XIC_APPS_DIR:-/usr/share/applications}
 # Beside this repo, where hyq is cloned to if it is picked.
 hyq=$(dirname "$repo")/hyq
 
@@ -82,8 +84,10 @@ wanted() {
     have pulse-native-provider || echo pipewire-pulse
     have jack || echo pipewire-jack
     echo xdg-desktop-portal-gtk
-    # Programs they start.
-    echo xwayland-satellite ffmpeg fd curl libnotify xdg-utils
+    # Programs they start. xdg-terminal-exec has GTK's programs open the
+    # terminal that is chosen in the settings; they have a list of their own
+    # without it.
+    echo xwayland-satellite ffmpeg fd curl libnotify xdg-utils xdg-terminal-exec
     [ -z "$(ls "$sys/class/backlight" 2>/dev/null)" ] || echo brightnessctl
     case $terminal in
     # To build it: its Makefile and .cargo/config.toml.
@@ -185,7 +189,9 @@ if [ "$terminal" = hyq ] && ! have_hyq; then
         exit 1
     fi
 fi
-# What Super+Return opens (`Spawn::Terminal` in xic/src/config.rs).
-if ! have ghostty && ! have foot && ! have_hyq; then
+# What Super+Return opens: any that says it is one can be chosen
+# (xiq/src/services/defaults.rs).
+if ! have ghostty && ! have foot && ! have_hyq &&
+    ! grep -qs '^Categories=.*TerminalEmulator' "$apps"/*.desktop "$HOME"/.local/share/applications/*.desktop; then
     echo "Super+Return has no terminal to open yet: sh install.sh --terminal hyq (or ghostty, or foot)"
 fi

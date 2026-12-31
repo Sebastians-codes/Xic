@@ -516,7 +516,7 @@ they are changed; tests hold both against what the keys do.
 
 | Keys | Action |
 |---|---|
-| Mod+Return | terminal (hyq; ghostty, then foot, where it does not start) |
+| Mod+Return | terminal (the one chosen in xiq's settings; hyq, ghostty, then foot, where it does not start) |
 | Mod+BackSpace | `xiq launcher toggle` |
 | Mod alone (`super-launcher`, on as shipped) | the same, once it is let go of within half a second with nothing else pressed |
 | Mod+W / Mod+Shift+W | `xiq wallpaper next` / `picker` |
@@ -785,7 +785,8 @@ they are changed; tests hold both against what the keys do.
 ## Session
 
 - Environment for children: `XDG_CURRENT_DESKTOP=xic:GNOME` (keyring for
-  Electron apps), `QT_QPA_PLATFORMTHEME=kde`, `TERMINAL=hyq`,
+  Electron apps), `QT_QPA_PLATFORMTHEME=kde`, `TERMINAL=hyq`
+  (xiq gives what it starts the terminal that was chosen),
   `QT_WAYLAND_DISABLE_WINDOWDECORATION=1`. `~/.local/bin` is on the `PATH`, last,
   which systemd and D-Bus are told too: programs there find each other by name.
 - From a login screen (`install.sh` puts xic there) or by hand the session

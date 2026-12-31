@@ -346,6 +346,16 @@ which is read as the panel opens and let go of as it closes. xic makes the
 keymap and says so itself if none comes of it. In a nested xic the page says
 that it changes nothing: the keys are then the host's.
 
+The Default apps page (`settings/defaults.rs`) is for every compositor and has
+nothing of xiq's own: `services/defaults.rs` reads and writes `mimeapps.list` and
+`xdg-terminals.list` in the user's config folder, where `xdg-open`, GTK and
+`xdg-terminal-exec` look too, and leaves the rest of them as it was. All that
+starts a terminal asks there (`Places::terminal`): the launcher, the dock, a key
+of the user's, the updates pill and `xiq terminal`, which is what xic's terminal
+key runs. With none chosen it is `$TERMINAL`, then hyq, ghostty, foot, then any
+that says it is one. What xiq starts gets it as `$TERMINAL`.
+`xic/scripts/defaults.sh` goes through it nested, by real presses.
+
 The Screens page on xic (`settings/screens.rs`) shows the screens where
 `xdg-output` says they lie. A screen that is let go stands beside the nearest
 other one, and what lost its neighbour comes along (`screens/place.rs`), so the

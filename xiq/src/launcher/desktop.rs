@@ -10,6 +10,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::services::defaults::{Places, Terminal};
+
 /// One launchable application.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct App {
@@ -31,6 +33,13 @@ pub struct App {
     pub actions: Vec<(String, Vec<String>)>,
     /// `SingleMainWindow=true`: starting it again only brings it up.
     pub single: bool,
+    /// What it says it opens (`MimeType`), and what it is (`Categories`).
+    pub types: Vec<String>,
+    pub categories: Vec<String>,
+    /// `NoDisplay=true`: no menu has it, as it is there to open files.
+    pub unlisted: bool,
+    /// A terminal's: what stands before a command it is to run, if it says.
+    pub runs_after: Option<String>,
 }
 
 impl App {
@@ -42,11 +51,8 @@ impl App {
     }
 
     /// What starts it, one that needs a terminal in that one.
-    pub fn started_in(self, terminal: &[String]) -> Vec<String> {
-        if !self.terminal {
-            return self.argv;
-        }
-        terminal.iter().cloned().chain(["-e".into()]).chain(self.argv).collect()
+    pub fn started_in(self, terminal: &Terminal) -> Vec<String> {
+        if self.terminal { terminal.running(self.argv) } else { self.argv }
     }
 }
 
@@ -66,17 +72,24 @@ pub fn data_dirs() -> Vec<PathBuf> {
     v
 }
 
+/// The desktop's names in lower case, the most telling first.
+pub fn desktops() -> Vec<String> {
+    let names = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    names.split(':').filter(|s| !s.is_empty()).map(str::to_lowercase).collect()
+}
+
 /// Every visible application, sorted by name.
 pub fn scan() -> Vec<App> {
-    let desktops: Vec<String> = std::env::var("XDG_CURRENT_DESKTOP")
-        .unwrap_or_default()
-        .split(':')
-        .filter(|s| !s.is_empty())
-        .map(str::to_lowercase)
-        .collect();
+    let mut apps = scan_in(&data_dirs(), &desktops());
+    apps.retain(|a| !a.unlisted);
+    apps
+}
+
+/// Those in these data directories, for that desktop, the unlisted ones too.
+pub fn scan_in(dirs: &[PathBuf], desktops: &[String]) -> Vec<App> {
     let mut seen = HashSet::new();
     let mut apps = Vec::new();
-    for dir in data_dirs() {
+    for dir in dirs {
         let base = dir.join("applications");
         let mut files = Vec::new();
         collect(&base, &mut files);
@@ -89,7 +102,7 @@ pub fn scan() -> Vec<App> {
                 continue;
             }
             let Ok(text) = std::fs::read_to_string(&path) else { continue };
-            if let Some(app) = parse(&id, &text, &desktops) {
+            if let Some(app) = parse(&id, &text, desktops) {
                 apps.push(app);
             }
         }
@@ -131,7 +144,7 @@ fn unescape(v: &str) -> String {
     out
 }
 
-/// Parse one desktop file; `None` if it shouldn't be listed.
+/// Parse one desktop file; `None` if it isn't an app for this desktop.
 pub fn parse(id: &str, text: &str, desktops: &[String]) -> Option<App> {
     let mut in_main = false;
     let mut get = std::collections::HashMap::new();
@@ -172,7 +185,7 @@ pub fn parse(id: &str, text: &str, desktops: &[String]) -> Option<App> {
     }
     let val = |k: &str| get.get(k).cloned().unwrap_or_default();
     let yes = |k: &str| val(k).eq_ignore_ascii_case("true");
-    if val("Type") != "Application" || yes("Hidden") || yes("NoDisplay") {
+    if val("Type") != "Application" || yes("Hidden") {
         return None;
     }
     let list = |k: &str| -> Vec<String> {
@@ -218,6 +231,10 @@ pub fn parse(id: &str, text: &str, desktops: &[String]) -> Option<App> {
         argv,
         terminal: yes("Terminal"),
         single: yes("SingleMainWindow"),
+        unlisted: yes("NoDisplay"),
+        types: list_raw(&val("MimeType")),
+        categories: list_raw(&val("Categories")),
+        runs_after: ["X-TerminalArgExec", "TerminalArgExec"].iter().find_map(|k| get.get(*k).cloned()),
         actions,
         name,
     })
@@ -315,21 +332,10 @@ pub fn which(prog: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// The default terminal's launch argv: the first entry of
-/// `xdg-terminals.list` (user, then system) that is installed, else
-/// `$TERMINAL`, else foot. Terminal apps run as `<this> -e <argv>`.
-pub fn terminal(apps: &[App]) -> Vec<String> {
-    let home = std::env::var("HOME").unwrap_or_default();
-    for list in [format!("{home}/.config/xdg-terminals.list"), "/etc/xdg/xdg-terminals.list".into()] {
-        let Ok(text) = std::fs::read_to_string(list) else { continue };
-        for id in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-            let want = if id.ends_with(".desktop") { id.to_string() } else { format!("{id}.desktop") };
-            if let Some(a) = apps.iter().find(|a| a.id == want) {
-                return a.argv.clone();
-            }
-        }
-    }
-    vec![std::env::var("TERMINAL").ok().filter(|t| !t.is_empty()).unwrap_or_else(|| "foot".into())]
+/// The terminal that programs are started in. One that is not there is better
+/// than none: whoever starts it says so.
+pub fn terminal(apps: &[App]) -> Terminal {
+    Places::here().terminal(apps).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -355,7 +361,8 @@ mod tests {
     #[test]
     fn visibility_rules() {
         let hidden = "[Desktop Entry]\nType=Application\nName=X\nExec=x\nNoDisplay=true\n";
-        assert!(parse("x.desktop", hidden, &[]).is_none());
+        assert!(parse("x.desktop", hidden, &[]).unwrap().unlisted);
+        assert!(parse("x.desktop", &hidden.replace("NoDisplay", "Hidden"), &[]).is_none());
         let only_kde = "[Desktop Entry]\nType=Application\nName=X\nExec=x\nOnlyShowIn=KDE;\n";
         assert!(parse("x.desktop", only_kde, &["niri".into(), "gnome".into()]).is_none());
         let not_gnome = "[Desktop Entry]\nType=Application\nName=X\nExec=x\nNotShowIn=GNOME;\n";
@@ -385,7 +392,7 @@ mod tests {
     fn scans_this_system() {
         // Smoke test against the real machine: apps exist and parse.
         let apps = scan();
-        assert!(apps.iter().all(|a| !a.name.is_empty() && !a.argv.is_empty()));
+        assert!(apps.iter().all(|a| !a.name.is_empty() && !a.argv.is_empty() && !a.unlisted));
         let ids: HashSet<_> = apps.iter().map(|a| &a.id).collect();
         assert_eq!(ids.len(), apps.len(), "desktop IDs are unique");
     }

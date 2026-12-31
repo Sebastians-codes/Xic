@@ -332,6 +332,8 @@ pub struct AppState {
     settings_shortcuts: settings::shortcuts::State,
     /// The Keyboard page's: the languages there are, and the one looked for.
     settings_keyboard: settings::keyboard::State,
+    /// The Default apps page's: what opens what, and what can.
+    settings_defaults: settings::defaults::State,
     /// A screen's size and rate that somebody has yet to say they can see.
     screen_trial: Option<settings::screens::trial::Trial>,
     /// Says where outputs lie among all.

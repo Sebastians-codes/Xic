@@ -8,6 +8,7 @@ use std::process::{Command, Stdio};
 
 use super::*;
 use crate::launcher::{view, Effect, Key, Mode};
+use crate::services::defaults::Places;
 
 /// Delay before focusing a chosen window: releasing the launcher's keyboard
 /// focus hands focus back to the previous window, which would undo an
@@ -227,6 +228,11 @@ impl AppState {
     fn spawn(&mut self, argv: &[String]) {
         let Some((prog, args)) = argv.split_first() else { return };
         let mut cmd = Command::new(prog);
+        // For what opens a terminal by itself: the one chosen now, not the one
+        // there was as the session began.
+        if let Some(terminal) = Places::here().terminal(self.dock_apps()) {
+            cmd.env("TERMINAL", &terminal.argv[0]);
+        }
         cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         if let Some(home) = std::env::var_os("HOME") {
             cmd.current_dir(home);
