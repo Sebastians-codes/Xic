@@ -1,0 +1,260 @@
+//! What the drawings are put together from: points and marks added together.
+
+use qxtui::Color;
+use qxtui::core::canvas::Canvas;
+use qxtui::render::drawing::{Mark, Marks, Measure, Points, Units};
+use qxtui::render::{Anchor, TextStyle, width};
+
+#[derive(Default)]
+pub struct Sketch {
+    pub points: Points,
+    pub marks: Marks,
+    /// The terminal has only the dots of its characters, one unit each. A place then lies on a
+    /// whole one: between two of them a line would skip some.
+    dots: bool,
+    /// What the dots are on: they fade into it.
+    ground: Color,
+    /// Where words stand.
+    words: Vec<[At; 2]>,
+}
+
+pub type At = [f32; 2];
+
+impl Sketch {
+    /// Empty, and for what `canvas` can draw.
+    pub fn begin(&mut self, canvas: &Canvas<'_>) {
+        self.words.clear();
+        self.dots = !canvas.has_shapes();
+        self.ground = canvas.theme().overlay_ground();
+        self.points.edit().clear();
+        self.marks.edit().clear();
+    }
+
+    pub fn dots(&self) -> bool {
+        self.dots
+    }
+
+    /// Words are to stand there: what is drawn has to ask [`Sketch::open`].
+    pub fn leave(&mut self, room: [At; 2]) {
+        self.words.push(room);
+    }
+
+    /// Where the first ones do.
+    pub fn words(&self) -> Option<[At; 2]> {
+        self.words.first().copied()
+    }
+
+    /// How much of a line may be seen at a place, 0 to 1: it makes way for words, and softly.
+    pub fn open(&self, at: At) -> f32 {
+        self.words.iter().map(|words| self.beside(at, *words)).fold(1.0, f32::min)
+    }
+
+    fn beside(&self, [x, y]: At, [[left, top], [right, foot]]: [At; 2]) -> f32 {
+        let [across, down] = [(left - x).max(x - right), (top - y).max(y - foot)];
+        if self.dots {
+            // a piece that ends beside them may begin a dot nearer
+            return if across.max(down) <= 1.0 { 0.0 } else { 1.0 };
+        }
+        let away = (across / 12.0).max(down / 3.0).clamp(0.0, 1.0);
+        away * away * (3.0 - 2.0 * away)
+    }
+
+    /// What was drawn first comes over the rest.
+    pub fn turn_over(&mut self) {
+        self.marks.edit().reverse();
+    }
+
+    fn point(&mut self, at: At) -> u32 {
+        let at = if self.dots { at.map(f32::round) } else { at };
+        let points = self.points.edit();
+        points.push(at);
+        points.len() as u32 - 1
+    }
+
+    fn mark(&mut self, mark: Mark) {
+        self.marks.edit().push(mark);
+    }
+
+    pub fn line(&mut self, from: At, to: At, width: f32, color: Color, alpha: f32) {
+        let (a, b) = (self.point(from), self.point(to));
+        self.mark(Mark { alpha: part(alpha), ..Mark::line(a, b, Measure::fixed(width), color) });
+    }
+
+    /// A piece of a longer line. It fades by letting through what is behind the window, which
+    /// may be of any colour; so that the round ends of two pieces don't show where they meet,
+    /// each is as much shorter as its ends are longer.
+    pub fn stroke(&mut self, from: At, to: At, width: f32, color: Color, alpha: f32) {
+        if self.dots {
+            // one that is as good as gone would take its colour to the others in its characters
+            if alpha >= 0.05 {
+                self.line(from, to, width, self.ground.mix(color, alpha), 1.0);
+            }
+            return;
+        }
+        let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+        let long = (dx * dx + dy * dy).sqrt();
+        // what a round end is worth in length; where hardly anything shows through, an overlap
+        // is not seen, but a gap is
+        let round = width * 0.41 * ((1.0 - alpha) * 2.5).clamp(0.0, 1.0);
+        let part = (round / long.max(0.001)).min(0.34);
+        let (dx, dy) = (dx * part, dy * part);
+        self.line([from[0] + dx, from[1] + dy], [to[0] - dx, to[1] - dy], width, color, alpha);
+    }
+
+    pub fn disc(&mut self, at: At, radius: f32, color: Color, alpha: f32) {
+        self.glow(at, radius, 0.0, color, alpha);
+    }
+
+    /// Light around a place, fading to nothing `reach` further out than `radius`.
+    pub fn glow(&mut self, at: At, radius: f32, reach: f32, color: Color, alpha: f32) {
+        let at = self.point(at);
+        let (alpha, soft) = (part(alpha), (reach * 8.0) as u8);
+        self.mark(Mark { alpha, soft, ..Mark::disc(at, Measure::fixed(radius.max(0.0)), color) });
+    }
+
+    /// Light that falls along a row from its left end and is lost towards the other: what is
+    /// chosen lies in it, and nothing around it is covered.
+    pub fn beam(&mut self, [from, to]: At, y: f32, high: f32, color: Color, alpha: f32) {
+        // one over the other, each a little shorter: no joint shows, and no end
+        let layers = 20;
+        for layer in 1..=layers {
+            let part = layer as f32 / layers as f32;
+            let end = from + high / 2.0 + (to - from) * part * part;
+            self.line([from + high / 2.0, y], [end, y], high, color, alpha / layers as f32);
+        }
+    }
+
+    /// A line through all of the points.
+    fn path(&mut self, points: &[At], width: f32, color: Color, alpha: f32) {
+        let mut last: Option<u32> = None;
+        for &at in points {
+            let next = self.point(at);
+            if let Some(last) = last.replace(next) {
+                let line = Mark::line(last, next, Measure::fixed(width), color);
+                self.mark(Mark { alpha: part(alpha), ..line });
+            }
+        }
+    }
+
+    /// A number or a time in thin round figures `high` units high, its first corner at `at`.
+    /// Answers how wide it is.
+    pub fn figures(&mut self, text: &str, at: At, high: f32, wide: f32, color: Color) -> f32 {
+        let mut x = at[0];
+        for digit in text.bytes() {
+            if digit == b':' {
+                for y in [0.30, 0.74] {
+                    self.disc([x + high * 0.06, at[1] + y * high], wide * 0.75, color, 1.0);
+                }
+                x += high * 0.32;
+                continue;
+            }
+            for path in figure(digit - b'0') {
+                let points: Vec<At> =
+                    path.iter().map(|p| [x + p[0] * high, at[1] + p[1] * high]).collect();
+                self.path(&points, wide, color, 1.0);
+                if self.dots && high > 14.0 {
+                    // one dot wide is too thin for large ones to be read from afar
+                    for [right, down] in [[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]] {
+                        let points: Vec<At> =
+                            points.iter().map(|p| [p[0] + right, p[1] + down]).collect();
+                        self.path(&points, wide, color, 1.0);
+                    }
+                }
+            }
+            x += high * (FIGURE + 0.20);
+        }
+        x - at[0] - high * 0.20
+    }
+}
+
+/// How wide a figure is that is 1 high.
+const FIGURE: f32 = 0.56;
+
+/// The strokes of a figure, 1 high.
+fn figure(digit: u8) -> Vec<Vec<At>> {
+    // a part of an oval, in degrees from its top, clockwise
+    let oval = |[x, y]: At, [rx, ry]: At, [from, to]: At| -> Vec<At> {
+        let steps = 28;
+        let turn = |step: i32| (from + (to - from) * step as f32 / steps as f32).to_radians();
+        (0..=steps).map(|s| [x + rx * turn(s).sin(), y - ry * turn(s).cos()]).collect()
+    };
+    let half = FIGURE / 2.0;
+    match digit {
+        0 => vec![oval([half, 0.5], [half, 0.5], [0.0, 360.0])],
+        1 => vec![vec![[0.12, 0.17], [0.34, 0.0], [0.34, 1.0]]],
+        2 => {
+            let mut path = oval([half, 0.27], [0.26, 0.27], [-78.0, 128.0]);
+            path.extend([[0.01, 1.0], [FIGURE, 1.0]]);
+            vec![path]
+        }
+        3 => vec![
+            oval([0.27, 0.24], [0.24, 0.24], [-72.0, 180.0]),
+            oval([0.27, 0.74], [0.28, 0.26], [0.0, 252.0]),
+        ],
+        4 => vec![vec![[0.42, 1.0], [0.42, 0.0], [0.0, 0.70], [FIGURE, 0.70]]],
+        5 => {
+            let mut path = vec![[0.51, 0.0], [0.10, 0.0], [0.06, 0.45]];
+            path.extend(oval([0.27, 0.68], [0.28, 0.32], [-48.0, 236.0]));
+            vec![path]
+        }
+        6 => vec![six()],
+        7 => vec![vec![[0.0, 0.0], [FIGURE, 0.0], [0.18, 1.0]]],
+        8 => vec![
+            oval([half, 0.24], [0.23, 0.24], [0.0, 360.0]),
+            oval([half, 0.74], [half, 0.26], [0.0, 360.0]),
+        ],
+        // a six on its head
+        _ => vec![six().into_iter().map(|[x, y]| [FIGURE - x, 1.0 - y]).collect()],
+    }
+}
+
+fn six() -> Vec<At> {
+    let half = FIGURE / 2.0;
+    let bend = [[0.45, 0.0], [0.03, 0.30], [0.0, 0.67]];
+    let mut path: Vec<At> = (0..=14).map(|step| along(bend, step as f32 / 14.0)).collect();
+    path.extend((0..=28).map(|step| {
+        let turn = (270.0 - step as f32 / 28.0 * 360.0).to_radians();
+        [half + half * turn.sin(), 0.67 - 0.33 * turn.cos()]
+    }));
+    path
+}
+
+/// A line of words over what is drawn, each in its own ink and with the blanks it wants. No box
+/// is around it: the window may be see-through, and a box on it is a hole.
+#[derive(Default)]
+pub struct Words(Vec<(String, Color, bool)>);
+
+impl Words {
+    pub fn say(&mut self, text: impl Into<String>, color: Color, bold: bool) {
+        self.0.push((text.into(), color, bold));
+    }
+
+    pub fn wide(&self) -> i32 {
+        self.0.iter().map(|(text, ..)| width::of_text(text)).sum()
+    }
+
+    /// The place they take at `at`, in cells: what is drawn is to leave it free.
+    pub fn room(&self, [x, y]: At, units: Units) -> [At; 2] {
+        let end = x + self.wide() as f32;
+        [[x * 2.0 - 2.0, y * units.row], [end * 2.0 + 2.0, (y + 1.0) * units.row]]
+    }
+
+    pub fn paint(&self, canvas: &mut Canvas<'_>, [mut x, y]: At) {
+        let bg = canvas.theme().panel_bg;
+        for (text, fg, bold) in &self.0 {
+            let ink = TextStyle { fg: *fg, bg, bold: *bold };
+            canvas.free_text([x, y], text, ink, Anchor::Start);
+            x += width::of_text(text) as f32;
+        }
+    }
+}
+
+fn part(alpha: f32) -> u8 {
+    (alpha.clamp(0.0, 1.0) * 255.0) as u8
+}
+
+/// The place `t` along the curve from `a` to `c` that bends towards `b`.
+fn along([a, b, c]: [At; 3], t: f32) -> At {
+    let u = 1.0 - t;
+    [0, 1].map(|i| u * u * a[i] + 2.0 * u * t * b[i] + t * t * c[i])
+}

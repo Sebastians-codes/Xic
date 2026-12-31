@@ -1,0 +1,250 @@
+//! The vital signs beside the heartbeat, a row each: what the other parts of the machine do now,
+//! and what they did in the last seconds.
+
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use qxtui::Color;
+use qxtui::core::canvas::Canvas;
+use qxtui::core::theme::Theme;
+use qxtui::render::{TextStyle, width};
+
+use super::Pulse;
+use super::head::MARGIN;
+use super::ink::{bytes, pace, warmth};
+use super::sketch::{At, Sketch};
+use crate::body::Signs;
+use crate::read::vitals::{Battery, Charge};
+
+const NAMES: i32 = 10;
+const TRACE: i32 = 18;
+const VALUE: i32 = 11;
+/// All of it, with a trace in each row and without.
+pub const WIDE: i32 = NAMES + TRACE + 2 * (1 + VALUE) + MARGIN;
+pub const NARROW: i32 = NAMES + 2 * (1 + VALUE) + MARGIN;
+/// How many seconds a trace shows.
+const SECONDS: f32 = 40.0;
+
+/// What a row draws between its name and its values.
+enum Shows<'a> {
+    Nothing,
+    /// The last seconds: how high a value stands and how hot it is, both 0 to 1.
+    Past(&'a VecDeque<f32>, fn(f32) -> f32, fn(f32) -> f32),
+    /// A bar for each thread of the CPU.
+    Threads,
+    /// So full, and as hot.
+    Full(f32, f32),
+}
+
+struct Row {
+    name: &'static str,
+    values: [(String, Color); 2],
+}
+
+/// Bytes a second from ten thousand to a thousand million: each step up is ten times as much, so
+/// that a page being loaded is seen as well as a copy from disk to disk.
+fn flow(pace: f32) -> f32 {
+    ((pace / 1e4).log10() / 5.0).clamp(0.0, 1.0)
+}
+
+/// Memory is no trouble until little is left.
+fn scarce(used: f32) -> f32 {
+    ((used - 0.75) / 0.25).max(0.0)
+}
+
+/// A processor's degrees are none until it comes near to where it slows itself down.
+fn hot(degrees: f32) -> f32 {
+    ((degrees - 72.0) / 22.0).clamp(0.0, 1.0)
+}
+
+fn low(battery: Battery) -> f32 {
+    let draining = battery.charge == Charge::Draining;
+    if draining { (1.0 - f32::from(battery.full) / 25.0).clamp(0.0, 1.0) } else { 0.0 }
+}
+
+fn hours(left: Duration) -> String {
+    let minutes = left.as_secs() / 60;
+    format!("{}:{:02} h", minutes / 60, minutes % 60)
+}
+
+fn rows<'a>(signs: &'a Signs, app: &Pulse, theme: &Theme) -> Vec<(Row, Shows<'a>)> {
+    let plain = |text: String| (text, theme.text);
+    // one that is at rest steps back
+    let told = |sign: &str, by: f32| match by {
+        0.0 => (format!("{sign} 0"), theme.dim),
+        by => (format!("{sign} {}", pace(by)), theme.text),
+    };
+    let share = |share: f32, warm: f32| {
+        let color = if warm > 0.05 { warmth(theme, warm) } else { theme.text };
+        (format!("{:.0}%", share * 100.0), color)
+    };
+    let degrees = |of: f32| {
+        let color = if hot(of) > 0.05 { warmth(theme, hot(of)) } else { theme.dim };
+        (format!("{of:.0}°"), color)
+    };
+    let none = || plain(String::new());
+
+    let (cpu, memory) = (signs.cpu.now, signs.memory.now);
+    let mut rows = vec![
+        (
+            Row {
+                name: "processor",
+                values: [share(cpu, cpu), signs.heat.map_or_else(none, degrees)],
+            },
+            Shows::Threads,
+        ),
+        (
+            Row {
+                name: "memory",
+                values: [share(memory, scarce(memory)), plain(bytes(app.body.memory.used()))],
+            },
+            Shows::Past(&signs.memory.trend, |used| used, scarce),
+        ),
+    ];
+    let (network, disk) = (signs.network.now, signs.disk.now);
+    let flows = [
+        ("network", ["↓", "↑"], network, &signs.network.trend),
+        ("disk", ["r", "w"], disk, &signs.disk.trend),
+    ];
+    rows.extend(flows.map(|(name, [into, out], now, trend)| {
+        let values = [told(into, now.into), told(out, now.out)];
+        (Row { name, values }, Shows::Past(trend, flow, |_| 0.0))
+    }));
+    rows.extend(signs.cards.iter().map(|card| {
+        let Some(doing) = card.sign.now else {
+            let values = [none(), ("asleep".to_owned(), theme.dim)];
+            return (Row { name: card.maker, values }, Shows::Nothing);
+        };
+        let busy = doing.busy.map(|busy| f32::from(busy) / 100.0);
+        let heat = doing.heat.map(|heat| heat as f32 / 1000.0);
+        let awake = || ("awake".to_owned(), theme.dim);
+        let values =
+            [busy.map_or_else(awake, |busy| share(busy, busy)), heat.map_or_else(none, degrees)];
+        let past = Shows::Past(&card.sign.trend, |busy| busy, |busy| busy);
+        (Row { name: card.maker, values }, if busy.is_some() { past } else { Shows::Nothing })
+    }));
+    rows.extend(signs.battery.map(|battery| {
+        let full = f32::from(battery.full) / 100.0;
+        let left = match (battery.left, battery.charge) {
+            (Some(left), Charge::Draining) => format!("{} left", hours(left)),
+            (Some(left), Charge::Filling) => format!("full {}", hours(left)),
+            _ => String::new(),
+        };
+        let values = [share(full, low(battery)), (left, theme.dim)];
+        (Row { name: "battery", values }, Shows::Full(full, low(battery)))
+    }));
+    rows
+}
+
+/// Paints them at the right, `wide` columns and as many rows as there are, the texts into
+/// `canvas` and the drawings into `sketch`. `threads` is how busy each is seen to be.
+pub fn paint(
+    app: &Pulse,
+    canvas: &mut Canvas<'_>,
+    sketch: &mut Sketch,
+    threads: &[f32],
+    [wide, high]: [i32; 2],
+) {
+    let (theme, units) = (canvas.theme(), canvas.units());
+    let (left, end) = (canvas.width() - wide, canvas.width() - MARGIN);
+    let ink = |fg| TextStyle { fg, bg: theme.panel_bg, bold: false };
+    for (y, (row, shows)) in (0..high).zip(rows(&app.body.signs, app, theme)) {
+        canvas.text(left, y, row.name, ink(theme.dim));
+        for ((text, color), end) in row.values.iter().zip([end - VALUE - 1, end]) {
+            canvas.text(end - width::of_text(text), y, text, ink(*color));
+        }
+        if wide < WIDE {
+            continue;
+        }
+        let [from, top] = units.of(left + NAMES, y);
+        let across = [from, from + (TRACE * 2) as f32];
+        let down = [top + 0.5, top + units.row - 0.7];
+        match shows {
+            Shows::Nothing => {}
+            Shows::Past(trend, height, heat) => {
+                let look = |value| (height(value), warmth(theme, heat(value)));
+                trace(sketch, trend, app.since_look(), [across, down], look);
+            }
+            Shows::Threads => bars(sketch, threads, [across, down], theme),
+            Shows::Full(part, heat) => {
+                let y = (down[0] + down[1]) / 2.0;
+                let to = across[0] + (across[1] - across[0]) * part;
+                sketch.line([across[0], y], [across[1], y], 0.25, theme.dim, 0.5);
+                sketch.line([across[0], y], [to, y], 0.8, warmth(theme, heat), 0.8);
+            }
+        }
+    }
+}
+
+/// The part of the way from `a` to `b` that is between `left` and `right`.
+fn within(a: At, b: At, [left, right]: At) -> Option<[At; 2]> {
+    if b[0] <= left || a[0] >= right || b[0] <= a[0] {
+        return None;
+    }
+    let at = |x: f32| [x, a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])];
+    Some([at(a[0].max(left)), at(b[0].min(right))])
+}
+
+/// One value a second, the newest coming in at the right.
+fn trace(
+    sketch: &mut Sketch,
+    trend: &VecDeque<f32>,
+    since: f32,
+    [across, [top, foot]]: [At; 2],
+    look: impl Fn(f32) -> (f32, Color),
+) {
+    let [left, right] = across;
+    let pace = (right - left) / SECONDS;
+    let mut newer: Option<At> = None;
+    for (back, &value) in trend.iter().rev().enumerate() {
+        let (high, color) = look(value);
+        let at = [right - (back as f32 - 1.0 + since) * pace, foot - high * (foot - top)];
+        let Some(to) = newer.replace(at) else { continue };
+        if let Some([from, to]) = within(at, to, across) {
+            let lit = (to[0] - left) / (right - left);
+            sketch.stroke(from, to, 0.42, color, 0.2 + 0.75 * lit);
+            if to[0] >= right - 0.01 {
+                sketch.disc(to, 0.6, color, 1.0);
+            }
+        }
+        if at[0] <= left {
+            break;
+        }
+    }
+}
+
+/// As many bars as have room; where threads share one it is the busiest's.
+fn bars(sketch: &mut Sketch, threads: &[f32], [across, down]: [At; 2], theme: &Theme) {
+    let ([left, right], [top, foot]) = (across, down);
+    let each = threads.len().div_ceil(((right - left) / 2.0) as usize).max(1);
+    let step = (right - left) / threads.len().div_ceil(each).max(1) as f32;
+    let step = if sketch.dots() { step.floor() } else { step };
+    for (index, threads) in threads.chunks(each).enumerate() {
+        let share = threads.iter().copied().fold(0.0, f32::max);
+        let x = left + (index as f32 + 0.5) * step;
+        let color = warmth(theme, share);
+        sketch.line([x, foot], [x, top], step * 0.42, color, 0.12);
+        sketch.line([x, foot], [x, foot - share * (foot - top)], step * 0.42, color, 0.95);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_trace_is_cut_where_its_place_ends() {
+        let cut = |from: f32, to: f32| within([from, 0.0], [to, to - from], [10.0, 20.0]);
+        assert_eq!(cut(12.0, 14.0), Some([[12.0, 0.0], [14.0, 2.0]]));
+        assert_eq!(cut(8.0, 12.0), Some([[10.0, 2.0], [12.0, 4.0]]));
+        assert_eq!(cut(18.0, 24.0), Some([[18.0, 0.0], [20.0, 2.0]]));
+        assert_eq!((cut(2.0, 9.0), cut(21.0, 25.0), cut(15.0, 15.0)), (None, None, None));
+    }
+
+    #[test]
+    fn a_flow_stands_as_high_as_it_has_digits() {
+        assert_eq!([0.0, 1e3, 1e4, 1e9, 1e12].map(flow), [0.0, 0.0, 0.0, 1.0, 1.0]);
+        let steps = [1e5, 1e6, 1e7, 1e8].map(flow);
+        assert!(steps.iter().zip([0.2, 0.4, 0.6, 0.8]).all(|(a, b)| (a - b).abs() < 1e-3));
+    }
+}
