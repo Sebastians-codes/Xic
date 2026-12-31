@@ -142,6 +142,18 @@ fn a_login_starts_xic_locked() {
     assert_eq!(login.log_in("0"), [XIC]);
 }
 
+/// `files` opened its new windows in another terminal: it could not find hyq.
+#[test]
+fn what_is_installed_for_the_user_alone_is_found_by_name_and_after_the_systems() {
+    let login = Login::new("path", "echo \"$PATH\" >\"$HOME/path\"");
+    login.log_in("0");
+    let path = fs::read_to_string(login.home.join("path")).unwrap();
+    let own = login.home.join(".local/bin").display().to_string();
+    let places: Vec<&str> = path.trim().split(':').collect();
+    assert_eq!(places.last(), Some(&own.as_str()), "{path}");
+    assert_eq!(places.iter().filter(|p| **p == own).count(), 1, "{path}");
+}
+
 #[test]
 fn a_xic_that_fails_at_once_gives_way_to_niri() {
     let login = Login::new("fails", "exit 3");

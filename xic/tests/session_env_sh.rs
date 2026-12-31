@@ -33,7 +33,7 @@ fn a_session_tells_systemd_and_the_bus_where_it_is_and_starts_its_target() {
     let mut with = SESSION.to_vec();
     with.push(("DISPLAY", ":1"));
     environment(&home, "ready", &with);
-    let names = "WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DISPLAY";
+    let names = "WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DISPLAY PATH";
     assert_eq!(
         bus_ran(&home),
         [
@@ -78,7 +78,7 @@ fn what_is_not_set_is_not_passed_on() {
     let home = fresh("ready-no-x");
     environment(&home, "ready", &SESSION);
     assert!(
-        bus_ran(&home)[2].ends_with("XDG_SESSION_TYPE"),
+        bus_ran(&home)[2].ends_with("XDG_SESSION_TYPE PATH"),
         "no DISPLAY"
     );
     // Without a display of ours there is nothing to tell.
@@ -170,7 +170,7 @@ fn ends_while_ready_is_at(name: &str, step: &str, fail_seconds: &str) -> Vec<Str
 const END: [&str; 2] = [
     "systemctl --user start --job-mode=replace-irreversibly xic-shutdown.target",
     "systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP \
-     XDG_SESSION_TYPE XIC_SOCKET",
+     XDG_SESSION_TYPE XIC_SOCKET PATH",
 ];
 
 #[test]

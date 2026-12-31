@@ -19,9 +19,9 @@ state=${XDG_STATE_HOME:-$HOME/.local/state}/xic
 mkdir -p "$state"
 exec >>"$state/environment.log" 2>&1
 
-# What programs need to find the session.
+# What programs need to find the session, and each other.
 names=
-for name in WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DISPLAY XIC_SOCKET; do
+for name in WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE DISPLAY XIC_SOCKET PATH; do
     eval "value=\${$name:-}"
     [ -z "$value" ] || names="$names $name"
 done
@@ -64,7 +64,7 @@ ready)
 end)
     systemctl --user start --job-mode=replace-irreversibly xic-shutdown.target
     systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP \
-        XDG_SESSION_TYPE XIC_SOCKET
+        XDG_SESSION_TYPE XIC_SOCKET PATH
     ;;
 *)
     echo "usage: xic-environment.sh ready|end"

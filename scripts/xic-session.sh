@@ -24,6 +24,13 @@ case ${1-}:$# in
 esac
 state=${XDG_STATE_HOME:-$HOME/.local/state}/xic
 mkdir -p "$state"
+# Where xic, xiq and what else is installed for the user alone are: programs of
+# the session find each other by name, and no login screen has it on the PATH.
+case :$PATH: in
+*":$HOME/.local/bin:"*) ;;
+*) PATH=$PATH:$HOME/.local/bin ;;
+esac
+export PATH
 log=$state/session-$(date +%Y%m%d-%H%M%S).log
 # The last twenty are enough.
 ls -1 "$state"/session-*.log 2>/dev/null | head -n -19 | xargs -r rm -f --

@@ -786,7 +786,8 @@ they are changed; tests hold both against what the keys do.
 
 - Environment for children: `XDG_CURRENT_DESKTOP=xic:GNOME` (keyring for
   Electron apps), `QT_QPA_PLATFORMTHEME=kde`, `TERMINAL=hyq`,
-  `QT_WAYLAND_DISABLE_WINDOWDECORATION=1`.
+  `QT_WAYLAND_DISABLE_WINDOWDECORATION=1`. `~/.local/bin` is on the `PATH`, last,
+  which systemd and D-Bus are told too: programs there find each other by name.
 - From a login screen (`install.sh` puts xic there) or by hand the session
   starts unlocked, the password being given already, and leads back there when
   xic ends, failed or not. The login screen's PAM opens gnome-keyring or KDE's
