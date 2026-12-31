@@ -10,8 +10,9 @@ use wire::proto::wl_data_device_manager::dnd_action::{COPY, MOVE};
 use wire::proto::wp_cursor_shape_device_v1;
 use wire::proto::{wl_data_device, wl_data_offer, wl_pointer};
 use xic::backend::Event;
-use xic::desktop::Plug;
+use xic::desktop::{OWN, Plug};
 use xic::event_loop::{EventLoop, Input};
+use xic::render::scale::first_pixel;
 use xic::server::{Cursor, Settings};
 
 const LEFT_BUTTON: u32 = 0x110;
@@ -216,26 +217,48 @@ fn plug(number: u32, window: Size, x: i32, scale: u32) -> Plug {
     }
 }
 
+/// The pointer on the window in the corner of a monitor of this scale, told in
+/// that monitor's own pixels, as the input devices tell it.
+fn move_onto(server: &mut EventLoop, monitor: (u32, u32), clients: &mut [&mut One]) {
+    let (number, scale) = monitor;
+    let (x, y) = (first_pixel(LEFT.0, scale), first_pixel(LEFT.1, scale));
+    server.input(Input::Monitor(number, Event::Pointer { x, y }));
+    for one in clients {
+        one.c.roundtrip(server);
+    }
+}
+
 #[test]
 fn a_drag_goes_from_monitor_to_monitor_where_xic_has_no_window_of_its_own() {
-    // The left one lies wholly at negative places, the right one in part.
-    let mut server = EventLoop::headless(Settings::default());
-    server.plug_monitor(plug(1, Size { w: 1920, h: 1080 }, -2454, 120));
-    server.plug_monitor(plug(2, Size { w: 2560, h: 1600 }, -534, 180));
-    let (left, right) = ((-2449, 102), (-529, 102));
-    move_to(&mut server, left, &mut []);
-    let mut a = open(&mut server);
-    move_to(&mut server, right, &mut []);
-    let mut b = open(&mut server);
-    move_to(&mut server, left, &mut [&mut a, &mut b]);
-    let (mut server, mut a, mut b, source) = drag_from((server, a, b));
-    assert!(server.server().dragging(), "over the window it began on");
-    move_to(&mut server, right, &mut [&mut b, &mut a]);
-    let offer = entered(&b);
-    accept(&mut server, &mut b, offer);
-    button(&mut server, false, &mut [&mut a, &mut b]);
-    assert!(b.c.seen.contains(&Seen::Dropped));
-    assert!(a.c.seen.contains(&Seen::Performed(source)));
+    // The left one lies wholly at negative places, the right one in part. The
+    // first display has the number that xic's own window has elsewhere.
+    let (left, right) = ((1, 120), (OWN, 180));
+    for (from, to) in [(left, right), (right, left)] {
+        let mut server = EventLoop::headless(Settings::default());
+        server.plug_monitor(plug(right.0, Size { w: 2560, h: 1600 }, -534, right.1));
+        server.plug_monitor(plug(left.0, Size { w: 1920, h: 1080 }, -2454, left.1));
+        move_onto(&mut server, from, &mut []);
+        let mut a = open(&mut server);
+        move_onto(&mut server, to, &mut []);
+        let mut b = open(&mut server);
+        move_onto(&mut server, from, &mut [&mut a, &mut b]);
+        let pointed = |e: &Seen| matches!(e, Seen::Pointed { .. });
+        assert!(
+            a.c.seen.iter().any(pointed),
+            "the pointer is on {from:?}'s window"
+        );
+        let (mut server, mut a, mut b, source) = drag_from((server, a, b));
+        assert!(
+            server.server().dragging(),
+            "over the window it began on, on {from:?}"
+        );
+        move_onto(&mut server, to, &mut [&mut b, &mut a]);
+        let offer = entered(&b);
+        accept(&mut server, &mut b, offer);
+        button(&mut server, false, &mut [&mut a, &mut b]);
+        assert!(b.c.seen.contains(&Seen::Dropped));
+        assert!(a.c.seen.contains(&Seen::Performed(source)));
+    }
 }
 
 #[test]
