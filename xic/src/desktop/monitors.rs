@@ -296,7 +296,8 @@ impl Desktop {
         self.monitors.version
     }
 
-    /// The size of the backend's own monitor, in logical pixels.
+    /// The size of the backend's own monitor, in logical pixels: nothing
+    /// where it has none, as on hardware.
     pub fn size(&self) -> Size {
         self.monitors.own().size
     }
