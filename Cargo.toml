@@ -1,0 +1,33 @@
+[package]
+name = "pulse"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+qxtui = { path = "../QxTuiRust/crates/qxtui" }
+rustix = { version = "1", features = ["process"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = "line-tables-only"
+
+# to try it out: nearly as fast, and built in a fraction of the time
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
