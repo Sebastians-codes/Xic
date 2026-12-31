@@ -5,12 +5,14 @@ mod client;
 use std::io::{Read, Write};
 
 use client::{Seen, Shell, TestClient, screen};
+use layout::{MonitorId, Point, Size};
 use wire::proto::wl_data_device_manager::dnd_action::{COPY, MOVE};
 use wire::proto::wp_cursor_shape_device_v1;
 use wire::proto::{wl_data_device, wl_data_offer, wl_pointer};
 use xic::backend::Event;
+use xic::desktop::Plug;
 use xic::event_loop::{EventLoop, Input};
-use xic::server::Cursor;
+use xic::server::{Cursor, Settings};
 
 const LEFT_BUTTON: u32 = 0x110;
 /// The left window of two covers this point; the right one that.
@@ -126,7 +128,10 @@ fn a_cursor_surface_or_none_replaces_the_pointer_and_a_window_cannot() {
 
 /// `a` presses and starts dragging a text.
 fn dragging() -> (EventLoop, One, One, u32) {
-    let (mut server, mut a, mut b) = pair();
+    drag_from(pair())
+}
+
+fn drag_from((mut server, mut a, mut b): (EventLoop, One, One)) -> (EventLoop, One, One, u32) {
     button(&mut server, true, &mut [&mut a]);
     let source = a.c.drag_source(a.manager, "text/plain");
     let (device, surface, serial) = (a.device, a.surface, a.c.pointer_serial);
@@ -196,6 +201,41 @@ fn a_drag_nobody_takes_is_cancelled() {
     b.c.pump(&mut server);
     let code = wl_data_offer::error::INVALID_FINISH;
     assert_eq!(b.c.error(), Some((offer, code)));
+}
+
+/// A monitor as the hardware's backend plugs it in.
+fn plug(number: u32, window: Size, x: i32, scale: u32) -> Plug {
+    Plug {
+        number,
+        connector: format!("DP-{number}"),
+        id: MonitorId::new("maker", "model", &number.to_string()),
+        window,
+        origin: Point { x, y: 97 },
+        scale,
+        refresh: 60_000,
+    }
+}
+
+#[test]
+fn a_drag_goes_from_monitor_to_monitor_where_xic_has_no_window_of_its_own() {
+    // The left one lies wholly at negative places, the right one in part.
+    let mut server = EventLoop::headless(Settings::default());
+    server.plug_monitor(plug(1, Size { w: 1920, h: 1080 }, -2454, 120));
+    server.plug_monitor(plug(2, Size { w: 2560, h: 1600 }, -534, 180));
+    let (left, right) = ((-2449, 102), (-529, 102));
+    move_to(&mut server, left, &mut []);
+    let mut a = open(&mut server);
+    move_to(&mut server, right, &mut []);
+    let mut b = open(&mut server);
+    move_to(&mut server, left, &mut [&mut a, &mut b]);
+    let (mut server, mut a, mut b, source) = drag_from((server, a, b));
+    assert!(server.server().dragging(), "over the window it began on");
+    move_to(&mut server, right, &mut [&mut b, &mut a]);
+    let offer = entered(&b);
+    accept(&mut server, &mut b, offer);
+    button(&mut server, false, &mut [&mut a, &mut b]);
+    assert!(b.c.seen.contains(&Seen::Dropped));
+    assert!(a.c.seen.contains(&Seen::Performed(source)));
 }
 
 #[test]
