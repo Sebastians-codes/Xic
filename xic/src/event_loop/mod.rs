@@ -218,6 +218,13 @@ impl EventLoop {
         }
     }
 
+    /// Takes another process for xic's own: tests' clients connect from the
+    /// one that runs the server.
+    #[doc(hidden)]
+    pub fn be_process(&mut self, process: u32) {
+        self.server.shared.process = process;
+    }
+
     pub fn server(&self) -> &Server {
         &self.server
     }

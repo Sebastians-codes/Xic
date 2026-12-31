@@ -97,6 +97,8 @@ pub struct Dnd {
     host_drags: u32,
     /// The action the host settled for its latest drag.
     settled: u32,
+    /// A request for a held press that waits for its answer.
+    pub(crate) asked: Option<press::Asked>,
 }
 
 impl Dnd {
@@ -133,7 +135,8 @@ impl Cx<'_> {
         icon: Option<SurfaceId>,
     ) -> Result<(), Fault> {
         let under = self.shared.seat.pointer.take();
-        if let Some(under) = under {
+        // Another's window hears it left from whoever asked for its press.
+        if let Some(under) = under.filter(|u| u.hit.client == self.client) {
             self.pointer_crossed(under, false)?;
         }
         self.set_cursor(super::Cursor::Default);
@@ -425,6 +428,7 @@ fn fixed(whole: i32) -> wire::codec::Fixed {
 
 mod host;
 mod pointer;
+mod press;
 
 pub use host::{DragIcon, HostDrag};
 

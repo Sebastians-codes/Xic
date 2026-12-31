@@ -182,6 +182,7 @@ impl Server {
                 dnd_actions: Actions::default(),
                 dnd_replies: Vec::new(),
                 gone_sources: Vec::new(),
+                process: std::process::id(),
                 changed: false,
                 told_anew: false,
                 dmabuf: None,
@@ -281,6 +282,7 @@ impl Server {
         if let Err(fault) = client.dispatch(id, &mut self.shared) {
             self.fail(id, fault);
         }
+        self.settle_press_drag();
     }
 
     /// Whatever displays a client's surface says whether it is in sight.

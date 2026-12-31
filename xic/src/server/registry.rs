@@ -264,6 +264,13 @@ pub const GLOBALS: &[Global] = &[
         enabled: config::SCREEN_CAPTURE,
         bind: handlers::xic_picker_v1::bind,
     },
+    Global {
+        iface: Iface::XicPressDragV1,
+        version: 1,
+        privileged: false,
+        enabled: config::PRESS_DRAG,
+        bind: handlers::xic_press_drag_v1::bind,
+    },
 ];
 
 /// Where the names of outputs begin, above any the table uses: fixed, so
