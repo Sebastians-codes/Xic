@@ -74,29 +74,34 @@ pub struct Heart {
     count: u32,
 }
 
+/// How far off a beat would be with nothing even about it, -0.45 to 0.75: a late one, as after a
+/// wait, is what one sees best.
+pub fn stagger(count: u32) -> f32 {
+    let mixed = count.wrapping_mul(0x9E37_79B1);
+    let mixed = (mixed ^ mixed >> 15).wrapping_mul(0x85EB_CA77);
+    (mixed >> 16) as f32 / 65535.0 * 1.2 - 0.45
+}
+
 impl Heart {
+    /// One that has beaten so, the oldest first.
+    pub fn of(beats: Vec<Beat>) -> Self {
+        Self { count: 0, beats: beats.into() }
+    }
+
     /// Goes on to `now`. Every beat that begins until then takes `drive`.
     pub fn run(&mut self, now: f64, drive: Drive) {
         let next = self.beats.back().map_or(now, |last| last.at + f64::from(last.gap));
         // nobody looked for a while, or the machine slept: it does not catch up
         let mut next = if now - next > KEPT { now } else { next };
         while next <= now {
-            let gap = 60.0 / drive.rate.max(1.0) * (1.0 + drive.uneven * self.stagger());
+            self.count = self.count.wrapping_add(1);
+            let gap = 60.0 / drive.rate.max(1.0) * (1.0 + drive.uneven * stagger(self.count));
             self.beats.push_back(Beat { at: next, gap, drive });
             next += f64::from(gap);
         }
         while self.beats.front().is_some_and(|beat| now - beat.at > KEPT) {
             self.beats.pop_front();
         }
-    }
-
-    /// How far off the next beat would be with nothing even about it, -0.45 to 0.75: a late
-    /// one, as after a wait, is what one sees best.
-    fn stagger(&mut self) -> f32 {
-        self.count = self.count.wrapping_add(1);
-        let mixed = self.count.wrapping_mul(0x9E37_79B1);
-        let mixed = (mixed ^ mixed >> 15).wrapping_mul(0x85EB_CA77);
-        (mixed >> 16) as f32 / 65535.0 * 1.2 - 0.45
     }
 
     /// How far it is from the last beat to the next, 0 to 1.

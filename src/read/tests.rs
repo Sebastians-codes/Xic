@@ -1,7 +1,7 @@
 use super::*;
 
 /// A folder of its own that goes with it.
-pub(super) struct Folder(pub PathBuf);
+pub(crate) struct Folder(pub PathBuf);
 
 impl Folder {
     pub fn new(name: &str) -> Self {
@@ -95,7 +95,7 @@ fn nothing_there_is_no_panic() {
     folder.write("3/stat", "3 (cut");
     folder.write("4/stat", ") (");
     let sample = Reader::new(&folder.0, &folder.0, 0).read();
-    assert_eq!(Sample { at: Duration::ZERO, ..sample }, Sample::default());
+    assert_eq!(Sample { at: Duration::ZERO, wall: 0.0, ..sample }, Sample::default());
 }
 
 #[test]

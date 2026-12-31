@@ -3,6 +3,9 @@
 pub mod accent;
 pub mod app;
 pub mod body;
+pub mod clock;
+pub mod diagnosis;
 pub mod end;
 pub mod heart;
 pub mod read;
+pub mod record;

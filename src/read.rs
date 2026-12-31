@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use vitals::{Teller, Vitals};
 
@@ -44,6 +44,11 @@ pub struct Memory {
 impl Memory {
     pub fn used(self) -> u64 {
         self.total.saturating_sub(self.available)
+    }
+
+    /// How much of all of it that is.
+    pub fn part(self) -> f32 {
+        self.used() as f32 / self.total.max(1) as f32
     }
 
     /// Kept to be quick, and given up as soon as a program needs it.
@@ -99,11 +104,21 @@ pub struct Proc {
     pub threads: u32,
 }
 
+/// Only how much the CPU did: quick to read, for a line that is to be fine.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glance {
+    pub at: Duration,
+    pub wall: f64,
+    pub all: Ticks,
+}
+
 /// The machine at one moment.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sample {
     /// Since the reader was made.
     pub at: Duration,
+    /// What the clock on the wall says, in seconds since 1970.
+    pub wall: f64,
     pub all: Ticks,
     pub threads: Vec<Ticks>,
     pub memory: Memory,
@@ -138,6 +153,12 @@ pub struct Reader {
 }
 
 impl Reader {
+    /// Of this machine, for somebody who looks `every` so often.
+    pub fn here(every: Duration) -> Self {
+        let user = rustix::process::getuid().as_raw();
+        Self::new("/proc", "/sys", user).asking("nvidia-smi", every)
+    }
+
     /// `user` is whose processes count as one's own.
     pub fn new(proc: impl Into<PathBuf>, sys: impl Into<PathBuf>, user: u32) -> Self {
         let (root, sys) = (proc.into(), sys.into());
@@ -152,8 +173,8 @@ impl Reader {
     }
 
     /// Lets it ask `tool`, that of NVIDIA's driver, about cards which tell nothing in files.
-    pub fn asking(self, tool: impl Into<PathBuf>) -> Self {
-        Self { teller: Teller::new(tool.into()), ..self }
+    pub fn asking(self, tool: impl Into<PathBuf>, every: Duration) -> Self {
+        Self { teller: Teller::new(tool.into(), every), ..self }
     }
 
     /// Reads all of it. What can't be read counts as nothing: a process may end meanwhile, and
@@ -166,7 +187,21 @@ impl Reader {
         let memory = Memory { packed: self.packed(), ..memory(&text("meminfo")) };
         let vitals = vitals::read(&self.root, &self.sys, &mut self.teller);
         let procs = self.procs();
-        Sample { at: self.began.elapsed(), all, threads, memory, waits, vitals, procs }
+        Sample {
+            at: self.began.elapsed(),
+            wall: wall(),
+            all,
+            threads,
+            memory,
+            waits,
+            vitals,
+            procs,
+        }
+    }
+
+    pub fn glance(&self) -> Glance {
+        let stat = fs::read_to_string(self.root.join("stat")).unwrap_or_default();
+        Glance { at: self.began.elapsed(), wall: wall(), all: cpu(&stat).0 }
     }
 
     fn packed(&self) -> u64 {
@@ -220,6 +255,11 @@ impl Reader {
             threads: stat.threads,
         })
     }
+}
+
+/// The clock on the wall, in seconds since 1970.
+fn wall() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64()
 }
 
 /// When a process started, to tell whether a pid still names the same one.
@@ -337,4 +377,4 @@ fn waited(pressure: &str) -> u64 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

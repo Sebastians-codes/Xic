@@ -215,18 +215,21 @@ fn battery(sys: &Path) -> Option<Battery> {
 }
 
 /// The driver of NVIDIA's cards tells nothing in files; the tool that comes with it does, a line
-/// each second for as long as it runs.
+/// every so often for as long as it runs.
 #[derive(Default)]
 pub(super) struct Teller {
     tool: Option<PathBuf>,
+    /// Seconds between two of its lines.
+    every: u64,
     running: Option<Child>,
     /// By where the card is, as `01:00.0`.
     said: Arc<Mutex<HashMap<String, Doing>>>,
 }
 
 impl Teller {
-    pub fn new(tool: PathBuf) -> Self {
-        Self { tool: Some(tool), running: None, said: Arc::default() }
+    pub fn new(tool: PathBuf, every: Duration) -> Self {
+        let every = every.as_secs();
+        Self { tool: Some(tool), every, running: None, said: Arc::default() }
     }
 
     /// What the card at this place on the bus does, `0000:01:00.0`. Nothing at first: the tool is
@@ -243,7 +246,8 @@ impl Teller {
     fn start(&self, tool: PathBuf) -> std::io::Result<Child> {
         let mut child = Command::new(tool)
             .arg("--query-gpu=pci.bus_id,utilization.gpu,temperature.gpu,memory.used")
-            .args(["--format=csv,noheader,nounits", "--loop=1"])
+            .arg("--format=csv,noheader,nounits")
+            .arg(format!("--loop={}", self.every.max(1)))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -369,7 +373,7 @@ mod tests {
     fn a_card_is_never_kept_awake_by_asking_it() {
         for (state, output) in [("suspended", "connected"), ("active", "disconnected")] {
             let folder = Folder::new(&format!("asleep-{state}"));
-            let mut teller = Teller::new(nvidia(&folder, state, output));
+            let mut teller = Teller::new(nvidia(&folder, state, output), Duration::ZERO);
             let doing = (state == "active").then(Doing::default);
             assert_eq!(cards(&folder.0, &mut teller), [Card { maker: "NVIDIA", doing }]);
             assert!(teller.running.is_none() && !folder.0.join("asked").exists());
@@ -379,7 +383,7 @@ mod tests {
     #[test]
     fn a_card_that_shows_a_screen_is_asked_until_it_shows_none() {
         let folder = Folder::new("awake");
-        let mut teller = Teller::new(nvidia(&folder, "active", "connected"));
+        let mut teller = Teller::new(nvidia(&folder, "active", "connected"), Duration::ZERO);
         let want = Doing { busy: Some(39), heat: Some(43_500), held: Some(880 << 20) };
         let limit = std::time::Instant::now() + Duration::from_secs(5);
         while cards(&folder.0, &mut teller)[0].doing != Some(want) {

@@ -282,6 +282,12 @@ impl Widget<Pulse> for ListView {
     }
 
     fn prepare(&mut self, cx: &mut Cx<'_, Pulse, ListEvent>) {
+        if cx.app.then().is_some()
+            && let Some(Row::Part(name, _)) = &self.chosen
+        {
+            // the past knows no processes one could name
+            self.chosen = Some(Row::Load(name.clone()));
+        }
         let chosen = self.chosen.as_ref().map(Row::load);
         if chosen != cx.app.chosen.as_ref() {
             cx.app.chosen = chosen.cloned();
@@ -444,11 +450,8 @@ impl Widget<Pulse> for ListView {
                         let open = self.open.contains(name);
                         put(canvas, MARGIN, y, if open { "▾" } else { "▸" }, ink(theme.dim, false));
                     }
-                    let count = if load.parts.len() > 1 {
-                        format!(" ×{}", load.parts.len())
-                    } else {
-                        String::new()
-                    };
+                    let count =
+                        if load.count > 1 { format!(" ×{}", load.count) } else { String::new() };
                     let most = (name_end - 4 - width::of_text(&count)).max(4);
                     let shown = cut(name, most);
                     put(canvas, 4, y, &shown, ink(fg, load.beats() >= 9.95));

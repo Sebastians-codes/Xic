@@ -35,7 +35,7 @@ impl Styled for HeadView {}
 impl HeadView {
     /// The trace between two places across, `h` high.
     fn draw(&mut self, app: &Pulse, theme: &Theme, [left, right]: At, h: f32) {
-        let now = app.now;
+        let now = app.time();
         let head = right - 2.0;
         let (base, tall) = (h * 0.80, h * 0.66);
         let place = |t: f64, high: f32| [head - (now - t) as f32 * SPEED, base - high * tall];
@@ -128,8 +128,8 @@ impl Widget<Pulse> for HeadView {
         }
         let high = (whole[1] - units.row * 0.6).min(27.0);
         let left = units.of(MARGIN, 0)[0];
-        let figures = self.sketch.number(
-            rate.round() as u32,
+        let figures = self.sketch.figures(
+            &format!("{rate:.0}"),
             [left, units.row * 0.3],
             high,
             (high * 0.030).max(0.6),
@@ -169,7 +169,7 @@ impl Widget<Pulse> for MemoryView {
 
     fn watch(&self, cx: &View<'_, Pulse>) -> u64 {
         let mut all = DefaultHasher::new();
-        (cx.app.looked.1.to_bits(), &cx.app.chosen).hash(&mut all);
+        (cx.app.look().to_bits(), &cx.app.chosen).hash(&mut all);
         all.finish()
     }
 
@@ -194,7 +194,9 @@ impl Widget<Pulse> for MemoryView {
         }
         let packed = memory.packed.min(rest);
         pieces.push(("others", rest - packed, 0.55));
-        pieces.push(("packed swap", packed, 0.4));
+        if packed > 0 {
+            pieces.push(("packed swap", packed, 0.4));
+        }
         pieces.push(("cache", memory.cache(), 0.18));
         pieces.push(("free", memory.free, 0.0));
 

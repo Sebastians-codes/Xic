@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::*;
 use crate::read::vitals::{self, Vitals};
 use crate::read::{Ticks, Waits};
@@ -11,9 +13,9 @@ fn proc(pid: i32, name: &str, ticks: u64, ram: u64) -> Proc {
 fn sample(second: u64, busy: u64, procs: Vec<Proc>) -> Sample {
     let all = Ticks { busy, total: second * 100 };
     let memory = Memory { total: 1000, available: 400, free: 100, ..Memory::default() };
-    let at = Duration::from_secs(second);
+    let (at, wall) = (Duration::from_secs(second), second as f64);
     let vitals = Vitals::default();
-    Sample { at, all, threads: vec![all], memory, waits: Waits::default(), vitals, procs }
+    Sample { at, wall, all, threads: vec![all], memory, waits: Waits::default(), vitals, procs }
 }
 
 fn names(body: &Body) -> Vec<&str> {

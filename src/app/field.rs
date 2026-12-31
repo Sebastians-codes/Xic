@@ -13,11 +13,12 @@ use qxtui::terminal::{MouseEvent, MouseKind};
 use qxtui::{Color, Point, Rect};
 
 use super::head::MARGIN;
-use super::ink::{ago, heat};
+use super::ink::{ago, bytes, clock, day, heat, long, warmth};
 use super::ridges::{LINES, Ridges, SAMPLES, height};
 use super::sketch::{At, Sketch, Words};
 use super::{BEAT, Pulse, endless};
 use crate::body::{Load, MOST, REST};
+use crate::diagnosis::Kind;
 
 /// Seconds a beat's wave takes from the front to the back.
 const WAVE: f32 = 1.1;
@@ -40,6 +41,12 @@ const AGES: [f32; 8] = [5.0, 10.0, 20.0, 30.0, 45.0, 60.0, 75.0, 90.0];
 pub struct FieldView {
     sketch: Sketch,
     ridges: Ridges,
+    /// Those of the past, while that is shown.
+    then: Option<Ridges>,
+    /// What is said of programs above it, and where, in cells.
+    told: Vec<(Rect, Arc<str>)>,
+    /// The program of the line the pointer is on.
+    said: Option<Arc<str>>,
     /// When the last beat began that left a line, and when the field last moved.
     since: f64,
     last: f64,
@@ -142,13 +149,14 @@ impl FieldView {
     fn draw(&mut self, app: &Pulse, theme: &Theme, plan: Plan) {
         let accent = theme.accent;
         let quiet = theme.dim.mix(theme.text, 0.45).mix(accent, 0.45);
-        let now = app.now;
+        let now = app.time();
         let dots = self.sketch.dots();
         // pieces shorter than the line is thick would show as beads
         let columns = ((plan.size[0] / PIECE) as usize).clamp(1, SAMPLES);
         self.horizon.clear();
         self.horizon.resize(columns + 1, f32::INFINITY);
-        let marked = self.marked(app).and_then(|name| self.ridges.place(name));
+        let marked = self.marked(app).and_then(|name| self.shown().place(name));
+        let ridges = self.then.as_ref().unwrap_or(&self.ridges);
         // the colour by how high it is: mixed once, not for each piece of each line
         let colors: Vec<Color> = (0..=STEPS[0] as u32)
             .map(|step| {
@@ -161,20 +169,20 @@ impl FieldView {
         if !dots {
             // the fire of a loud program lights what is around it
             for load in app.body.loads.iter().filter(|load| load.beats() >= 4.0) {
-                let Some(place) = self.ridges.place(&load.name) else { continue };
+                let Some(place) = ridges.place(&load.name) else { continue };
                 let strong = height(load.beats());
-                let top = plan.front - sample(&self.ridges.live, place) * plan.tall;
+                let top = plan.front - sample(&ridges.live, place) * plan.tall;
                 let light = strong * (0.13 + 0.12 * app.heart.felt(now));
                 let color = heat(theme, REST + load.beats() * 2.4);
                 self.sketch.glow([plan.x(place, 1.0), top], 1.0, 8.0 + 22.0 * strong, color, light);
             }
         }
 
-        let behind = self.ridges.lines.iter().enumerate();
+        let behind = ridges.lines.iter().enumerate();
         let depth = |index| (index as f32 + self.moved) / plan.lines;
         let behind = behind.map(|(index, line)| (&line.heights, depth(index)));
         let behind = behind.take_while(|(_, depth)| *depth < 1.0);
-        for (line, depth) in std::iter::once((&self.ridges.live, 0.0)).chain(behind) {
+        for (line, depth) in std::iter::once((&ridges.live, 0.0)).chain(behind) {
             let scale = plan.scale(depth);
             let near = (scale - plan.far) / (1.0 - plan.far);
             let swell = app.heart.felt(now - f64::from(depth * WAVE)) * near;
@@ -274,9 +282,67 @@ impl FieldView {
         }
     }
 
+    /// The lines that are seen: those of now, or of the past.
+    fn shown(&self) -> &Ridges {
+        self.then.as_ref().unwrap_or(&self.ridges)
+    }
+
     /// The program the pointer is on, else the one that is chosen in the list.
     fn marked<'a>(&'a self, app: &'a Pulse) -> Option<&'a Arc<str>> {
-        self.pointed.as_ref().map(|spot| &spot.name).or(app.chosen.as_ref())
+        let pointed = self.pointed.as_ref().map(|spot| &spot.name);
+        self.said.as_ref().or(pointed).or(app.chosen.as_ref())
+    }
+
+    /// What is wrong, a line each. Nothing is said while the past is shown: it is said of now.
+    fn tell(&mut self, app: &Pulse, canvas: &Canvas<'_>) -> Vec<(Words, At)> {
+        let theme = canvas.theme();
+        self.told.clear();
+        let findings = app.findings.iter().filter(|_| app.then().is_none());
+        let mut lines = Vec::new();
+        for (row, finding) in (1..).zip(findings) {
+            let name = &finding.name;
+            let (what, how, hot) = match finding.kind {
+                Kind::Full(left) => {
+                    ("memory is nearly full, mostly of", format!("{} left", bytes(left)), 1.0)
+                }
+                Kind::Fever(heat, minutes) => (
+                    "the processor runs hot from",
+                    format!("{heat:.0}° for {}", long(minutes)),
+                    1.0,
+                ),
+                Kind::Stuck(minutes) => {
+                    ("keeps a whole thread busy", format!("for {}", long(minutes)), 0.7)
+                }
+                Kind::Loud(beats, usual) => {
+                    let usual = usual.max(0.0).ceil();
+                    ("is much louder than usual", format!("+{beats:.0}, else +{usual:.0}"), 0.7)
+                }
+                Kind::Grows(more, minutes) => {
+                    let more = format!("+{} in {}", bytes(more), long(minutes));
+                    ("takes more and more memory", more, 0.45)
+                }
+                Kind::Restless(beats, minutes) => {
+                    ("never rests", format!("+{beats:.0} for {}", long(minutes)), 0.3)
+                }
+            };
+            let lit = self.marked(app) == Some(name);
+            let of = if lit { theme.accent } else { theme.text };
+            let mut words = Words::default();
+            // it is the machine that is full or hot, and the program why
+            if matches!(finding.kind, Kind::Full(_) | Kind::Fever(..)) {
+                words.say(format!("{what} "), theme.dim, false);
+                words.say(format!("{name}  "), of, false);
+            } else {
+                words.say(format!("{name} "), of, false);
+                words.say(format!("{what}  "), theme.dim, false);
+            }
+            words.say(how, warmth(theme, hot), true);
+            if MARGIN + words.wide() <= canvas.width() {
+                self.told.push((Rect::new(MARGIN, row, words.wide(), 1), name.clone()));
+                lines.push((words, [MARGIN as f32, row as f32]));
+            }
+        }
+        lines
     }
 
     /// Finds the program under the pointer, on the ground at that depth, and which beat's.
@@ -284,7 +350,7 @@ impl FieldView {
         let (Some([x, y]), Some(plan)) = (self.pointer, self.plan) else { return };
         let scale = (y - plan.horizon) / (plan.front - plan.horizon);
         let scale = scale.clamp(plan.far, 1.0);
-        let name = self.ridges.at(plan.along(x, scale)).cloned();
+        let name = self.shown().at(plan.along(x, scale)).filter(|_| self.said.is_none()).cloned();
         self.pointed = name.map(|name| Spot { name, depth: plan.depth(scale) });
     }
 
@@ -292,10 +358,11 @@ impl FieldView {
     /// pointer, and what it finds must not jump from one to the next.
     fn found(&self, app: &Pulse, plan: Plan) -> Option<Found<'_>> {
         let Spot { name, depth } = self.pointed.as_ref().filter(|spot| spot.depth > 0.0)?;
-        let place = self.ridges.place(name)?;
+        let ridges = self.shown();
+        let place = ridges.place(name)?;
         let line = |index: usize| {
-            let line = self.ridges.lines.get(index).filter(|line| line.at.is_finite())?;
-            let ago = (app.now - line.at) as f32;
+            let line = ridges.lines.get(index).filter(|line| line.at.is_finite())?;
+            let ago = (app.time() - line.at) as f32;
             Some([sample(&line.heights, place), line.adds(name), ago])
         };
         let back = depth * plan.lines - self.moved;
@@ -303,7 +370,7 @@ impl FieldView {
             (line(back as usize)?, line(back as usize + 1)?, back.fract())
         } else {
             let beats = app.load(name).map_or(0.0, Load::beats);
-            let live = [sample(&self.ridges.live, place), beats, 0.0];
+            let live = [sample(&ridges.live, place), beats, 0.0];
             (live, line(0)?, 1.0 + back / self.moved.max(1e-3))
         };
         let [high, beats, ago] = [0, 1, 2].map(|i| from[i] + (to[i] - from[i]) * part);
@@ -338,8 +405,8 @@ impl FieldView {
         let (theme, units) = (canvas.theme(), canvas.units());
         let mut ages = AGES.into_iter().peekable();
         let (mut before, mut above) = ([0.0, 0.0], f32::INFINITY);
-        for (index, line) in self.ridges.lines.iter().enumerate() {
-            let here = [(app.now - line.at) as f32, index as f32 + self.moved];
+        for (index, line) in self.shown().lines.iter().enumerate() {
+            let here = [(app.time() - line.at) as f32, index as f32 + self.moved];
             if !here[0].is_finite() || here[1] > plan.lines {
                 break;
             }
@@ -379,7 +446,7 @@ impl FieldView {
         }
         let mut taken: Vec<[f32; 2]> = Vec::new();
         for load in loads {
-            let Some(place) = self.ridges.place(&load.name) else { continue };
+            let Some(place) = self.shown().place(&load.name) else { continue };
             let lit = marked == Some(&load.name);
             let number = format!(" {:.0}", load.beats());
             let number = if load.beats() >= 0.95 { number } else { String::new() };
@@ -439,16 +506,33 @@ impl Widget<Pulse> for FieldView {
     fn animate(&mut self, cx: &mut Cx<'_, Pulse, FieldEvent>, _key: u32, _value: f32) {
         let now = cx.ui.clock_mut().now().as_secs_f64();
         cx.app.beat(now);
-        let last = cx.app.heart.beats().next_back().map(|beat| beat.at);
+        // the lines of now go on, also while the past is shown
+        let (body, heart) = cx.app.live();
+        let last = heart.beats().next_back().map(|beat| beat.at);
         if let Some(at) = last.filter(|&at| at > self.since) {
             self.since = at;
-            self.ridges.beat(&cx.app.body.loads, at);
+            self.ridges.beat(&body.loads, at);
         }
         let seconds = (now - self.last).clamp(0.0, 0.25) as f32;
         self.last = now;
-        self.ridges.step(&cx.app.body.loads, seconds);
+        self.ridges.step(&body.loads, seconds);
+        if let Some(then) = cx.app.then() {
+            let fresh = self.then.is_none();
+            let ridges = self.then.get_or_insert_default();
+            let beats = cx.app.heart.beats().rev().map(|beat| beat.at);
+            let loads = |at| {
+                let kept = then.tape.frame(at).map(|frame| frame.loads).unwrap_or_default();
+                kept.into_iter().filter(|kept| kept.share > 0.0004).map(Load::kept).collect()
+            };
+            ridges.recall(beats.filter(|at| *at <= then.at), loads);
+            // under one's hand it follows at once, and there is nothing to rise from at first
+            let hurry = if then.held { 5.0 } else { 1.0 };
+            ridges.step(&cx.app.body.loads, if fresh { 60.0 } else { seconds * hurry });
+        } else {
+            self.then = None;
+        }
         // it never stands still: a line is back by one just as the next one comes
-        self.moved = cx.app.heart.between(now);
+        self.moved = cx.app.heart.between(cx.app.time());
         // the camera is never quite still, and leans to where the pointer is
         let drift = |every: f64| (now / every * std::f64::consts::TAU).sin() as f32;
         let to = match (self.pointer, self.plan) {
@@ -465,6 +549,9 @@ impl Widget<Pulse> for FieldView {
     fn mouse(&mut self, cx: &mut Cx<'_, Pulse, FieldEvent>, event: &MouseEvent) -> bool {
         if event.kind == MouseKind::Motion {
             self.pointer = Some(cx.ui.units_at(event));
+            let cell = Point::new(event.x - cx.ui.rect().x, event.y - cx.ui.rect().y);
+            let told = self.told.iter().find(|(rect, _)| rect.contains(cell.x, cell.y));
+            self.said = told.map(|(_, name)| name.clone());
             self.point();
         }
         false
@@ -473,11 +560,12 @@ impl Widget<Pulse> for FieldView {
     fn pointer_left(&mut self, _cx: &mut Cx<'_, Pulse, FieldEvent>, _to: WidgetId) {
         self.pointer = None;
         self.pointed = None;
+        self.said = None;
     }
 
     fn click(&mut self, cx: &mut Cx<'_, Pulse, FieldEvent>, _at: Point) {
-        if let Some(spot) = &self.pointed {
-            cx.ui.emit(FieldEvent::Choose(spot.name.clone()));
+        if let Some(name) = self.said.as_ref().or(self.pointed.as_ref().map(|spot| &spot.name)) {
+            cx.ui.emit(FieldEvent::Choose(name.clone()));
         }
     }
 
@@ -492,12 +580,21 @@ impl Widget<Pulse> for FieldView {
         let look = if dots { [0.0, 0.0] } else { self.look };
         let plan = Plan::of(units.of(w, h), units.row, dots, look);
         self.plan = Some(plan);
+        let told = self.tell(cx.app, canvas);
+        told.iter().for_each(|(words, at)| self.sketch.leave(words.room(*at, units)));
         let found = self.found(cx.app, plan);
         let words = found.map(|found| (Self::words(&found, canvas), found.top));
         if let Some(((words, at), _)) = &words {
             self.sketch.leave(words.room(*at, units));
         }
         self.draw(cx.app, theme, plan);
+        if let Some(then) = cx.app.then() {
+            // what is not now says so, as large as the rate
+            let at = [units.of(MARGIN, 0)[0], units.row * 1.2];
+            let high = units.row * 2.2;
+            let time = clock(cx.app.zone.show(then.at));
+            self.sketch.figures(&time, at, high, (high * 0.05).max(0.5), theme.accent);
+        }
         if let Some(((words, [x, _]), top)) = &words {
             // a thread from the hill to what is said of it
             let side = if units.cells(*top)[0] < *x { 1.0 } else { -1.0 };
@@ -511,9 +608,16 @@ impl Widget<Pulse> for FieldView {
         canvas.drawing(Rect::new(0, 0, w, h), lines, still, theme.panel_bg);
         self.paint_ages(cx.app, canvas, plan);
         self.paint_names(cx.app, canvas, plan);
-        if let Some(((words, at), _)) = words {
-            words.paint(canvas, at);
+        if let Some(then) = cx.app.then() {
+            let (then, now) = (cx.app.zone.show(then.at), cx.app.zone.show(cx.app.seen()));
+            let ink = |fg| TextStyle { fg, bg: theme.panel_bg, bold: false };
+            let back = ago((cx.app.seen() - cx.app.time()) as f32);
+            let x = MARGIN + canvas.text(MARGIN, 4, day(then, now), ink(theme.text)) + 2;
+            canvas.text(x, 4, &back, ink(theme.dim));
         }
+        told.into_iter().chain(words.map(|(words, _)| words)).for_each(|(words, at)| {
+            words.paint(canvas, at);
+        });
     }
 }
 

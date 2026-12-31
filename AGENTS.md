@@ -16,6 +16,10 @@ A resource manager for xic that shows the machine as a heartbeat. Rust, on the R
     read    /proc and /sys in, numbers out. Takes both folders as arguments
     body    numbers in; rate, shares, signs, order and history out. Pure
     heart   the beats in time and their shape. Pure
+    record  the last day in files of an hour, a frame every five seconds; `Tape` lays out a piece of
+            it, and says what was at any moment between two frames
+    diagnosis  frames in, what is not as it should be out. Pure
+    clock   the time on the wall, by the system's time zone file
     accent  the colour given with --accent, else xic's, asked on its control socket
     app     the only part that draws or knows QxTui
 
@@ -28,6 +32,20 @@ A resource manager for xic that shows the machine as a heartbeat. Rust, on the R
 - Tests never read the real /proc and never signal a real process: both are handed in.
 - A program is ended by its pidfd, after its start time was compared: a pid may be another's by now.
 
+## The past
+- One pulse at a time writes the record, whichever has the lock; `pulse --record` does nothing else.
+  Files are only added to, and what is older than a day goes. A new kind of frame needs another
+  `MAGIC`: files of another one are passed over, never guessed at.
+- Going back, the whole screen shows a `Body` made from frames, and the live one goes on behind it.
+  A view asks `Pulse::time` for the heart's clock and `Pulse::live` for what is now, whatever is
+  shown.
+- The beats of the past follow from the rates alone (`Record::beats`): whoever comes back to a moment
+  finds the same ones. Nothing may depend on the way one came.
+- Where nobody recorded there is nothing: no line, no beats, no mean of both ends.
+- The past can't be changed: nothing is ended from there.
+- The diagnosis is silent while all is well, and says at most three things, the worst first. Its
+  "usual" is the last day, no more. A new rule needs a usual day in the tests on which it is silent.
+
 ## Looks
 - Works in any terminal, with the same layout, keys and mouse; hyq only draws it better.
 - One scale of colour, how hard something works (`heat`): the accent while calm, then fire. All else
@@ -38,6 +56,7 @@ A resource manager for xic that shows the machine as a heartbeat. Rust, on the R
   through, never by getting darker, and what is hidden is left out, not painted over.
 - No boxes either: a hover is free `Words`, and the lines make way for them (`Sketch::leave`, `open`).
   What is chosen lies in a light (`Sketch::beam`); dots, which have none, fill the row.
+- The graph's wheel looks closer at what lies under the pointer, which stays there (`Sight`).
 - The field is a record: how far back is how long ago, and its ruler says so.
 - pulse raises the pulse it shows. Only what moves in each frame is animated; what creeps or stands
   still has a `watch`, and nothing in the field's loop is worked out twice.

@@ -15,7 +15,7 @@ pub struct Sketch {
     /// What the dots are on: they fade into it.
     ground: Color,
     /// Where words stand.
-    words: Option<[At; 2]>,
+    words: Vec<[At; 2]>,
 }
 
 pub type At = [f32; 2];
@@ -23,7 +23,7 @@ pub type At = [f32; 2];
 impl Sketch {
     /// Empty, and for what `canvas` can draw.
     pub fn begin(&mut self, canvas: &Canvas<'_>) {
-        self.words = None;
+        self.words.clear();
         self.dots = !canvas.has_shapes();
         self.ground = canvas.theme().overlay_ground();
         self.points.edit().clear();
@@ -36,16 +36,20 @@ impl Sketch {
 
     /// Words are to stand there: what is drawn has to ask [`Sketch::open`].
     pub fn leave(&mut self, room: [At; 2]) {
-        self.words = Some(room);
+        self.words.push(room);
     }
 
+    /// Where the first ones do.
     pub fn words(&self) -> Option<[At; 2]> {
-        self.words
+        self.words.first().copied()
     }
 
     /// How much of a line may be seen at a place, 0 to 1: it makes way for words, and softly.
-    pub fn open(&self, [x, y]: At) -> f32 {
-        let Some([[left, top], [right, foot]]) = self.words else { return 1.0 };
+    pub fn open(&self, at: At) -> f32 {
+        self.words.iter().map(|words| self.beside(at, *words)).fold(1.0, f32::min)
+    }
+
+    fn beside(&self, [x, y]: At, [[left, top], [right, foot]]: [At; 2]) -> f32 {
         let [across, down] = [(left - x).max(x - right), (top - y).max(y - foot)];
         if self.dots {
             // a piece that ends beside them may begin a dot nearer
@@ -132,17 +136,24 @@ impl Sketch {
         }
     }
 
-    /// A whole number in thin round figures `high` units high, its first corner at `at`.
+    /// A number or a time in thin round figures `high` units high, its first corner at `at`.
     /// Answers how wide it is.
-    pub fn number(&mut self, number: u32, at: At, high: f32, wide: f32, color: Color) -> f32 {
+    pub fn figures(&mut self, text: &str, at: At, high: f32, wide: f32, color: Color) -> f32 {
         let mut x = at[0];
-        for digit in number.to_string().bytes() {
+        for digit in text.bytes() {
+            if digit == b':' {
+                for y in [0.30, 0.74] {
+                    self.disc([x + high * 0.06, at[1] + y * high], wide * 0.75, color, 1.0);
+                }
+                x += high * 0.32;
+                continue;
+            }
             for path in figure(digit - b'0') {
                 let points: Vec<At> =
                     path.iter().map(|p| [x + p[0] * high, at[1] + p[1] * high]).collect();
                 self.path(&points, wide, color, 1.0);
-                if self.dots {
-                    // one dot wide is too thin to be read from afar
+                if self.dots && high > 14.0 {
+                    // one dot wide is too thin for large ones to be read from afar
                     for [right, down] in [[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]] {
                         let points: Vec<At> =
                             points.iter().map(|p| [p[0] + right, p[1] + down]).collect();

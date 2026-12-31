@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use crate::heart::Drive;
 use crate::read::vitals::{Battery, Doing, Flow};
-use crate::read::{Held, Memory, Proc, Sample};
+use crate::read::{Glance, Held, Memory, Proc, Sample, Ticks};
 
 /// Beats a minute with nothing to do, and with every thread busy.
 pub const REST: f32 = 50.0;
@@ -22,6 +22,8 @@ pub const TREND: usize = 60;
 const FOLLOW: f32 = 1.3;
 /// A program that adds this many beats within a second has jumped.
 const JUMP: f32 = 6.0;
+/// Processes of a program whose shares are told: as many as a hill shows.
+const BUSY: usize = 9;
 /// What the kernel's own threads are shown as, and the time no process there now accounts for:
 /// nearly all of it went to some that began and ended between two looks.
 pub const KERNEL: &str = "kernel";
@@ -93,7 +95,10 @@ pub struct Load {
     pub name: Arc<str>,
     pub share: f32,
     pub held: Held,
-    /// The busiest first.
+    /// How many processes it is, and the shares of the busiest, the most first.
+    pub count: usize,
+    pub busy: Vec<f32>,
+    /// The busiest first. What was in the past has none that one could name.
     pub parts: Vec<Part>,
     /// The beats it added, a value a second, the newest last.
     pub trend: VecDeque<f32>,
@@ -107,6 +112,8 @@ impl Load {
             name,
             share: 0.0,
             held: Held::default(),
+            count: 0,
+            busy: Vec::new(),
             parts: Vec::new(),
             trend: VecDeque::new(),
             jumped: false,
@@ -132,9 +139,11 @@ pub struct Cause {
 /// One second of the past.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Moment {
-    pub at: Duration,
+    /// By the clock on the wall, in seconds since 1970.
+    pub at: f64,
     pub rate: f32,
-    pub memory: f32,
+    /// How busy the busiest thread was, and the share of the time something waited.
+    pub tall: f32,
     pub uneven: f32,
     /// What raised it most, the most first.
     pub causes: Vec<Cause>,
@@ -238,8 +247,7 @@ impl Signs {
         self.network.set(network, network.into + network.out);
         let disk = pace(self.disk.now, before.disk, vitals.disk);
         self.disk.set(disk, disk.into + disk.out);
-        let memory = now.memory.used() as f32 / now.memory.total.max(1) as f32;
-        self.memory.set(memory, memory);
+        self.memory.set(now.memory.part(), now.memory.part());
 
         let mut known = std::mem::take(&mut self.cards);
         self.cards = vitals
@@ -273,10 +281,20 @@ pub struct Body {
     /// In the order they are shown.
     pub loads: Vec<Load>,
     pub history: VecDeque<Moment>,
+    /// What the history follows, and how far it has: it is told more often than the rest.
+    glanced: Option<(Duration, Ticks)>,
+    line: f32,
     order: Order,
+    /// It takes what it is given as it is, and follows nothing.
+    exact: bool,
 }
 
 impl Body {
+    /// One for a record: it shows no figure on its way to another.
+    pub fn exact() -> Self {
+        Self { exact: true, ..Self::default() }
+    }
+
     pub fn rate(&self) -> f32 {
         rate(self.share)
     }
@@ -294,16 +312,21 @@ impl Body {
         self.sort();
     }
 
+    /// How busy the busiest thread is.
+    fn tall(&self) -> f32 {
+        self.threads.iter().copied().fold(0.0, f32::max)
+    }
+
     /// How the heart is to beat.
     pub fn drive(&self) -> Drive {
-        let tall = self.threads.iter().copied().fold(0.0, f32::max);
+        let tall = self.tall();
         // a wait of one part in a hundred can be felt, and of a quarter is plain to see
         Drive { rate: self.rate(), tall, uneven: self.waiting.worst().0.sqrt() }
     }
 
     /// What raises the rate most, the most first, down to `least` beats.
     pub fn causes(&self, most: usize, least: f32) -> Vec<Cause> {
-        let all = self.loads.iter().filter(|load| load.beats() >= least && !load.parts.is_empty());
+        let all = self.loads.iter().filter(|load| load.beats() >= least && &*load.name != UNKNOWN);
         let mut all: Vec<_> =
             all.map(|load| Cause { name: load.name.clone(), beats: load.beats() }).collect();
         all.sort_by(|a, b| b.beats.total_cmp(&a.beats));
@@ -318,6 +341,7 @@ impl Body {
             self.threads = vec![0.0; sample.threads.len()];
             self.group(&sample.procs, 1.0, |_| 0.0, 0.0);
             self.sort();
+            self.glanced = Some((sample.at, sample.all));
             self.last = Some(sample);
             return;
         };
@@ -328,7 +352,7 @@ impl Body {
             return;
         }
         // the first figures are taken as they are: there is nothing to follow from
-        let first = self.history.is_empty();
+        let first = self.history.is_empty() || self.exact;
         let ease = if first { 1.0 } else { 1.0 - (-seconds / FOLLOW).exp() };
         let follow = |was: f32, now: f32| was + (now - was) * ease;
 
@@ -360,7 +384,7 @@ impl Body {
         };
         self.group(&sample.procs, ease, spent, self.share);
         self.settle();
-        self.remember(sample.at);
+        self.glance(Glance { at: sample.at, wall: sample.wall, all: sample.all });
         self.last = Some(sample);
     }
 
@@ -410,6 +434,9 @@ impl Body {
         for load in &mut self.loads {
             load.parts
                 .sort_by(|a, b| b.share.total_cmp(&a.share).then(b.held.all().cmp(&a.held.all())));
+            load.count = load.parts.len();
+            let busy = load.parts.iter().map(|part| part.share).filter(|share| *share > 0.0002);
+            load.busy = busy.take(BUSY).collect();
             let beats = load.beats();
             load.jumped = load.trend.back().is_some_and(|was| beats - was >= JUMP);
             load.trend.push_back(beats);
@@ -446,16 +473,32 @@ impl Body {
         }
     }
 
-    fn remember(&mut self, at: Duration) {
-        let memory = self.memory.used() as f32 / self.memory.total.max(1) as f32;
-        let causes = self.causes(3, 1.0);
-        let uneven = self.waiting.worst().0;
-        self.history.push_back(Moment { at, rate: self.rate(), memory, uneven, causes });
-        if self.history.len() > HISTORY {
-            self.history.pop_front();
+    /// Goes on with the history, which wants more points than one look a second gives it.
+    pub fn glance(&mut self, now: Glance) {
+        let Some((at, all)) = self.glanced else { return };
+        let seconds = now.at.saturating_sub(at).as_secs_f32();
+        if seconds <= 0.0 || now.all.total <= all.total {
+            return;
         }
+        self.glanced = Some((now.at, now.all));
+        let first = self.history.is_empty() || self.exact;
+        let ease = if first { 1.0 } else { 1.0 - (-seconds / FOLLOW).exp() };
+        self.line += (now.all.share_since(all) - self.line) * ease;
+        let (tall, uneven) = (self.tall(), self.waiting.worst().0);
+        let causes = self.causes(3, 1.0);
+        // where somebody set the clock back it begins again
+        let kept = now.wall - HISTORY as f64..now.wall;
+        self.history.retain(|moment| moment.at > kept.start && moment.at < kept.end);
+        self.history.push_back(Moment {
+            at: now.wall,
+            rate: rate(self.line),
+            tall,
+            uneven,
+            causes,
+        });
     }
 }
 
+mod recall;
 #[cfg(test)]
 mod tests;

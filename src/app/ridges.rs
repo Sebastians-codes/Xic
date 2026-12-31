@@ -85,12 +85,7 @@ impl Ridges {
 
     /// Goes on by `seconds`: the living line follows what the programs add now.
     pub fn step(&mut self, loads: &[Load], seconds: f32) {
-        let mut heights = vec![0.0f32; SAMPLES];
-        for load in loads {
-            if let Some(&(place, _)) = self.places.get(&load.name) {
-                raise(&mut heights, load, middle_of(place));
-            }
-        }
+        let heights = self.heights(loads);
         let part = 1.0 - (-seconds.max(0.0) * FOLLOW).exp();
         for (live, to) in self.live.iter_mut().zip(heights) {
             *live += (to - *live) * part;
@@ -100,10 +95,54 @@ impl Ridges {
     /// One more beat: the line stays behind as it is now.
     pub fn beat(&mut self, loads: &[Load], at: f64) {
         self.give_places(loads);
-        let adds = loads.iter().filter(|load| self.places.contains_key(&load.name));
-        let adds = adds.map(|load| (load.name.clone(), load.beats())).collect();
+        let adds = self.adds(loads);
         self.lines.push_front(Line { heights: self.live.clone(), at, adds });
         self.lines.truncate(LINES);
+    }
+
+    /// The line as these programs make it, each at its place.
+    fn heights(&self, loads: &[Load]) -> Vec<f32> {
+        let mut heights = vec![0.0f32; SAMPLES];
+        for load in loads {
+            if let Some(&(place, _)) = self.places.get(&load.name) {
+                raise(&mut heights, load, middle_of(place));
+            }
+        }
+        heights
+    }
+
+    fn adds(&self, loads: &[Load]) -> Vec<(Arc<str>, f32)> {
+        let placed = loads.iter().filter(|load| self.places.contains_key(&load.name));
+        placed.map(|load| (load.name.clone(), load.beats())).collect()
+    }
+
+    /// Shows the beats of another time, the newest first. What is on the field already stays, so
+    /// that it moves under one's hand and does not come anew.
+    pub fn recall(&mut self, beats: impl Iterator<Item = f64>, loads: impl Fn(f64) -> Vec<Load>) {
+        let known = self.lines.drain(..).map(|line| (line.at.to_bits(), line));
+        let mut known: HashMap<u64, Line> = known.collect();
+        let beats: Vec<_> = beats
+            .take(LINES)
+            .map(|at| match known.remove(&at.to_bits()) {
+                Some(line) => (at, Ok(line)),
+                None => (at, Err(loads(at))),
+            })
+            .collect();
+        // a place stays a program's as long as one of its hills is to be seen
+        self.places.retain(|name, _| {
+            beats.iter().any(|(_, line)| match line {
+                Ok(line) => line.adds(name) >= LEAST,
+                Err(loads) => loads.iter().any(|l| l.name == *name && l.beats() >= LEAST),
+            })
+        });
+        // the oldest first, as they came
+        for (at, line) in beats.into_iter().rev() {
+            let line = line.unwrap_or_else(|loads| {
+                self.settle(&loads);
+                Line { heights: self.heights(&loads), at, adds: self.adds(&loads) }
+            });
+            self.lines.push_front(line);
+        }
     }
 
     /// A place for a program that adds `beats`. Where it is not free, its program gives it up:
@@ -141,6 +180,11 @@ impl Ridges {
         self.places.values_mut().for_each(|(_, since)| *since += 1);
         // a place is free once nothing of its program is left on the field
         self.places.retain(|_, (_, since)| *since <= LINES);
+        self.settle(loads);
+    }
+
+    /// Finds a place for each that rises and has none.
+    fn settle(&mut self, loads: &[Load]) {
         let mut rising: Vec<&Load> = loads.iter().filter(|load| load.beats() >= LEAST).collect();
         rising.sort_by(|a, b| b.share.total_cmp(&a.share));
         for load in rising {
@@ -159,8 +203,8 @@ impl Ridges {
 /// middle, so that a program looks like what it is made of.
 fn raise(heights: &mut [f32], load: &Load, middle: f32) {
     let step = SPREAD / PLACES as f32;
-    let busy = load.parts.iter().filter(|part| part.share > 0.0004).take(9);
-    let most = load.parts.first().map_or(0.0, |part| part.share).max(load.share / 9.0);
+    let busy = load.busy.iter().filter(|share| **share > 0.0004);
+    let most = load.busy.first().copied().unwrap_or(0.0).max(load.share / 9.0);
     if most <= 0.0 {
         return;
     }
@@ -177,10 +221,10 @@ fn raise(heights: &mut [f32], load: &Load, middle: f32) {
     };
     // the foot of all of it, and on that its processes
     hill(middle, step * (0.42 + 0.75 * whole), whole * 0.62);
-    for (index, part) in busy.enumerate() {
+    for (index, share) in busy.enumerate() {
         let side = if index.is_multiple_of(2) { -1.0 } else { 1.0 };
         let at = middle + side * index.div_ceil(2) as f32 * step * (0.20 + 0.16 * whole);
-        let high = (part.share / most).min(1.0).powf(0.6) / (1.0 + index as f32 * 0.22);
+        let high = (share / most).min(1.0).powf(0.6) / (1.0 + index as f32 * 0.22);
         hill(at, step * (0.17 + 0.20 * whole), whole * 0.785 * high);
     }
 }
@@ -188,23 +232,16 @@ fn raise(heights: &mut [f32], load: &Load, middle: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::body::Part;
     use crate::read::Held;
 
     fn load(name: &str, shares: &[f32]) -> Load {
-        let part = |(pid, &share): (usize, &f32)| Part {
-            pid: pid as i32,
-            started: 1,
-            mine: true,
-            share,
-            held: Held::default(),
-            threads: 1,
-        };
         Load {
             name: name.into(),
             share: shares.iter().sum(),
             held: Held::default(),
-            parts: shares.iter().enumerate().map(part).collect(),
+            count: shares.len(),
+            busy: shares.to_vec(),
+            parts: Vec::new(),
             trend: VecDeque::new(),
             jumped: false,
         }
