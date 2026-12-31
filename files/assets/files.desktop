@@ -1,0 +1,14 @@
+# No MimeType: naming folders here would make files open them on every desktop where
+# no program was chosen for that. Chosen by hand, it opens them without the line.
+[Desktop Entry]
+Type=Application
+Name=files
+GenericName=File Manager
+Comment=Browse, find and open files
+Exec=@BIN@ %f
+Icon=files
+Terminal=true
+Categories=System;FileTools;FileManager;
+Keywords=folder;directory;browse;explorer;manager;disk;trash;
+StartupNotify=false
+StartupWMClass=files

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- files' icon: a folder, the sheets in it standing one behind the other like the rows of
+       a listing. VeryVague's colours: sand, with its rose, sage and blue. Edges lie on every
+       fourth unit, so they are sharp at 16 pixels too. -->
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c2c35"/><stop offset="1" stop-color="#1d1d23"/>
+    </linearGradient>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#b8967a"/><stop offset="1" stop-color="#8a6e56"/>
+    </linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ecd2ae"/><stop offset="1" stop-color="#c9a680"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#plate)"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" fill="none" stroke="#4a4a58"/>
+  <!-- back, with the tab -->
+  <path d="M8 16 Q8 12 12 12 H22.5 Q24.6 12 26 13.6 L30 18 Q31 19 32.5 19 H52 Q56 19 56 23 V46 H8 Z" fill="url(#back)"/>
+  <!-- sheets -->
+  <rect x="14" y="20" width="36" height="20" rx="2" fill="#9fb0e0"/>
+  <rect x="12.5" y="24" width="39" height="20" rx="2" fill="#96ac86"/>
+  <rect x="11" y="28" width="42" height="20" rx="2" fill="#c98795"/>
+  <!-- front -->
+  <path d="M8 36 Q8 32 12 32 H52 Q56 32 56 36 V48 Q56 52 52 52 H12 Q8 52 8 48 Z" fill="url(#front)"/>
+  <path d="M11.5 33.4 H52.5" stroke="#fbe9cd" stroke-width="1" stroke-linecap="round" opacity="0.7"/>
+</svg>

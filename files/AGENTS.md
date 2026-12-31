@@ -1,0 +1,42 @@
+# files: rules for working here
+
+A file manager that replaces any other. Rust, on the Rust QxTui. It does at least all that the C#
+QxFiles (`~/source/projects/QxFiles`, read only) and Dolphin and Nautilus do, and much better:
+QxFiles says what it must be able to do, not how.
+
+## The bar
+- Looks: a calm, finished window: sidebar, tabs, a path of clickable parts, real columns, a grid with
+  thumbnails, QxTui's icons, animations that say where something went. Good in a plain terminal too.
+- Instant: 100,000 files open, sort and filter without a wait; a copy never holds the window up.
+- Nothing is lost: every action can be undone; a cut-off copy can be taken up again; a conflict shows
+  both files.
+- Easy and quick: everything by mouse, by keys and from one searchable list of commands.
+- Each hand-in says in one line what is better than in QxFiles, Dolphin and Nautilus, with a number
+  where it is speed.
+
+## Safety: a file manager can destroy the user's files
+- Tests and tries work ONLY in folders you made under your scratch. Never in the home folder, never on
+  the real trash, mounts, bookmarks, recent list or mimeapps: every module takes its folders (data,
+  config, runtime) as arguments, and tests hand it their own.
+- No test gives a job that changes things a path outside its own folder, not even to see it refused:
+  `/` or the home folder behind a guard that failed is gone. Check a guard as a pure function.
+- Nothing is overwritten without a question. A move over file systems copies, checks, then deletes. A
+  copy cut off leaves no half file under the final name. Links are never followed when deleting.
+  Names are bytes (`OsStr`): never lossy when acting on them. Programs get paths as arguments, no shell.
+- The desktop's settings (default program, D-Bus service, portal) are changed by nobody: `files` can
+  offer it (`files --make-default`), and the user is asked first.
+
+## Parts
+A module each, in `src/<name>/`: `ops`, `app`, `desktop`, `preview`, `read`. Only `app` and `preview`
+draw. The others know nothing of `Ui`: plain functions and jobs that take a `Send` callback for
+progress and a cancel flag; `app` runs them with `Ui::spawn`. Public types first.
+
+## Rust
+- Edition 2024, no warnings, `make check` green (under a minute). rustfmt decides the layout.
+- Dependencies: std, `rustix`, `libc`. Any other needs the overseer's yes. Installed programs
+  (ffmpeg, pdftoppm, bsdtar, 7z, udisksctl, gio) are fine as helpers; say plainly when one is missing.
+- No work on the main thread that can wait on a disk. First screen under 30 ms.
+- Works in any terminal.
+- Something QxTui lacks is built general in QxTui, not here: tell the overseer.
+- Comments say why, never what.
+- Hand in early: the smallest whole piece first.

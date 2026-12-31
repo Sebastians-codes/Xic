@@ -1,0 +1,13 @@
+#!/bin/sh
+# Stands in for lsblk, udisksctl, eject and gio: a test links it under their names in a folder
+# of its own, where it keeps what was asked of it and finds what to answer.
+here=$(dirname "$0")
+name=$(basename "$0")
+if [ "$name" = lsblk ]; then
+    cat "$here/lsblk.out" 2>/dev/null
+    exit
+fi
+echo "$name $*" >>"$here/log"
+if [ -f "$here/$name.sh" ]; then
+    . "$here/$name.sh"
+fi
