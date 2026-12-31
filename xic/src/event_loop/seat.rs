@@ -1,7 +1,7 @@
 //! What needs both the server and the desktop besides arranging windows:
 //! which surface is under the pointer, and starting programs.
 
-use layout::{Point, Rect, Size};
+use layout::{Point, Rect};
 
 use super::{EventLoop, Input};
 use crate::backend::Event;
@@ -120,12 +120,8 @@ impl EventLoop {
     /// Hands the host a client's drag that is off our window. On hardware
     /// there is neither, and the drag is ours wherever it goes.
     fn drag_across_the_edge(&mut self) {
-        let size = self.desktop.size();
-        if size == Size::default() {
-            return;
-        }
-        let off = |p: Point| !(0..size.w).contains(&p.x) || !(0..size.h).contains(&p.y);
-        if self.desktop.pointer().is_some_and(off) {
+        let at = self.desktop.pointer();
+        if at.is_some_and(|at| self.desktop.off_window(at)) {
             self.server.export_drag();
         }
     }

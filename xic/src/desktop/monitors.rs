@@ -296,10 +296,16 @@ impl Desktop {
         self.monitors.version
     }
 
-    /// The size of the backend's own monitor, in logical pixels: nothing
-    /// where it has none, as on hardware.
+    /// The size of the backend's own monitor, in logical pixels.
     pub fn size(&self) -> Size {
         self.monitors.own().size
+    }
+
+    /// Whether `at` is off the window xic has in a host's session. On
+    /// hardware there is none: a display has its number then, and its name.
+    pub fn off_window(&self, at: Point) -> bool {
+        let own = self.monitors.own();
+        own.connector() == OWN_CONNECTOR && own.there() && !own.contains(at)
     }
 
     /// The scale of the first monitor there is, the backend's own if it is,
