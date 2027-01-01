@@ -11,6 +11,7 @@ use layout::{MonitorId, Size};
 
 use super::card::Card;
 use super::choose;
+use super::looks::GivenUp;
 use super::plan::{Plan, Wanted};
 use super::screen::{Gpu, Screen, failed};
 use super::vt::{self, Switch, Terminal};
@@ -81,7 +82,7 @@ pub struct Drm {
     blocked: bool,
     retry: Option<Duration>,
     /// The connectors whose displays take no commit, left alone for now.
-    given_up: Vec<u32>,
+    given_up: GivenUp,
     /// One was just given up: the screens are to be made anew without it.
     replug: bool,
     /// What happened to which monitor, until taken.
@@ -137,7 +138,7 @@ impl Drm {
             base: 0,
             blocked: false,
             retry: None,
-            given_up: Vec::new(),
+            given_up: GivenUp::default(),
             replug: false,
             heard: Vec::new(),
             returned: Vec::new(),

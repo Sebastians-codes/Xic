@@ -6,6 +6,7 @@ use std::io;
 use super::{Drm, Hotplug, describe};
 use crate::backend::Event;
 use crate::backend::drm::choose;
+use crate::backend::drm::looks::{self, Why};
 use crate::backend::drm::plan::{self, Plan};
 use crate::backend::drm::screen::{Screen, failed};
 use crate::backend::drm::screens::{self, Change, Key};
@@ -56,7 +57,7 @@ impl Drm {
     }
 
     /// The screen of `plan`, not among the others yet.
-    fn make(&mut self, number: u32, plan: &Plan) -> io::Result<Screen> {
+    pub(super) fn make(&mut self, number: u32, plan: &Plan) -> io::Result<Screen> {
         self.base = self.base.wrapping_add(1 << 20);
         Screen::new(number, plan.clone(), self.base, &mut self.gpu, &self.card)
     }
@@ -130,16 +131,25 @@ impl Drm {
         screen.remove(&mut self.gpu, &self.card)
     }
 
-    /// Looks again at what is connected, as udev says that changed. While the
-    /// display is another's, nothing: coming back looks again.
-    pub fn hotplug(&mut self) -> io::Result<Vec<Hotplug>> {
+    /// Looks again at what is connected, for `why`. While the display is
+    /// another's, nothing: coming back looks again.
+    pub fn look(&mut self, why: Why) -> io::Result<Vec<Hotplug>> {
         if self.paused() {
+            crate::log!(Level::Info, "displays {why:?}: not looked at while paused");
             return Ok(Vec::new());
         }
         let kept: Vec<choose::Feed> = self.screens.iter().map(|s| s.plan.feed).collect();
         let named = self.named.as_deref();
-        let plans = plan::plans(&self.card, named, &kept, &self.wanted, false)?;
+        let (started, probe) = (self.clock.now(), why.probes());
+        let (all, plans) = plan::plans(&self.card, named, &kept, &self.wanted, probe)?;
+        let took = self.clock.now().saturating_sub(started).as_millis();
+        if why == Why::Message {
+            self.try_given_up(&plans)?;
+        }
         let plans = self.without_given_up(plans);
+        let said = looks::said(&all, &self.given_up);
+        let how = if probe { "probed" } else { "read" };
+        crate::log!(Level::Info, "displays {why:?}, {how} in {took} ms: {said}");
         self.change_to(plans)
     }
 
@@ -149,6 +159,6 @@ impl Drm {
         self.wanted.wishes = wishes;
         // Chosen once more, one is tried once more.
         self.wanted.refused.clear();
-        self.hotplug()
+        self.look(Why::Wanted)
     }
 }

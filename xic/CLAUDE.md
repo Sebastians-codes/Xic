@@ -324,6 +324,17 @@ takes its waiting commits along when it goes (`forget_commits`).
 without, and both have to end the same: add new per-commit state to it. 16 of
 one surface wait or 256 of a client, then it is read no further.
 
+## Displays coming and going
+
+After a device message, and when the display is ours again, each connector is
+probed (`drm/looks.rs`): nvidia-drm only marks one as changed, and since Linux
+6.12 nothing but the master's probe looks at it again, so a read without one is
+stale. A display given up is let back at a device message if the kernel takes
+its mode set in a test, at most `AGAIN` times until it is seen unplugged. Each
+look is a line at info: every connector, and whether it was probed and how long
+that took. A monitor that sends no hotplug interrupt as it is switched on sends
+no message, and nothing is looked at.
+
 ## Displays switched off
 
 The shell switches displays off with nobody there (`zwlr_output_power_v1`,

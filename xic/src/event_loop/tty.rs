@@ -9,6 +9,7 @@ use layout::MonitorName;
 
 use super::sources::Source;
 use super::{Backend, EventLoop, Input};
+use crate::backend::drm::looks::Why;
 use crate::backend::drm::{Drm, Hotplug, Shown};
 use crate::backend::fence::Timelines;
 use crate::backend::syncobj;
@@ -100,12 +101,12 @@ impl EventLoop {
         });
     }
 
-    /// udev says the card's connectors changed.
-    pub(super) fn displays_changed(&mut self) {
+    /// The card's connectors are to be looked at again.
+    pub(super) fn displays_changed(&mut self, why: Why) {
         let Backend::Tty(drm) = &mut self.backend else {
             return;
         };
-        let changed = drm.hotplug();
+        let changed = drm.look(why);
         self.follow_displays(changed);
     }
 
@@ -181,7 +182,7 @@ impl EventLoop {
         match drm.regained(descriptor) {
             // Whatever was on screen is another's picture now, and what is
             // connected may have changed while we were away.
-            Ok(()) => self.displays_changed(),
+            Ok(()) => self.displays_changed(Why::Back),
             Err(error) => {
                 let said = format!("the display was not given back: {error}");
                 self.fail(io::Error::other(said));
@@ -212,7 +213,8 @@ impl EventLoop {
         match anew {
             // Whatever was on screen is another's picture now, or a display
             // was given up.
-            Ok(anew) if anew || replug => self.displays_changed(),
+            Ok(true) => self.displays_changed(Why::Back),
+            Ok(false) if replug => self.displays_changed(Why::Wanted),
             Ok(_) => {}
             Err(error) => self.fail(error),
         }
