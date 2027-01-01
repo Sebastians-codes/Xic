@@ -2,23 +2,27 @@
 //! `const` bools here.
 
 mod around;
+mod copies;
 mod pictures;
+#[macro_use]
+mod programs;
 mod rules;
 mod variables;
 
-use crate::input::bindings::Spawn;
 use crate::night::hours::Hours;
 use std::time::Duration;
 
 use layout::{MonitorId, Point};
 
 pub use around::*;
+pub use copies::*;
 pub use pictures::{
     CAPTURER, CLIP, CLIP_MEGABITS, CLIP_MICROPHONE, CLIP_RATE, CLIP_RATES, CLIP_SECONDS,
     CLIP_SOUND, CLIP_TELLER, CLIP_TRACKS, CLIPS, ClipSound, HELPERS, NAMELESS, OURSELVES,
     POINTER_AREA, POINTER_POINT, PORTAL, PORTAL_VARIABLE, RECORD, SCREENCAST, SHOT, SOUND,
     SOUND_CLIPS, SOUND_MICROPHONE,
 };
+pub use programs::{COPIES_APP, SHOT_TELLER, SHOTS_APP, command};
 pub use rules::RULES;
 pub use variables::{
     CONNECTOR_VARIABLE, DIRECT_VARIABLE, DRM_DEVICE_VARIABLE, GPU_VARIABLE, LOCK_VARIABLE,
@@ -111,52 +115,6 @@ pub const PRIORITY_VARIABLE: &str = "XIC_PRIORITY";
 /// Its nice value: far ahead of builds, even ones a shell was raised for, and
 /// beside the games ananicy raises.
 pub const NICE: i32 = -11;
-
-/// Runs xiq: the installed one, or the file `XIC_XIQ` names, as for trying a
-/// build before installing it.
-macro_rules! xiq {
-    ($args:literal) => {
-        &[
-            "sh",
-            "-c",
-            concat!("exec \"${XIC_XIQ:-$HOME/.local/bin/xiq}\" ", $args),
-        ]
-    };
-}
-
-/// What the program binds of SPEC.md run.
-pub fn command(spawn: Spawn) -> &'static [&'static str] {
-    match spawn {
-        // The one chosen in the settings, which xiq knows. When that gives up
-        // at once, or there is no xiq, hyq takes its place (installed for the
-        // user alone), then ghostty and then foot: a way in is always left.
-        // ghostty must not hand the window to an instance running on the host.
-        Spawn::Terminal => &[
-            "sh",
-            "-c",
-            "PATH=$PATH:$HOME/.local/bin; \
-             tried() { start=$(date +%s); \"$@\" && exit; \
-             [ $(($(date +%s) - start)) -lt 5 ] || exit; }; \
-             tried \"${XIC_XIQ:-$HOME/.local/bin/xiq}\" terminal; \
-             tried hyq; tried ghostty --gtk-single-instance=false; exec foot",
-        ],
-        Spawn::Launcher => xiq!("launcher toggle"),
-        Spawn::PowerMenu => xiq!("launcher power"),
-        Spawn::Pulse => xiq!("terminal pulse"),
-        Spawn::Lock => xiq!("lock"),
-        Spawn::Wallpaper => xiq!("wallpaper next"),
-        Spawn::WallpaperPicker => xiq!("wallpaper picker"),
-        Spawn::VolumeUp => xiq!("volume up"),
-        Spawn::VolumeDown => xiq!("volume down"),
-        Spawn::Mute => xiq!("volume toggle-mute"),
-        Spawn::MicMute => &["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"],
-        Spawn::BrightnessUp => xiq!("brightness up"),
-        Spawn::BrightnessDown => xiq!("brightness down"),
-        Spawn::PlayPause => xiq!("media play-pause"),
-        Spawn::NextSong => xiq!("media next"),
-        Spawn::PreviousSong => xiq!("media previous"),
-    }
-}
 
 /// A script xic runs, as `sh FILE ready`, once it serves clients and X11: how
 /// the session's environment reaches systemd and D-Bus
@@ -409,17 +367,16 @@ pub struct Privileged {
     pub way: Way,
 }
 
-/// xiq is started with the session: its bar and wallpaper.
-const XIQ: bool = true;
-
-/// Started with the session.
-pub const SESSION: [Privileged; 1] = [Privileged {
+const XIQ: Privileged = Privileged {
     name: "xiq",
     argv: xiq!(""),
-    enabled: XIQ,
+    enabled: true,
     keep: Keep::Running,
     way: Way::Handed,
-}];
+};
+
+/// Started with the session: the bar and wallpaper, and the keeper of copies.
+pub const SESSION: [Privileged; 2] = [XIQ, COPIES];
 
 /// How programs reach the compositor xic itself runs under, taken from
 /// everything it starts: nothing in xic may drive the host.

@@ -1,11 +1,13 @@
 //! The edge to the system: backends feed events in and show frames, and know
 //! nothing about protocols. Also the other system calls of the loop.
 
+pub mod board;
 #[allow(unsafe_code)]
 pub mod child;
 pub mod clip;
 pub mod clock;
 pub mod control;
+pub mod copies;
 #[allow(unsafe_code)]
 pub mod cpu_time;
 #[allow(unsafe_code)]

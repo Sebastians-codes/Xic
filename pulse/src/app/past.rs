@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, PoisonError};
 
+use desk::sketch::{At, Sketch, Words, grain};
 use qxtui::core::canvas::Canvas;
 use qxtui::core::theme::Theme;
 use qxtui::core::{Cx, Flags, Styled, View, Widget, WidgetId};
@@ -19,7 +20,6 @@ use super::ink::{heat, pair, warmth};
 use super::page::away;
 use super::play::{OPENS, shortened};
 use super::sight::Sight;
-use super::sketch::{At, Sketch, Words, grain};
 use super::then::Rather;
 use super::{Pulse, Took, strip};
 use crate::away::Event;

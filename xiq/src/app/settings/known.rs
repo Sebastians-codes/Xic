@@ -42,7 +42,7 @@ type Group = (u8, &'static str, &'static [Known]);
 const PX: Unit = Unit::Of("px");
 const MS: Unit = Unit::Of("ms");
 
-const GROUPS: [Group; 14] = [
+const GROUPS: [Group; 15] = [
     (PAGE_WINDOWS, "New windows", &[Known { choices: &["Tiled", "Floating"], ..row("new-windows", "Windows are", "but on workspaces you switched with the icon in the bar", "floating tiling mode float tile default") }]),
     (PAGE_WINDOWS, "Titlebars", &[
         row("titlebars", "Titlebars", "for windows without one: drag to move, minimize, maximize or close", "title bar decoration header minimize maximize close button drag"),
@@ -114,6 +114,11 @@ const GROUPS: [Group; 14] = [
         Known { choices: &["Escape", "Caps Lock", "Ctrl", "Super", "Backspace", "Nothing"], ..row("caps-lock", "Caps Lock is", "", "caps-lock capslock escape control remap swap") },
         row("super-launcher", "Super alone opens the launcher", "press it and let go, with no other key", "windows key meta start menu apps tap"),
     ]),
+    (PAGE_COPIES, "What you copy", &[
+        row("copies", "Keep what you copy", "to copy it again with Mod+C; off forgets all of it", "clipboard history clear"),
+        Known { choices: &["10 min", "1 hour", "8 hours", "1 day", "Signing out"], ..row("copies-last", "Forget a copy after", "on the clipboard too", "clipboard history clear time expire delete") },
+        number("copies-most", "How many", "the oldest goes for one more", Unit::None, "clipboard history limit number"),
+    ]),
     (PAGE_XIC, "Drawing", &[
         row("overlay", "Let the screen's hardware help", "it mixes a video or a game in by itself, which saves power", "overlay plane"),
         row("direct-scanout", "Straight to the screen", "a full-screen window skips the drawing of the rest", "direct scanout"),
@@ -123,9 +128,9 @@ const GROUPS: [Group; 14] = [
 ];
 
 /// Those that other places see to: the bar the workspaces' windows, other pages the night light, the screens, the languages of
-/// the keyboard, and Settings → Theme with the one border, whose colours turn as xiq's do; the
+/// the keyboard, the programs no copy is kept from, and Settings → Theme with the one border, whose colours turn as xiq's do; the
 /// soundboard has its keys itself.
-const ELSEWHERE: [&str; 15] = ["binds", "shell-keys", "workspace-windows", "night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "modes", "primary", "workspaces", "free-workspaces", "keyboard-layouts"];
+const ELSEWHERE: [&str; 16] = ["binds", "copies-except", "shell-keys", "workspace-windows", "night-light", "night-temperature", "night-hours", "night-except", "night-fullscreen", "scale", "screens", "modes", "primary", "workspaces", "free-workspaces", "keyboard-layouts"];
 
 fn elsewhere(name: &str) -> bool {
     ELSEWHERE.contains(&name) || theme::owns(name)

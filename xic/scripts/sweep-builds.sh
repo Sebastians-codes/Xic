@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Keeps the build directories (~/.cache/NAME/build for xic, xiq, files and
-# pulse, one per checkout, up to tens of gigabytes each: .cargo/config.toml)
+# Keeps the build directories (~/.cache/NAME/build for xic, xiq, files, pulse,
+# copies and shots, one per checkout, up to tens of gigabytes each: .cargo/config.toml)
 # from filling the disk. Run by check.sh.
 #   sweep-builds.sh [--dry-run]
 # A directory is kept while it belongs to a checkout that is there: a git
@@ -59,7 +59,7 @@ name_it() {
 name_it "$own" "$here"
 declare -A live=(["$own"]=$here)
 owns=("$own")
-for other in xiq files pulse; do
+for other in xiq files pulse copies shots; do
     workspace=${here%/*}/$other
     if [[ -f $workspace/Cargo.toml ]] && found=$(build_dir "$workspace") &&
         [[ $found == "$caches/$other/build"/??/* ]]; then
@@ -70,7 +70,7 @@ for other in xiq files pulse; do
 done
 unasked=
 while IFS= read -r tree; do
-    for workspace in "$tree"/{xic,xiq,files,pulse}; do
+    for workspace in "$tree"/{xic,xiq,files,pulse,copies,shots}; do
         [[ -f $workspace/Cargo.toml ]] || continue
         if found=$(build_dir "$workspace"); then
             live[$found]=$workspace
@@ -120,7 +120,7 @@ now=$(date +%s)
 total=0
 # Those nobody can be named for, kept unless there is no room: "used size dir".
 spare=()
-for dir in "$caches"/{xic,xiq,files,pulse}/build/??/*; do
+for dir in "$caches"/{xic,xiq,files,pulse,copies,shots}/build/??/*; do
     [[ -d $dir && ! -L $dir ]] || continue
     size=$(kib "$dir")
     owner=${live[$dir]:-}
@@ -200,7 +200,7 @@ for dir in "${owns[@]}"; do
     ((own_size <= own_cap)) || trim "$dir/debug" "$why"
 done
 
-printf 'sweep: %s in %s/{xic,xiq,files,pulse}/build\n' "$(gib "$total")" "$caches"
+printf 'sweep: %s in %s/{xic,xiq,files,pulse,copies,shots}/build\n' "$(gib "$total")" "$caches"
 if ((total > cap)); then
     echo "sweep: still over $(gib "$cap"), all of it belonging to checkouts that are there"
 fi

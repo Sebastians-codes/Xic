@@ -17,8 +17,11 @@
 //! two others, each for what xiq has it for.
 
 pub mod accent;
+pub mod copies;
+pub mod glide;
 pub mod home;
 pub mod shade;
+pub mod sketch;
 mod title;
 mod wear;
 pub mod xic;

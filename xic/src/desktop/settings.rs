@@ -19,6 +19,7 @@ use crate::render::scene::Look;
 mod binds;
 mod change;
 mod clips;
+mod copies;
 mod game;
 pub(super) mod keyboard;
 mod night;
@@ -76,6 +77,7 @@ struct Now<'a> {
     titlebars: bool,
     game: &'a game_mode::Settings,
     clips: super::clips::Settings,
+    copies: &'a crate::copying::Settings,
     shell_keys: &'a [Shortcut],
     binds: &'a Binds,
     keymap: &'a Chosen,
@@ -96,6 +98,7 @@ fn keys() -> impl Iterator<Item = &'static Key> {
         .chain(reopen::KEYS.iter())
         .chain(game::KEYS.iter())
         .chain(clips::KEYS.iter())
+        .chain(copies::KEYS.iter())
         .chain(shell::KEYS.iter())
         .chain(binds::KEYS.iter())
         .chain(windows::KEYS.iter())
@@ -476,6 +479,7 @@ impl Desktop {
             Change::Titlebars(on) => return self.set_titlebars(on),
             Change::Game(tune) => return self.game.tune(tune),
             Change::Clips(tune) => return self.clips.tune(tune),
+            Change::Copies(tune) => return self.copying.tune(tune),
             Change::ShellKeys(all) => return self.shell_keys.set(all),
             Change::Binds(binds) => return self.keys.binds = binds,
             Change::KeyboardLayouts(layouts) => return self.choose_layouts(layouts),

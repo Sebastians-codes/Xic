@@ -1,0 +1,34 @@
+[package]
+name = "copies"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+build = "../scripts/app-version.rs"
+
+[dependencies]
+desk = { path = "../desk" }
+qxtui = { git = "https://github.com/Sebastians-codes/QxTuiRust", branch = "main" }
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = "line-tables-only"
+
+# to try it out: nearly as fast, and built in a fraction of the time
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

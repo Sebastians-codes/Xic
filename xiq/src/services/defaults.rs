@@ -82,6 +82,9 @@ pub struct Terminal {
     pub argv: Vec<String>,
     /// What comes before the command; empty for nothing.
     before: String,
+    /// What comes before the app id its window is to have, if it takes one: with a `=` at its
+    /// end in one word with it.
+    named: Option<String>,
 }
 
 /// One that can be chosen.
@@ -111,11 +114,27 @@ impl Terminal {
             "xfce4-terminal" | "mate-terminal" | "terminator" => "-x",
             _ => "-e",
         };
-        Self { argv: app.argv.clone(), before: app.runs_after.clone().unwrap_or_else(|| usual.into()) }
+        let names = match app.exec_name.as_str() {
+            "foot" | "footclient" => Some("--app-id="),
+            "alacritty" | "kitty" => Some("--class"),
+            _ => None,
+        };
+        let named = app.named_after.clone().or_else(|| names.map(String::from));
+        Self { argv: app.argv.clone(), before: app.runs_after.clone().unwrap_or_else(|| usual.into()), named }
     }
 
     fn named(program: &str) -> Self {
-        Self { argv: vec![program.into()], before: "-e".into() }
+        Self { argv: vec![program.into()], before: "-e".into(), named: None }
+    }
+
+    /// The same with windows of that app id, where it can.
+    pub fn called(mut self, id: &str) -> Self {
+        match self.named.as_deref() {
+            Some(before) if before.ends_with('=') => self.argv.push(format!("{before}{id}")),
+            Some(before) => self.argv.extend([before.into(), id.into()]),
+            None => {}
+        }
+        self
     }
 
     /// What starts `argv` in a window of it.
@@ -348,9 +367,14 @@ fn beside(command: &[String], folder: Option<&Path>) -> Vec<String> {
 }
 
 /// `xiq terminal`: this process becomes the terminal that was chosen, with
-/// `command` in it if there is one.
+/// `command` in it if there is one. `--app-id ID` before that is what its window
+/// is to be known by.
 pub fn open_terminal(command: &[String]) -> i32 {
     use std::os::unix::process::CommandExt;
+    let (id, command) = match command {
+        [option, id, rest @ ..] if option == "--app-id" => (Some(id), rest),
+        _ => (None, command),
+    };
     let Some(terminal) = Places::here().terminal(&desktop::scan()) else {
         eprintln!("xiq: no terminal is installed");
         return 1;
@@ -359,6 +383,10 @@ pub fn open_terminal(command: &[String]) -> i32 {
     // the desktop around a nested xic.
     let alone = |a: &String| if a.starts_with("--gtk-single-instance=") { "--gtk-single-instance=false".into() } else { a.clone() };
     let terminal = Terminal { argv: terminal.argv.iter().map(alone).collect(), ..terminal };
+    let terminal = match id {
+        Some(id) => terminal.called(id),
+        None => terminal,
+    };
     let here = std::env::current_exe().ok();
     let command = beside(command, here.as_deref().and_then(Path::parent));
     let argv = if command.is_empty() { terminal.argv.clone() } else { terminal.running(command) };

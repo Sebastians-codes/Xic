@@ -1,11 +1,12 @@
-//! What the drawings are put together from: points and marks added together.
+//! What the drawings of our programs are put together from: points and marks added together, the
+//! light a chosen row stands in, and words that stand free.
 
 use qxtui::Color;
 use qxtui::core::canvas::Canvas;
 use qxtui::render::drawing::{Mark, MarkKind, Marks, Measure, Points, Units};
 use qxtui::render::{Anchor, TextStyle, width};
 
-use super::glide::between;
+use crate::glide::between;
 
 #[derive(Default)]
 pub struct Sketch {
@@ -391,9 +392,35 @@ pub fn within(a: At, b: At, [left, right]: At) -> Option<[At; 2]> {
     Some([at(a[0].max(left)), at(b[0].min(right))])
 }
 
+/// The text in at most `columns`, with "…" where it was longer.
+pub fn cut(text: &str, columns: i32) -> String {
+    if width::of_text(text) <= columns {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    let mut wide = 0;
+    for ch in text.chars() {
+        let more = width::of_text(ch.encode_utf8(&mut [0; 4]));
+        if wide + more + 1 > columns {
+            break;
+        }
+        wide += more;
+        out.push(ch);
+    }
+    out + "…"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_that_is_too_long_says_so_in_the_room_it_has() {
+        assert_eq!(
+            (&*cut("abcd", 4), &*cut("abcde", 4), &*cut("日本語", 5)),
+            ("abcd", "abc…", "日本…")
+        );
+    }
 
     #[test]
     fn a_stroke_goes_on_from_the_one_that_ended_there() {

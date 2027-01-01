@@ -1,7 +1,9 @@
 //! A screenshot as a PNG file: its rows filtered so that they pack well
 //! (here), packed (`deflate`) and wrapped with their checksums. Pure; written
 //! from RFC 1951 and the PNG specification, made to be fast on what screens
-//! show. Reading PNGs is not here: nothing needs it.
+//! show. Reading PNGs is not here: what does that has a decoder of its own.
+
+#![forbid(unsafe_code)]
 
 mod deflate;
 

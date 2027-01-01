@@ -70,6 +70,7 @@ pub mod xdg_surface;
 pub mod xdg_toplevel;
 pub mod xdg_wm_base;
 pub mod xdg_wm_dialog_v1;
+pub mod xic_copies_v1;
 pub mod xic_pick_v1;
 pub mod xic_picker_v1;
 pub mod xic_press_drag_v1;
@@ -161,6 +162,7 @@ pub fn request(
         Iface::WlSeat => route!(wl_seat),
         Iface::XicShellV1 => route!(xic_shell_v1),
         Iface::XicPickerV1 => route!(xic_picker_v1),
+        Iface::XicCopiesV1 => route!(xic_copies_v1),
         Iface::XicPickV1 => route!(xic_pick_v1),
         Iface::XicPressDragV1 => route!(xic_press_drag_v1),
         Iface::ExtIdleNotifierV1 => route!(ext_idle_notifier_v1),

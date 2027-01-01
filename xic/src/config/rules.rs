@@ -1,6 +1,7 @@
 //! Window rules (SPEC.md, Window rules). `xic windows` shows each open
 //! window's app id and title, to write one by.
 
+use super::{COPIES_APP, SHOTS_APP};
 use crate::rules::{Rule, Set};
 
 const FLOAT: Set = Set {
@@ -21,6 +22,18 @@ const CORNER: Set = Set {
 const PICKER: Set = Set {
     reopen: Some(false),
     ..FLOAT
+};
+
+/// Comes for one copy and goes again.
+const COPIES: Set = Set {
+    size: Some((1100, 720)),
+    ..PICKER
+};
+
+/// Comes for one picture, and large: a screenshot is as large as a monitor.
+const SHOTS: Set = Set {
+    size: Some((1400, 900)),
+    ..PICKER
 };
 
 /// Not to be seen at all.
@@ -62,6 +75,8 @@ pub const RULES: &[Rule] = &[
     // so they open one, a clear pixel, until it has the focus. What is marked
     // in a terminal is often copied so: the others are not to move for it.
     app("io.github.bugaevc.wl-clipboard", UNSEEN),
+    app(COPIES_APP, COPIES),
+    app(SHOTS_APP, SHOTS),
     app("org.gnome.Calculator", FLOAT),
     app("org.kde.kcalc", FLOAT),
     // Games by their name alone: few say what they show. Proton's games are

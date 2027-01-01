@@ -6,9 +6,10 @@ use layout::{Action, Vertical};
 
 use super::Desktop;
 use super::picking::Purpose;
+use crate::config;
 use crate::input::bindings::{self, Command, Session, Spawn, Switch, key};
 use crate::input::keyboard;
-use crate::server::Order;
+use crate::server::{Order, app_hash};
 
 /// More keys than anyone holds; further binds are not remembered.
 const MOST_SWALLOWED: usize = 32;
@@ -113,6 +114,7 @@ impl Desktop {
             Command::Spawn(Spawn::Terminal) if self.options.demo > 0 => {
                 self.apply(Action::OpenWindow);
             }
+            Command::Spawn(Spawn::Copies) => self.toggle_copies(),
             Command::Spawn(spawn) => self.spawns.push(spawn),
             Command::ToggleOverlay => self.show_overlay(!self.overlay_shown()),
             Command::ToggleDirectScanout => self.toggle_direct_scanout(),
@@ -126,6 +128,16 @@ impl Desktop {
             Command::Shell(key) => self.shell_keys.press(key),
             Command::ShootMonitor => self.shoot_monitor(),
             Command::Session(ask) => self.asks.push(ask),
+        }
+    }
+
+    /// Shows what was copied, goes to it where it is open already, and closes
+    /// it where it has the focus.
+    fn toggle_copies(&mut self) {
+        match self.clients.of_app(app_hash(config::COPIES_APP)) {
+            Some(open) if self.layout.focus() == Some(open) => self.close_window(open),
+            Some(open) => self.go_to(open),
+            None => self.spawns.push(Spawn::Copies),
         }
     }
 

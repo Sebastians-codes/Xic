@@ -79,6 +79,7 @@ pub enum Change {
     Night(light::Tune),
     Game(game_mode::Tune),
     Clips(crate::desktop::clips::Tune),
+    Copies(crate::copying::Tune),
     /// The keys that are the shell's.
     ShellKeys(Vec<Shortcut>),
     /// What keys do instead of what they do as xic comes.

@@ -57,6 +57,7 @@ impl Desktop {
             titlebars: self.clients.bars.on,
             game: &self.game.set,
             clips: self.clips.set,
+            copies: &self.copying,
             shell_keys: self.shell_keys.all(),
             binds: &self.keys.binds,
             keymap: self.keymap(),

@@ -4,7 +4,8 @@ use super::*;
 use crate::backend::Event;
 use crate::desktop::Options;
 use crate::input::bindings::Spawn;
-use crate::server::Order;
+use crate::server::{About, ClientId, Order, WindowRef, Wish, app_hash};
+use crate::shell::XdgId;
 
 const CTRL: u32 = 0x04;
 const ALT: u32 = 0x08;
@@ -77,6 +78,48 @@ fn caught(key: &str, does: &'static str) -> Option<Caught> {
         does,
         outcome: Outcome::Fits,
     })
+}
+
+#[test]
+fn the_copies_open_once_and_go_again() {
+    let mut desktop = desktop("none");
+    assert!(!chord(&mut desktop, MOD, key::C));
+    assert_eq!(spawns(&mut desktop), [Spawn::Copies]);
+    let window = WindowRef {
+        client: ClientId::made(1),
+        xdg: XdgId::made(1),
+    };
+    let about = About {
+        app: app_hash(crate::config::COPIES_APP),
+        size: (400, 300),
+        ..About::default()
+    };
+    let wish = Wish::Mapped {
+        window,
+        fullscreen: false,
+        settle: false,
+        about,
+    };
+    desktop.wish(wish, Duration::ZERO);
+    let open = desktop.clients.window(window);
+    assert!(open.is_some() && desktop.layout().focus() == open);
+    // Left for another window, it is gone to and not opened again.
+    chord(&mut desktop, MOD, key::H);
+    assert_ne!(desktop.layout().focus(), open);
+    let closes = |desktop: &mut Desktop| {
+        send(desktop, Event::Modifiers(MOD), 0);
+        for pressed in [true, false] {
+            let code = key::C;
+            send(desktop, Event::Key { code, pressed }, 0);
+        }
+        let mut orders = Vec::new();
+        desktop.take_orders(&mut orders);
+        orders.contains(&Order::Close(window))
+    };
+    assert!(!closes(&mut desktop));
+    assert_eq!(desktop.layout().focus(), open);
+    assert!(closes(&mut desktop));
+    assert!(spawns(&mut desktop).is_empty());
 }
 
 #[test]

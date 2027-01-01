@@ -226,6 +226,16 @@ impl Shell {
         Some(removed)
     }
 
+    /// What its windows say they are of.
+    pub fn app_ids(&self) -> impl Iterator<Item = &str> {
+        self.all
+            .iter()
+            .filter_map(|(_, surface)| match &surface.kind {
+                Kind::Toplevel(t) => Some(&*t.app_id),
+                _ => None,
+            })
+    }
+
     pub fn get(&self, id: XdgId) -> Option<&XSurface> {
         self.all.get(id)
     }

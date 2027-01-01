@@ -1,4 +1,4 @@
-//! The build script of files and pulse. Puts the version of the sources into
+//! The build script of files, pulse, copies and shots. Puts the version of the sources into
 //! the binary: what `source-version.sh` says, which `install-built.sh`
 //! compares with.
 

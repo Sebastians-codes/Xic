@@ -1,9 +1,10 @@
 #!/bin/sh
 # Builds a program of this repo and installs it into ~/.local/bin; a fedup
 # hook runs it when its --check says there is something to do.
-#   install-built.sh NAME            build and install xic, xiq, files or pulse.
-#       xic is then given CAP_SYS_NICE (xic-cap.sh, sudo); files and pulse get
-#       their place in the launcher (NAME/assets). In one step, as installing
+#   install-built.sh NAME            build and install xic, xiq, files, pulse,
+#       copies or shots. xic is then given CAP_SYS_NICE (xic-cap.sh, sudo); the
+#       last four, which are programs for the terminal, get their place in the
+#       launcher (NAME/assets). In one step, as installing
 #       replaces the file and fedup asks every hook's condition before it runs any
 #   install-built.sh NAME --check    succeeds if there is nothing to do:
 #       the installed binary reports this source's version (and has what goes
@@ -11,16 +12,16 @@
 #       toolchain): then it is skipped, not failed. Nor is there anything to
 #       do for sources of xic and xiq the user went back from (xic-back.sh)
 # The xic and xiq in use until now are kept beside them, for xic-back.sh, and so
-# is a files or pulse that came there some other way (NAME.before).
+# is one of the others that came there some other way (NAME.before).
 # Nothing running is touched: the new ones start with the next login.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 PATH=$HOME/.cargo/bin:$PATH
 name=${1-}
 case $name in
-xic | xiq | files | pulse) ;;
+xic | xiq | files | pulse | copies | shots) ;;
 *)
-    echo "usage: install-built.sh xic|xiq|files|pulse [--check]" >&2
+    echo "usage: install-built.sh xic|xiq|files|pulse|copies|shots [--check]" >&2
     exit 2
     ;;
 esac
@@ -69,7 +70,8 @@ if [ "${2-}" = --check ]; then
     [ "$("$installed" --version 2>/dev/null)" = "$wanted" ] || exit 1
     case $name in
     xic) sh "$repo/scripts/xic-cap.sh" --check ;;
-    files | pulse) shown ;;
+    xiq) ;;
+    *) shown ;;
     esac
     exit
 fi
@@ -82,7 +84,8 @@ force=
 if [ -e "$installed" ] && ! grep -qs "^\"$name " "$HOME/.local/.crates.toml"; then
     force=--force
     case $name in
-    files | pulse)
+    xic | xiq) ;;
+    *)
         cp -pf "$installed" "$installed.before"
         echo "$name: what was there is kept as $installed.before"
         ;;
@@ -93,5 +96,6 @@ cd "$repo/$name"
 cargo install --path . --bin "$name" --root "$HOME/.local" --locked $force
 case $name in
 xic) sh "$repo/scripts/xic-cap.sh" ;;
-files | pulse) show ;;
+xiq) ;;
+*) show ;;
 esac

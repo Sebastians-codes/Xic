@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
+use desk::sketch::{At, Sketch};
 use qxtui::core::canvas::Canvas;
 use qxtui::core::theme::Theme;
 use qxtui::core::{Cx, Flags, Styled, View, Widget, WidgetId};
@@ -15,7 +16,6 @@ use qxtui::{Color, Point, Rect};
 
 use super::glide::{go, part};
 use super::ink::{heat, memory};
-use super::sketch::{At, Sketch};
 use super::{BEAT, BESIDE, Pulse, endless, vitals};
 use crate::body::{REST, Zone};
 use crate::heart::Heart;

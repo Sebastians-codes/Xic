@@ -72,8 +72,9 @@ pub struct Shared {
     /// which keeps the focus.
     pub menu: Option<(ClientId, u32)>,
     pub grabs: Grabs,
-    /// Who has the selections.
+    /// Who has the selections, and what of them is to be kept.
     pub boards: Boards,
+    pub(super) copying: crate::copying::Settings,
     /// Some surface may show something new since the last picture.
     pub changed: bool,
     /// A window there says something else of itself that decides whether, or as

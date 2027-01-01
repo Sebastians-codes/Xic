@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use desk::sketch::{At, Sketch, within};
 use qxtui::Color;
 use qxtui::core::canvas::Canvas;
 use qxtui::core::theme::Theme;
@@ -15,7 +16,6 @@ use super::glide::between;
 use super::head::MARGIN;
 use super::ink::{self, flows, warmth};
 use super::play;
-use super::sketch::{At, Sketch, within};
 use crate::body::{LOOK, Signs};
 use crate::read::vitals::{Battery, Charge};
 use crate::words::{bytes, pace};

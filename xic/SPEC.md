@@ -136,8 +136,9 @@ the M2 layout spec and the default `config.rs`.
   `config/rules.rs`, and says which are games. pulse finds the monitor it is on
   by it, and has the accent that one has.
 - Shipped: picture-in-picture floats in the bottom right corner without focus;
-  file pickers and calculators float. So does the window `wl-copy` opens for a
-  moment to have the focus: no other moves as something is copied.
+  file pickers, calculators, what was copied (`xic.copies`) and a picture that is
+  drawn on (`xic.shots`) float. So does the window `wl-copy` opens for a moment to have the focus: no other moves as
+  something is copied.
 
 ## Games
 
@@ -526,6 +527,7 @@ they are changed; tests hold both against what the keys do.
 | Mod+BackSpace | `xiq launcher toggle` |
 | Mod alone (`super-launcher`, on as shipped) | the same, once it is let go of within half a second with nothing else pressed |
 | Mod+Shift+Escape | `xiq terminal pulse`: pulse in the terminal chosen in xiq's settings |
+| Mod+C | what was copied (`copies`), in that terminal; again closes it, or goes to it where another window has the focus |
 | Mod+W / Mod+Shift+W | `xiq wallpaper next` / `picker` |
 | Mod+Space | next keyboard layout |
 | Alt+Tab / Alt+Shift+Tab | to the window used last; with Alt held, further along all windows of every workspace and monitor, most recently used first / back |
@@ -672,9 +674,42 @@ they are changed; tests hold both against what the keys do.
 - Shift+Print takes the focused monitor at once, with a short soft flash.
 - The picture goes on the clipboard as `image/png`, where it stays until
   something else is copied, and into `~/Pictures/Screenshots`.
+- A notification says so, and its Edit button opens the picture in `shots`, a
+  floating window to cut it, point at things in it and blur what is nobody's
+  business. What comes of it is copied (Enter) or saved beside it (Ctrl+S); the
+  picture itself stays as it is.
 - Clients get neither keys nor pointer meanwhile, and what they had held down
   is released first. Never while locked; locking, a monitor coming or going, or
   losing the keyboard ends the picking.
+
+## Copies
+
+- What is copied is kept, the newest first: texts, files and pictures, up to
+  500 of them and 160 MiB, the oldest going first. One over 48 MiB is not kept.
+  They are in memory alone, and gone as the session ends.
+- What its program marks as a secret (`x-kde-passwordManagerHint`), as password
+  managers do, is never read, nor is what is only selected (the primary
+  selection).
+- The same thing copied again is one copy, which comes first again.
+- Once the program it was copied in closes, the newest copy can still be pasted:
+  xic offers it then. Where a program empties the clipboard, as some do to have
+  a password gone, it stays empty.
+- What is kept is the user's to say (xiq's Clipboard page, or `xic set`), and
+  goes at once for what is kept already:
+  - `copies` off keeps nothing, and forgets all there was.
+  - `copies-last` is how long: 10 minutes, an hour, 8 hours, a day, or until the
+    session ends, as from the start. After that a copy is gone, from the
+    clipboard too if it is still there. Using it again starts its time anew.
+  - `copies-most` is how many, 10 to 500.
+  - `copies-except` names programs of which no copy is ever kept, by app id or
+    the last part of one. What is copied in them is marked as a secret before
+    the keeper hears of it. Of X11's programs, that is the one in use.
+- `copies` shows them (Mod+C) in a floating window: typed words find, Enter
+  copies one again, Ctrl+E opens a picture in `shots`, Delete forgets one,
+  Shift+Delete all.
+- Programs cannot get at them: only `copies` and `shots` beside the installed
+  xic are answered, and no other client is offered the protocol that reads the
+  clipboard without having the focus.
 
 ## Outputs (this laptop)
 
@@ -787,7 +822,7 @@ they are changed; tests hold both against what the keys do.
 - `accents` has three colours for each monitor: the accent in use there, and
   two that go with it, as the bar shows them. Where the user wants fewer, the
   first is said again in their place. xiq sends them, xic draws nothing in them, and programs read
-  them on the control socket, as pulse and files do.
+  them on the control socket, as the terminal programs do.
 - `client-ring` gives clients' rings one colour of their own, for a border as
   faint as a line of the text's colour: the focus ring's colours also mark the
   chosen card, workspace and tile, which stay clear to see.

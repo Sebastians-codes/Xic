@@ -21,6 +21,8 @@ pub const USAGE: &str =
                                       screen (xic starts this itself)
        xic shot ...                   save a screenshot and put it on the
                                       clipboard (xic starts this itself)
+       xic copies                     remember what is copied, for the program
+                                      copies to show (xic starts this itself)
        xic clip ...                   keep a game's last seconds, to be saved
                                       (xic starts this itself)
        xic record ...                 record a screen, a window or an area until
@@ -63,6 +65,8 @@ pub enum Command {
     Portal,
     /// Save the screenshot on standard input, and offer it to paste.
     Shot(Cut),
+    /// Remember what is copied, beside a running xic.
+    Copies,
     /// Keep a game's last seconds.
     Clip(Wanted),
     /// Record until the input is closed.
@@ -93,6 +97,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
             },
             "--version" if demo == 0 && !chosen => return alone_as(args, Command::Version),
             "portal" if demo == 0 && !chosen => return alone_as(args, Command::Portal),
+            "copies" if demo == 0 && !chosen => return alone_as(args, Command::Copies),
             "shot" if demo == 0 && !chosen => {
                 let args: Vec<_> = args.collect();
                 return Cut::parse(&args).map(Command::Shot);

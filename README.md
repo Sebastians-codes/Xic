@@ -1,6 +1,6 @@
 # xic and xiq
 
-A Wayland desktop in four programs, written in Rust.
+A Wayland desktop in six programs, written in Rust.
 
 - **xic** is the compositor: windows in columns on a strip that scrolls
   sideways, ten fixed workspaces, rounded corners and blur. It is built with
@@ -11,8 +11,11 @@ A Wayland desktop in four programs, written in Rust.
 - **pulse** is the resource manager: the machine as a heartbeat, the frames of
   the games that run, and the last day to look back at.
 - **files** is the file manager.
+- **copies** has what you copied, texts and pictures, to copy it again.
+- **shots** is for a screenshot: cut it, point at something, blur what is
+  nobody's business.
 
-pulse and files are programs for the terminal, and start in the one you choose.
+The last four are programs for the terminal, and start in the one you choose.
 
 > **Early days for anyone but its author.** The keyboard starts as US and
 > Swedish with Caps Lock as Escape (Settings, Keyboard has the others),
@@ -107,6 +110,7 @@ If xic fails you are back where you started it. Logs are in
 | Super+Space | next keyboard layout |
 | Print, Super+Shift+R | screenshot, record |
 | Super+Ctrl+L, Super+Escape | lock, power menu |
+| Super+C | copies, what you copied |
 | Super+Shift+Escape | pulse, the resource manager |
 | Ctrl+Alt+Backspace | leave xic at once |
 
@@ -118,9 +122,9 @@ The settings show all of them: press `?` there. They are also in
 | | |
 |---|---|
 | `xic/`, `xiq/` | the compositor and its shell, each built by itself, with its checks in `scripts/check.sh` |
-| `pulse/`, `files/` | the resource manager and the file manager, each built by itself, with its checks in `make check` |
+| `pulse/`, `files/`, `copies/`, `shots/` | the programs for the terminal, each built by itself, with its checks in `make check` |
 | `desk/` | what programs for the terminal ask the desktop: its colours, and which monitor they are on |
-| `install.sh` | installs and updates all four |
+| `install.sh` | installs and updates all six |
 | `scripts/` | what it is made of, the login session, the way back |
 | `session/`, `pam/` | the login screen's entry, systemd units, desktop portals, the lock screen's PAM service |
 

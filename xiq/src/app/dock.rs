@@ -757,7 +757,7 @@ impl AppState {
     pub(super) fn spawn_app(&mut self, app: &App, mut argv: Vec<String>) {
         {
             if app.terminal {
-                argv = crate::launcher::desktop::terminal(&self.dock_apps).running(argv);
+                argv = app.named(&crate::launcher::desktop::terminal(&self.dock_apps)).running(argv);
             }
             if self.backend.as_ref().is_some_and(|b| b.name() == "niri") {
                 let mut v = vec!["sh".into(), "-c".into(), format!("{} >/dev/null 2>&1 & exec \"$@\"", N::NIRI_LAUNCH_PREP), "sh".into()];

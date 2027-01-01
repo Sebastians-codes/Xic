@@ -1,7 +1,7 @@
 # desk: what our programs know of the desktop
 
 A crate that every program for the terminal that lives in xic's repository is built with, so that all
-have the same colours at the same moment. What two of them would ask the desktop belongs here; what
+have the same colours at the same moment and mark and move things alike. What two of them would ask the desktop belongs here; what
 only one does stays there.
 
 ## A new program
@@ -24,6 +24,11 @@ that is no way to tell them apart.
     accent  the accents xic tells of, on the monitor the program is on, and each change of them
     shade   the accents in a theme. Pure
     wear    the change from the accents that are seen to others, and the thread that looks
+    copies  what was copied, asked of `xic copies`: what can be asked and what is told. Only `copies`
+            and `shots` are answered
+    sketch  drawing by pixels where a cell can have them, by dots where not: curves as one line, light
+            under them, the line with light that marks what is chosen (`Shelf`). Pure
+    glide   how far something goes on its way in a frame, the same for all, so that nothing jumps. Pure
 
 ## Rules
 - Without xic, or with one that does not know a question, nothing is said and nothing is an error.

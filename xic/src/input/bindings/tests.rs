@@ -190,6 +190,7 @@ fn accepts_the_program_binds() {
     assert_eq!(spawn(key::BACKSPACE, LOGO), Some(Spawn::Launcher));
     assert_eq!(spawn(key::ESC, LOGO), Some(Spawn::PowerMenu));
     assert_eq!(spawn(key::ESC, SHIFT), Some(Spawn::Pulse));
+    assert_eq!(spawn(key::C, LOGO), Some(Spawn::Copies));
     assert_eq!(spawn(key::W, LOGO), Some(Spawn::Wallpaper));
     assert_eq!(spawn(key::W, SHIFT), Some(Spawn::WallpaperPicker));
     let lock = Held { ctrl: true, ..LOGO };

@@ -46,6 +46,7 @@ pub mod key {
     pub const ESC: u32 = 1;
     pub const W: u32 = 17;
     pub const V: u32 = 47;
+    pub const C: u32 = 46;
     pub const MUTE: u32 = 113;
     pub const VOLUME_DOWN: u32 = 114;
     pub const VOLUME_UP: u32 = 115;
@@ -158,6 +159,8 @@ pub enum Spawn {
     Terminal,
     Launcher,
     Pulse,
+    /// What was copied. Shown already, it goes again.
+    Copies,
     PowerMenu,
     Lock,
     Wallpaper,
@@ -207,6 +210,7 @@ fn launched(code: u32, shift: bool) -> Option<Spawn> {
         (key::BACKSPACE, false) => Spawn::Launcher,
         (key::ESC, false) => Spawn::PowerMenu,
         (key::ESC, true) => Spawn::Pulse,
+        (key::C, false) => Spawn::Copies,
         (key::W, false) => Spawn::Wallpaper,
         (key::W, true) => Spawn::WallpaperPicker,
         _ => return None,
@@ -296,6 +300,7 @@ pub fn while_locked(command: &Command) -> bool {
             Spawn::Terminal
                 | Spawn::Launcher
                 | Spawn::Pulse
+                | Spawn::Copies
                 | Spawn::PowerMenu
                 | Spawn::Wallpaper
                 | Spawn::WallpaperPicker

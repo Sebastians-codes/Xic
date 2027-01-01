@@ -589,6 +589,8 @@ pub enum Icon {
     MarkBehind,
     /// A heart that a beat goes through (pulse).
     Heart,
+    /// A board with a clip and some lines on it (what was copied).
+    Clipboard,
 }
 
 /// The four sides of a frame `t` thick, which do not lie over each other.
@@ -814,6 +816,14 @@ pub fn fill_icon(buf: &mut Buf, icon: Icon, x: f32, y: f32, s: f32, color: [u8; 
         Icon::Dock => {
             let mut v = frame(x, y + s * 0.08, s, s * 0.84, s * 0.1);
             v.push(rect_poly(x + s * 0.22, y + s * 0.6, s * 0.56, s * 0.16));
+            v
+        }
+        Icon::Clipboard => {
+            let (w, top) = (s * 0.8, y + s * 0.1);
+            let mut v = frame(x + s * 0.1, top, w, s * 0.9, s * 0.1);
+            v.push(rect_poly(x + s * 0.3, y, s * 0.4, s * 0.26));
+            v.push(rect_poly(x + s * 0.3, y + s * 0.43, s * 0.4, s * 0.09));
+            v.push(rect_poly(x + s * 0.3, y + s * 0.63, s * 0.28, s * 0.09));
             v
         }
         Icon::Backdrop => {

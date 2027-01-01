@@ -6,12 +6,13 @@ use super::{Keep, Privileged, SCREEN_CAPTURE, Way};
 pub const OURSELVES: &str = "/proc/self/exe";
 /// What this same program is called where programs are listed while it does
 /// one of these, by its first argument.
-pub const HELPERS: [(&str, &str); 5] = [
+pub const HELPERS: [(&str, &str); 6] = [
     ("portal", "xic-portal"),
     ("shot", "xic-shot"),
     ("clip", "xic-grec"),
     ("record", "xic-rec"),
     ("sound", "xic-sound"),
+    ("copies", "xic-copies"),
 ];
 
 /// Started with a session that has a D-Bus session bus of its own, for the day

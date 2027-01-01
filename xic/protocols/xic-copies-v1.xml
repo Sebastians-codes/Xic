@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="xic_copies_v1">
+  <copyright>
+    xic's own protocol, between xic and the program that keeps what was copied.
+    Not a standard.
+  </copyright>
+
+  <interface name="xic_copies_v1" version="1">
+    <description summary="what is to be kept of what is copied">
+      Offered only to programs xic starts itself. Says how the user has set
+      what is kept of what is copied. What is not to be kept because of the
+      program it was copied in is marked as a secret where it is offered, as
+      password managers mark theirs.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="nothing more is to be told"/>
+    </request>
+
+    <event name="rules">
+      <description summary="how much is kept, and for how long">
+        Sent once the object is made, and whenever it changes. It goes for what
+        is kept already too.
+      </description>
+      <arg name="most" type="uint" summary="so many at most; with 0 none is kept"/>
+      <arg name="seconds" type="uint" summary="none longer than this; 0 for as long as the session goes on"/>
+    </event>
+
+    <event name="left">
+      <description summary="the clipboard is empty, and nobody emptied it">
+        The program that had what is on the clipboard is gone, or its source is.
+        Sent before the clipboard is told to be empty. Without it a program
+        emptied the clipboard, as some do to have a password gone.
+      </description>
+    </event>
+  </interface>
+</protocol>

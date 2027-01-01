@@ -10,6 +10,7 @@ use crate::log::Level;
 
 impl EventLoop {
     pub(super) fn tell_shell(&mut self) {
+        self.server.follow_copying(self.desktop.copying());
         for key in self.desktop.take_shell_keys() {
             self.server.tell_key(&key.to_string());
         }

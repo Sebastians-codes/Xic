@@ -31,6 +31,10 @@ name = "pipewire"
 version = "0.1.0"
 
 [[package]]
+name = "png"
+version = "0.1.0"
+
+[[package]]
 name = "wire"
 version = "0.1.0"
 dependencies = [
@@ -47,5 +51,6 @@ dependencies = [
  "layout",
  "libc",
  "pipewire",
+ "png",
  "wire",
 ]

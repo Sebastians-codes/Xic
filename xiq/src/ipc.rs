@@ -129,6 +129,8 @@ usage: xiq                      run the bar
        xiq dock on|off|toggle   show / hide the dock
        xiq dock pin APP         pin / unpin an app (name or desktop id)
        xiq terminal             open the terminal chosen in the settings
+       xiq terminal --app-id ID COMMAND
+                                the same with a command, its window known as ID
        xiq pulse                go to pulse, or open it
        xiq window N             go to a window by its number in `xic windows`
        xiq status               current state as JSON";

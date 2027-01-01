@@ -40,6 +40,10 @@ pub struct App {
     pub unlisted: bool,
     /// A terminal's: what stands before a command it is to run, if it says.
     pub runs_after: Option<String>,
+    /// The same for the app id of its window.
+    pub named_after: Option<String>,
+    /// What its window goes by (`StartupWMClass`).
+    pub window: String,
 }
 
 impl App {
@@ -52,7 +56,14 @@ impl App {
 
     /// What starts it, one that needs a terminal in that one.
     pub fn started_in(self, terminal: &Terminal) -> Vec<String> {
-        if self.terminal { terminal.running(self.argv) } else { self.argv }
+        if self.terminal { self.named(terminal).running(self.argv) } else { self.argv }
+    }
+
+    /// The terminal it is to run in. One whose windows go by a whole app id has it there too: a
+    /// desktop may know by it what to do with them.
+    pub fn named(&self, terminal: &Terminal) -> Terminal {
+        let terminal = terminal.clone();
+        if self.window.contains('.') { terminal.called(&self.window) } else { terminal }
     }
 }
 
@@ -235,6 +246,8 @@ pub fn parse(id: &str, text: &str, desktops: &[String]) -> Option<App> {
         types: list_raw(&val("MimeType")),
         categories: list_raw(&val("Categories")),
         runs_after: ["X-TerminalArgExec", "TerminalArgExec"].iter().find_map(|k| get.get(*k).cloned()),
+        named_after: ["X-TerminalArgAppId", "TerminalArgAppId"].iter().find_map(|k| get.get(*k).cloned()).filter(|v| !v.is_empty()),
+        window: val("StartupWMClass"),
         actions,
         name,
     })

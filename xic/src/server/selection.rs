@@ -126,6 +126,10 @@ pub enum HostOrder {
 #[derive(Debug, Default)]
 pub struct Boards {
     owners: [Option<Owner>; 2],
+    /// Whether what they have is not to be kept, for the program it is from.
+    secret: [bool; 2],
+    /// The clipboard is empty since its program is gone: nobody emptied it.
+    left: bool,
     /// What was asked, until served.
     pub asked: Vec<Clipboard>,
     pub to_host: Vec<HostOrder>,
@@ -154,6 +158,7 @@ impl Boards {
     /// A client takes the selection, or gives it up.
     pub fn take(&mut self, board: Board, source: Option<Selection>, types: Option<Vec<String>>) {
         let replaced = self.set(board, source.map(Owner::Client));
+        self.left &= board != Board::Clipboard;
         self.asked.push(Clipboard::Changed { board, replaced });
         self.tell_host(HostOrder::Own { board, types });
     }
@@ -307,6 +312,7 @@ impl Server {
                 if s.client == client && source.is_none_or(|source| source == s.source));
             if gone {
                 self.shared.boards.take(board, None, None);
+                self.shared.boards.left |= board == Board::Clipboard;
             }
         }
     }
@@ -343,7 +349,11 @@ impl Server {
         while let Some(asked) = self.shared.boards.asked.pop() {
             match asked {
                 Clipboard::Changed { board, replaced } => {
+                    self.shared.boards.secret[board.index()] = self.is_excepted(board);
                     self.announce(board, replaced);
+                    if std::mem::take(&mut self.shared.boards.left) {
+                        self.each_keeper(|cx, object| cx.tell_copy_left(object));
+                    }
                     self.tell_tools(board);
                 }
                 Clipboard::Show(board) => {

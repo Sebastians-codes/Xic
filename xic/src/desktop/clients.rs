@@ -56,6 +56,12 @@ impl Clients {
         found.map(|w| w.1)
     }
 
+    /// The first window whose app id has this hash.
+    pub(super) fn of_app(&self, app: u64) -> Option<WindowId> {
+        let found = self.windows.iter().find(|w| w.2 == app);
+        found.map(|w| w.0)
+    }
+
     /// Every client window the layout has.
     pub(super) fn every(&self) -> Vec<WindowId> {
         self.windows.iter().map(|w| w.0).collect()

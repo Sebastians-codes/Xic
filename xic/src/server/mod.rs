@@ -172,6 +172,7 @@ impl Server {
                 keymap: None,
                 seat: Seat::default(),
                 boards: Boards::default(),
+                copying: Default::default(),
                 lock: Lock::default(),
                 layers: Layers::default(),
                 idle: Idle::default(),

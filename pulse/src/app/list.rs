@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use desk::sketch::{At, Shelf, Sketch, cut, within};
 use qxtui::core::canvas::Canvas;
 use qxtui::core::{Cx, Flags, Styled, View, Widget, WidgetId};
 use qxtui::render::drawing::{Camera, Units};
@@ -20,7 +21,6 @@ use super::glide::{Light, between, go, part, quick};
 use super::head::MARGIN;
 use super::ink::{self, heat};
 use super::offer::On;
-use super::sketch::{At, Shelf, Sketch, within};
 use crate::body::{self, LOOK, Load, MOST, Order, REST, TREND};
 use crate::words::bytes;
 
@@ -853,21 +853,6 @@ impl Widget<Pulse> for ListView {
 /// and goes slowly.
 fn jumped(since: f64) -> f32 {
     between(since as f32, 0.0, 0.25) * (1.0 - (since / JUMP) as f32).clamp(0.0, 1.0)
-}
-
-/// The text in at most `columns`, with "…" where it was longer.
-pub fn cut(text: &str, columns: i32) -> String {
-    if width::of_text(text) <= columns {
-        return text.to_owned();
-    }
-    let mut out = String::new();
-    for ch in text.chars() {
-        if width::of_text(&out) + 2 > columns {
-            break;
-        }
-        out.push(ch);
-    }
-    out + "…"
 }
 
 #[cfg(test)]

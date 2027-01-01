@@ -12,6 +12,7 @@ mod keys;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use desk::sketch::{At, Shelf, Sketch, cut};
 use qxtui::core::canvas::Canvas;
 use qxtui::core::{Cx, Flags, Styled, View, Widget, WidgetId};
 use qxtui::render::drawing::{Camera, Units};
@@ -23,10 +24,9 @@ use super::Pulse;
 use super::curve::{self, Ink};
 use super::glide::{Light, between, go, part, quick};
 use super::head::MARGIN;
-use super::list::{clear, cut};
+use super::list::clear;
 use super::offer::On;
 use super::pages::takers;
-use super::sketch::{At, Shelf, Sketch};
 use super::strip::StripEvent;
 use super::vivid::{SPAN, Who};
 

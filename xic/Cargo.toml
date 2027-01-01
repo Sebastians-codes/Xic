@@ -1,5 +1,5 @@
 [workspace]
-members = ["wire", "layout", "dbus", "pipewire", "clip"]
+members = ["wire", "layout", "dbus", "pipewire", "clip", "png"]
 resolver = "3"
 
 [workspace.package]
@@ -26,6 +26,7 @@ dbus = { path = "dbus" }
 layout = { path = "layout" }
 libc = "0.2"
 pipewire = { path = "pipewire" }
+png = { path = "png" }
 wire = { path = "wire" }
 
 # A compositor must hit frame deadlines even in `cargo run`: our code is

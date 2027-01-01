@@ -1,8 +1,9 @@
 //! The night light's settings.
 
 use super::{Change, Key, on_off, switch};
+use crate::desktop::Desktop;
 use crate::night::hours::Hours;
-use crate::night::{NEUTRAL, Tune, WARMEST};
+use crate::night::{NEUTRAL, Night, Tune, WARMEST};
 
 const MOST_CONNECTORS: usize = 16;
 const LONGEST_CONNECTOR: usize = 32;
@@ -64,6 +65,13 @@ const FULLSCREEN: Key = Key {
     read: |v| switch(v).map(Tune::Fullscreen).map(Change::Night),
     show: |now| on_off(now.night.fullscreen),
 };
+
+impl Desktop {
+    /// The night light, as the settings have it.
+    pub fn night(&self) -> &Night {
+        &self.night
+    }
+}
 
 /// One not plugged in is as good: it may be later.
 fn connectors(value: &str) -> Option<Vec<String>> {

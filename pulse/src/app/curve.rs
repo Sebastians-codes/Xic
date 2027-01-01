@@ -1,9 +1,9 @@
 //! A value over time as a curve with light under it, as the graph of the rate has it.
 
+use desk::sketch::{At, Sketch, grain};
 use qxtui::Color;
 
 use super::past::{BEND, FILL, bend, slopes};
-use super::sketch::{At, Sketch, grain};
 
 /// Units across from one value to the next, at least.
 const FINE: f32 = 1.2;

@@ -260,6 +260,9 @@ pub enum Act {
     DefaultOpen(u8),
     /// It is to be the one numbered `b`.
     DefaultTake(u8, u8),
+    // ---- the Clipboard page (kind byte 155) ----
+    /// Nothing is kept of what is copied in the `k`th program, or again.
+    CopiesFrom(u8),
     // ---- Input page (kind byte 60; `a` = control, `b` = value) ----
     /// Input / cursor control `a` with value `b`.
     Input(u8, u8),
@@ -403,6 +406,7 @@ impl Act {
             Act::AsRefresh => (57, 0, 0),
             Act::DefaultOpen(k) => (152, k, 0),
             Act::DefaultTake(k, n) => (153, k, n),
+            Act::CopiesFrom(k) => (155, k, 0),
             Act::Input(a, b) => (60, a, b),
         }
     }
@@ -544,6 +548,7 @@ impl Act {
             151 => Act::KeyPick(a),
             152 => Act::DefaultOpen(a),
             153 => Act::DefaultTake(a, b),
+            155 => Act::CopiesFrom(a),
             _ => return None,
         })
     }

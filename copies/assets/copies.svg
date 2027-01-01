@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- copies' icon: sheets one behind the other, the newest in front. VeryVague's colours, on
+       the plate pulse's and files' icons have too. -->
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c2c35"/><stop offset="1" stop-color="#1d1d23"/>
+    </linearGradient>
+    <linearGradient id="sheet" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fbe9cd"/><stop offset="1" stop-color="#d9b98f"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#plate)"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" fill="none" stroke="#4a4a58"/>
+  <rect x="27" y="11" width="24" height="30" rx="4" fill="#9fb0e0" opacity="0.5"/>
+  <rect x="20.5" y="16" width="24" height="30" rx="4" fill="#1d1d23"/>
+  <rect x="21.5" y="17" width="23" height="29" rx="3.5" fill="#c98795" opacity="0.8"/>
+  <rect x="13" y="21.5" width="26" height="32" rx="4.5" fill="#1d1d23"/>
+  <rect x="14" y="22.5" width="24" height="30" rx="4" fill="url(#sheet)"/>
+  <g stroke="#6b5340" stroke-width="2.4" stroke-linecap="round">
+    <path d="M19 30 H33"/><path d="M19 36 H30" opacity="0.75"/><path d="M19 42 H32" opacity="0.55"/>
+  </g>
+</svg>

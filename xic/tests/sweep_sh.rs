@@ -225,7 +225,7 @@ fn trims_only_its_own_incremental_caches_first_then_its_dev_build() {
     assert!(other.join("debug/incremental").exists(), "{said}");
 }
 
-const OTHERS: [&str; 3] = ["xiq", "files", "pulse"];
+const OTHERS: [&str; 5] = ["xiq", "files", "pulse", "copies", "shots"];
 
 #[test]
 fn sweeps_the_other_programs_directories_by_the_same_rules() {

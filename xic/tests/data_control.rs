@@ -7,7 +7,9 @@ use std::io::{Read, Write};
 use client::{Seen, TestClient, screen};
 use wire::proto::ext_data_control_device_v1::{self as device, error as device_error};
 use wire::proto::ext_data_control_source_v1::{self as source, error as source_error};
-use wire::proto::{Iface, ext_data_control_manager_v1 as manager, wl_data_offer};
+use wire::proto::{
+    Iface, ext_data_control_manager_v1 as manager, wl_data_device, wl_data_offer, xdg_toplevel,
+};
 use xic::event_loop::{EventLoop, Input};
 use xic::server::Board;
 
@@ -196,5 +198,43 @@ fn a_tool_hears_of_nothing_while_locked_and_catches_up_on_unlock() {
     for c in [&mut before.c, &mut during.c] {
         c.roundtrip(&mut server);
         assert!(selected(c).is_some(), "{:?}", c.seen);
+    }
+}
+
+/// Whether the tools are told that the last of what they heard is a secret.
+fn is_secret(c: &TestClient) -> bool {
+    let offer = selected(c).expect("a selection");
+    let kind = xic::config::SECRET_KIND.to_owned();
+    c.seen.contains(&Seen::Offered { offer, kind })
+}
+
+#[test]
+fn what_a_program_copies_that_nothing_is_to_be_kept_of_is_marked_for_tools_alone() {
+    let mut server = screen();
+    let mut app = TestClient::connect(&mut server);
+    app.get_registry();
+    app.roundtrip(&mut server);
+    let shell = app.shell();
+    let [manager, device] = app.clipboard(shell);
+    app.keyboard(shell);
+    let window = app.open_window(&mut server, shell);
+    let toplevel = window.toplevel;
+    app.send(|out| xdg_toplevel::req::set_app_id(out, toplevel, "com.example.Vault"));
+    app.roundtrip(&mut server);
+    let mut tool = tool(&mut server);
+    let mut copies = |server: &mut EventLoop, tool: &mut Tool| {
+        let source = app.source(manager, &["text/plain"]);
+        let serial = app.serial;
+        app.send(|out| wl_data_device::req::set_selection(out, device, Some(source), serial));
+        app.roundtrip(server);
+        tool.c.roundtrip(server);
+        assert!(!is_secret(&app), "the app's own affair");
+        is_secret(&tool.c)
+    };
+    assert!(!copies(&mut server, &mut tool));
+    for (programs, secret) in [("vault,other", true), ("Example", false), ("none", false)] {
+        let (key, value) = ("copies-except".to_owned(), programs.to_owned());
+        server.input(Input::Set { key, value });
+        assert_eq!(copies(&mut server, &mut tool), secret, "{programs}");
     }
 }

@@ -31,10 +31,10 @@ pub fn checkout(name: &str) -> Scratch {
     }
     write(&root.join("xic/src/main.rs"), "one");
     write(&root.join("xic/protocols/a.xml"), "one");
-    for name in ["xiq", "files", "pulse"] {
+    for name in ["xiq", "files", "pulse", "copies", "shots"] {
         write(&root.join(name).join("src/main.rs"), "one");
     }
-    for name in ["files", "pulse"] {
+    for name in ["files", "pulse", "copies", "shots"] {
         for file in [format!("{name}.desktop"), format!("{name}.svg")] {
             let file = Path::new(name).join("assets").join(file);
             let text = fs::read_to_string(repo().join(&file)).unwrap();

@@ -74,6 +74,8 @@ pub enum Data {
     /// types it offers.
     ControlDevice(bool),
     ControlSource(Option<Board>, Vec<String>),
+    /// A `xic_copies_v1`.
+    CopyRules,
     /// An offer made to this client.
     Offer(Board, Origin),
     /// A `zwp_linux_buffer_params_v1` and the planes it has.

@@ -155,6 +155,7 @@ pub struct Desktop {
     /// What may be shown straight from a client's buffer.
     direct: direct::Direct,
     night: Night,
+    copying: crate::copying::Settings,
     game: Game,
     clips: clips::Clips,
     shell_keys: shell_keys::ShellKeys,
@@ -235,6 +236,7 @@ impl Desktop {
             server_moves: false,
             direct: Default::default(),
             night: Night::default(),
+            copying: Default::default(),
             game: Game::default(),
             clips: Default::default(),
             shell_keys: Default::default(),
@@ -416,11 +418,6 @@ impl Desktop {
     pub fn covers_top(&self, connector: &str) -> bool {
         let monitor = self.monitors.named(connector);
         monitor.is_some_and(|m| scene::covers_top(&self.layout, m.name()))
-    }
-
-    /// The night light, as the settings have it.
-    pub fn night(&self) -> &Night {
-        &self.night
     }
 
     /// How much of the layer surfaces of the monitor of this connector its

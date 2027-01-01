@@ -11,6 +11,7 @@ use xic::args::{self, Command};
 use xic::backend::clip;
 use xic::backend::clock::Clock;
 use xic::backend::control::client::{self, Named};
+use xic::backend::copies;
 use xic::backend::desktop_entries;
 use xic::backend::drm::vt;
 use xic::backend::gpu_choice;
@@ -60,6 +61,7 @@ fn main() -> ExitCode {
         Command::Tty { probe } => tty(probe),
         Command::Portal => screencast::run(),
         Command::Shot(cut) => shot::run(&cut),
+        Command::Copies => copies::run(),
         Command::Clip(wanted) => clip::run(&wanted),
         Command::Record(wanted) => clip::record::run(&wanted),
         Command::Sound(wanted) => clip::alone::run(wanted),

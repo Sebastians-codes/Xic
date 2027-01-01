@@ -358,6 +358,10 @@ which is read as the panel opens and let go of as it closes. xic makes the
 keymap and says so itself if none comes of it. In a nested xic the page says
 that it changes nothing: the keys are then the host's.
 
+The Clipboard page (`settings/copies.rs`) has xic's `copies…` settings. The
+programs no copy is kept from are switches, one for each that is left out and
+each that has a window as the page opens, so nobody has to know an app id.
+
 The Default apps page (`settings/defaults.rs`) is for every compositor and has
 nothing of xiq's own: `services/defaults.rs` reads and writes `mimeapps.list` and
 `xdg-terminals.list` in the user's config folder, where `xdg-open`, GTK and
@@ -365,7 +369,9 @@ nothing of xiq's own: `services/defaults.rs` reads and writes `mimeapps.list` an
 starts a terminal asks there (`Places::terminal`): the launcher, the dock, a key
 of the user's, the updates pill and `xiq terminal`, which is what xic's terminal
 key runs; `xiq terminal pulse` starts that in it, the one beside xiq if there is
-one there. With none chosen it is `$TERMINAL`, then hyq, ghostty, foot, then any
+one there. `--app-id ID` before the command is handed to the terminal in the way its
+entry says (`X-TerminalArgAppId`), and so is a `StartupWMClass` with a dot in it: by
+that xic has the window of `copies` float. With none chosen it is `$TERMINAL`, then hyq, ghostty, foot, then any
 that says it is one. What xiq starts gets it as `$TERMINAL`.
 `xic/scripts/defaults.sh` goes through it nested, by real presses.
 

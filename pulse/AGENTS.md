@@ -27,9 +27,9 @@ then with no games and the accent of its theme.
     words   how sizes, times and days are said. Pure
     tell    what the recorder says to others: warnings to the desktop, and its beat to xiq's bar.
             `Bell` decides what is worth a warning, and is pure
-    ../desk a crate shared with files: one question to xic's control socket (`xic`), which window and
-            so which monitor pulse is on (`home`), and the desktop's accents, followed and glided to
-            (`Wearer`), unless one was given with --accent
+    ../desk a crate shared with files, copies and shots: one question to xic's control socket (`xic`),
+            which window and so which monitor pulse is on (`home`), the desktop's accents, followed
+            and glided to (`Wearer`), unless one was given with --accent, and what draws (`Sketch`)
     game    when each frame of each game was shown, as `xic frames` says it, in; how it runs out. Pure
             but for the asking
     about   what there is to know of one program beside its figures: who started it, with what,
@@ -43,7 +43,7 @@ then with no games and the accent of its theme.
     session each time a game was played, kept in `games`, which outlives the record
     slow    holding a program back, by a scope of systemd with a limit
     app     the only part that draws or knows QxTui. In it:
-            glide   what is seen of each figure on its way to what it is
+            glide   what is seen of each figure on its way to what it is, by the steps of `desk::glide`
             find    the line in the list's head one types into
             errand  the thread for all that takes longer than a frame
             deeds   ending, pausing, holding back, going to a window

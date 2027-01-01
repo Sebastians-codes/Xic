@@ -105,6 +105,11 @@ fn timing(iface: Iface, object: u32, opcode: u16, args: &mut Args<'_, '_>) -> Op
                 xdg_activation_token_v1::Event::parse(opcode, args).unwrap();
             Some(Seen::Token(token.to_owned()))
         }
+        // Only what keeps the copies goes by it (`tests/copies_binary.rs`).
+        Iface::XicCopiesV1 => {
+            wire::proto::xic_copies_v1::Event::parse(opcode, args).unwrap();
+            None
+        }
         other => panic!("event from {}", other.name()),
     }
 }

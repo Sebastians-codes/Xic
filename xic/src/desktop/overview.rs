@@ -57,7 +57,7 @@ impl Desktop {
             // keyboard, or a place on the strip.
             Some(Command::Switch(_) | Command::Spawn(Spawn::Terminal | Spawn::Pulse))
             | Some(Command::Spawn(Spawn::Launcher | Spawn::PowerMenu))
-            | Some(Command::Spawn(Spawn::WallpaperPicker)) => {
+            | Some(Command::Spawn(Spawn::WallpaperPicker | Spawn::Copies)) => {
                 self.apply(Action::Overview(false));
                 return false;
             }

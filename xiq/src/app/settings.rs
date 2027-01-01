@@ -26,6 +26,7 @@ mod act;
 pub(super) mod arrange;
 pub(super) mod autostart;
 mod bar;
+pub(super) mod copies;
 pub(super) mod defaults;
 mod dock;
 pub(super) mod effects;
@@ -125,11 +126,12 @@ const PAGE_SCREENS: u8 = 16;
 const PAGE_KEYBOARD: u8 = 17;
 const PAGE_SHORTCUTS: u8 = 18;
 const PAGE_DEFAULTS: u8 = 19;
+const PAGE_COPIES: u8 = 20;
 /// What is found, in a page's place.
 const PAGE_FOUND: u8 = u8::MAX;
 
 /// The sidebar's order.
-const ORDER: [u8; 20] = [
+const ORDER: [u8; 21] = [
     PAGE_THEME,
     PAGE_BAR,
     PAGE_DOCK,
@@ -139,6 +141,7 @@ const ORDER: [u8; 20] = [
     PAGE_NIGHT,
     PAGE_LOCK,
     PAGE_DEFAULTS,
+    PAGE_COPIES,
     PAGE_WINDOWS,
     PAGE_LOOKS,
     PAGE_GAMES,
@@ -184,6 +187,7 @@ const PAGES: [Sheet; ORDER.len()] = {
         Sheet { mods: keyboard::PAGE, ..xic(Icon::Keys, "Keyboard", "language layout input keys") },
         Sheet { mods: shortcuts::PAGE, ..xic(Icon::Bolt, "Shortcuts", "keybinds keybindings keys help hotkeys") },
         sheet("Apps", Icon::Check, "Default apps", defaults::PAGE, "applications programs open with handler"),
+        Sheet { on: Some("xic"), ..sheet("Apps", Icon::Clipboard, "Clipboard", copies::PAGE, "copies copied history paste") },
     ]
 };
 
@@ -240,6 +244,8 @@ pub struct View {
     pub keyboard: keyboard::State,
     /// The Default apps page's.
     pub defaults: defaults::State,
+    /// The Clipboard page's.
+    pub copies: copies::State,
     /// The soundboard's keys, each with what it plays.
     pub sounds: Vec<shortcuts::Sound>,
     /// What the user has keys start, and what is being changed on the
@@ -556,6 +562,7 @@ impl AppState {
             walls: self.settings_walls.clone(),
             keyboard: self.settings_keyboard.clone(),
             defaults: self.settings_defaults.clone(),
+            copies: self.settings_copies.clone(),
             sounds: self.xsboard.keyed(),
             commands: self.commands.all.clone(),
             shortcuts: self.settings_shortcuts.clone(),
@@ -637,6 +644,8 @@ impl AppState {
             walls::refresh(self);
         } else if p == PAGE_DEFAULTS {
             defaults::refresh(self);
+        } else if p == PAGE_COPIES {
+            copies::refresh(self);
         } else if p == PAGE_AUTOSTART {
             autostart::refresh(self);
         } else if p == PAGE_INPUT {
@@ -706,6 +715,7 @@ impl AppState {
         self.settings_screens = Default::default();
         self.settings_walls = Default::default();
         self.settings_keyboard = Default::default();
+        self.settings_copies = Default::default();
         self.settings_defaults = Default::default();
         (self.settings_drag, self.settings_carry) = (None, None);
         if let Some(i) = self.settings.take() {

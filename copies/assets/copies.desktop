@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=copies
+GenericName=Clipboard History
+Comment=What you copied, to copy it again
+Exec=@BIN@
+Icon=copies
+Terminal=true
+Categories=Utility;
+Keywords=clipboard;copy;paste;history;
+StartupNotify=false
+StartupWMClass=xic.copies

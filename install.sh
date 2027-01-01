@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installs xic, xiq, files and pulse for the user who runs it, or brings them
-# up to date:
+# Installs xic, xiq and their programs (files, pulse, copies, shots) for the
+# user who runs it, or brings them up to date:
 #   sh install.sh                    on Arch, or what is made from it
 #   sh install.sh --terminal NAME    with a terminal too: ghostty, foot or hyq
 #   sh install.sh --no-packages      without looking at what else is installed
@@ -182,7 +182,7 @@ case $repo in
 esac
 
 # After all a login needs, so that none of it waits for them.
-for name in files pulse; do
+for name in files pulse copies shots; do
     if sh "$repo/scripts/install-built.sh" "$name" --check; then
         echo "$name: up to date"
     else

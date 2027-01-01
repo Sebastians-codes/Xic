@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use desk::sketch::{At, Sketch, Words};
 use qxtui::core::canvas::Canvas;
 use qxtui::core::theme::Theme;
 use qxtui::core::{Cx, Flags, Styled, View, Widget, WidgetId};
@@ -20,7 +21,6 @@ use super::list::DOUBLE;
 use super::offer::On;
 use super::page::away;
 use super::ridges::{LINES, Ridges, height};
-use super::sketch::{At, Sketch, Words};
 use super::{BEAT, Pulse, endless};
 use crate::body::{Load, MOST, REST};
 use crate::diagnosis::Kind;

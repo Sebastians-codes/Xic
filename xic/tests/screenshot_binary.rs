@@ -39,12 +39,22 @@ fn save(server: &mut EventLoop, home: &Path) -> Child {
     // Its own notifier, which must not reach the user's session.
     let bin = home.join("bin");
     fs::create_dir_all(&bin).unwrap();
-    let script = "#!/bin/sh\nprintf '%s\\n' \"$@\" >\"$HOME/told.part\"\nmv \"$HOME/told.part\" \"$HOME/told\"\n";
-    let notifier = bin.join("notify-send");
-    fs::write(&notifier, script).unwrap();
-    let mut mode = fs::metadata(&notifier).unwrap().permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
-    fs::set_permissions(&notifier, mode).unwrap();
+    // It answers as if the button named in `$HOME/clicked` was, if there is one.
+    let keep = |name: &str| {
+        format!(
+            "printf '%s\\n' \"$@\" >\"$HOME/{name}.part\"\nmv \"$HOME/{name}.part\" \"$HOME/{name}\"\n"
+        )
+    };
+    // (It looks before it tells, as the button of the next may be named then.)
+    let looks = "clicked=$(cat \"$HOME/clicked\" 2>/dev/null) || true\n";
+    let notifier = looks.to_owned() + &keep("told") + "echo \"$clicked\"\n";
+    for (name, does) in [("notify-send", notifier), ("xiq", keep("opened"))] {
+        let program = bin.join(name);
+        fs::write(&program, format!("#!/bin/sh\n{does}")).unwrap();
+        let mut mode = fs::metadata(&program).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
+        fs::set_permissions(&program, mode).unwrap();
+    }
     let path = std::env::var("PATH").unwrap();
     let argv = [
         env!("CARGO_BIN_EXE_xic"),
@@ -60,6 +70,7 @@ fn save(server: &mut EventLoop, home: &Path) -> Child {
         command.stdin(Stdio::from(File::open(&pixels).unwrap()));
         command.env("HOME", home).env_remove("XDG_PICTURES_DIR");
         command.env("PATH", format!("{}:{path}", bin.display()));
+        command.env("XIC_XIQ", bin.join("xiq"));
     })
     .unwrap();
     server.connect_trusted(socket).unwrap();
@@ -108,18 +119,29 @@ fn a_screenshot_is_saved_told_of_and_pasted_until_something_else_is_copied() {
     until(&mut server, "nobody told", |_| home.join("told").exists());
     let told = fs::read_to_string(home.join("told")).unwrap();
     let told: Vec<_> = told.lines().collect();
-    let [_, file, "Screenshot copied", _] = told[..] else {
+    let ["--action=edit=Edit", "-i", file, "Screenshot copied", _] = told[..] else {
         panic!("{told:?}");
     };
     assert!(file.contains("/Pictures/Screenshots/xic-"), "{file}");
     assert!(fs::read(file).unwrap() == pasted);
     // It is there for as long as it can be pasted, and no longer.
     assert!(!child.has_ended());
+    assert!(!home.join("opened").exists());
     fs::remove_file(home.join("told")).unwrap();
+    fs::write(home.join("clicked"), "edit\n").unwrap();
     let second = save(&mut server, &home);
     until(&mut server, "still there", |_| child.has_ended());
     assert!(child.reap().unwrap().success());
     // Not while its notifier still writes here.
     until(&mut server, "nobody told", |_| home.join("told").exists());
+    // Its button opens that very picture.
+    until(&mut server, "not opened", |_| home.join("opened").exists());
+    let told = fs::read_to_string(home.join("told")).unwrap();
+    let opened = fs::read_to_string(home.join("opened")).unwrap();
+    let file = told.lines().last().unwrap();
+    assert_eq!(
+        opened,
+        format!("terminal\n--app-id\nxic.shots\nshots\n{file}\n")
+    );
     drop(second);
 }

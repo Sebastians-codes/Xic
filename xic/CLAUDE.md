@@ -612,6 +612,30 @@ A `gst-launch` consumer that shows one frame and stops is not xic's: the package
 queued its paused stream's first buffer with timestamp 0, which `pipewiresrc`
 takes as the stream's start.
 
+## Copies
+
+`xic copies` (`backend/copies/`) is a helper the session starts
+(`config::COPIES`), on a connection of its own that is offered
+`ext-data-control-v1`. Never offer that on the public socket: whoever has it
+reads all that is copied. `backend/board.rs` is what it shares with the
+screenshots' offer. What it keeps (`copies/store.rs`, pure) is asked for over
+`xic-<display>-copies.sock`, in the words of `copies/asker.rs`; `desk::copies`
+is the other end of them, so change both at once. Whoever asks is known by the
+file it runs, as the kernel says: `copies` or `shots` in xic's own folder, or one
+that `XIC_COPIES` names (paths with colons between), to try a build before it is
+installed.
+
+What is kept follows the user's settings (`copying.rs`, pure). The keeper hears
+them over `xic-copies-v1`, and also of a clipboard that is empty because its
+program is gone: that alone it fills again. What is copied in a program of
+`copies-except` is offered to the tools with `SECRET_KIND` beside it
+(`server/selection/control.rs`), so the keeper leaves it out as it does a
+password, and the apps that paste see nothing of it.
+
+Mod+C is not a mere program: `Desktop::toggle_copies` finds its window by the
+app id (`config::COPIES_APP`), which `xiq terminal --app-id` has the terminal
+give it.
+
 ## What the shell is told
 
 `xic_shell_v1` sends what changed since it last did (`server/ipc.rs`). A
@@ -641,7 +665,7 @@ A command says for itself whether it takes the pointer from a game
 `xic dump`, `xic windows`, `xic frames`, `xic set` and `xic reopen` talk to
 `$XDG_RUNTIME_DIR/xic-<wayland name>.sock` (owner only; `XIC_SOCKET` names it
 for what xic starts). It offers the dump, the windows' names and matched rules
-with the monitor and process of each, by which pulse and files find the accent of
+with the monitor and process of each, by which the terminal programs find the accent of
 the monitor they are on (`desk/src/home.rs`; `ring-colours` has one for each, and
 `accents` two more that go with it, which xic only hands on), the number the
 shell calls each by (pulse hands it to xiq, which may go there: this socket may not), when the
@@ -707,8 +731,8 @@ Keep the loop fast (details in PLAN.md → Development loop):
 
 ## Booting and updating
 
-xic and xiq are a repo of their own, with pulse and files, which are installed
-with them; what makes them the author's desktop is in
+xic and xiq are a repo of their own, with pulse, files, copies and shots, which are
+installed with them; what makes them the author's desktop is in
 another, fedup (`~/.config/fedup`): the login files named below, which hook
 installs when, and the links to `session/`. A change to `scripts/`, `session/`
 or `pam/` that moves or renames a file has to be made there too, after this one
@@ -761,7 +785,7 @@ asked through `/proc/PID/exe`, not looked up in the session's log, where xic's
 and xiq's lines can mix; xic's binary has a capability and is not readable
 there, so for it the log is used (its version is written before any program
 that shares the log is started).
-pulse and files have no part in it: nobody is locked out by a bad one.
+The terminal programs have no part in it: nobody is locked out by a bad one.
 `scripts/xic-back.sh` puts them back, and syncs then leave both until the
 sources of either change. xic and xiq are swapped one after the other under a
 running session, so each must work with the other's last version.

@@ -1,6 +1,6 @@
 //! `xic shot`: the program xic starts for each screenshot, with the pixels as
 //! its input and a trusted connection. It puts the picture on the clipboard
-//! (`clipboard`), encodes it (`crate::png`), saves it (`file`), tells the user
+//! (`clipboard`), encodes it (the crate `png`), saves it (`file`), tells the user
 //! and stays only until something else is copied. What is in the picture was
 //! settled before, in xic.
 
@@ -20,8 +20,8 @@ use std::time::Duration;
 use super::child::Child;
 use super::cpu_time::{local, monotonic};
 use super::trusted;
+use crate::config::SHOT_TELLER;
 use crate::log::Level;
-use crate::png;
 use clipboard::Clipboard;
 
 /// What tells the user.
@@ -29,15 +29,19 @@ const NOTIFIER: &str = "notify-send";
 
 /// Tells the user of the picture at `path`, or that there is none and `why`.
 fn notify(copied: bool, saved: Result<&Path, &io::Error>) -> io::Result<Child> {
-    let mut command = Command::new(NOTIFIER);
-    match saved {
+    let mut command = match saved {
         Ok(path) => {
             let title = if copied {
                 "Screenshot copied"
             } else {
                 "Screenshot"
             };
-            command.arg("-i").arg(path).arg(title).arg(path);
+            let [program, arguments @ ..] = SHOT_TELLER else {
+                return Err(io::ErrorKind::InvalidInput.into());
+            };
+            let mut command = Command::new(program);
+            command.args(arguments).arg(path).arg(title);
+            command
         }
         Err(why) => {
             let title = if copied {
@@ -45,9 +49,11 @@ fn notify(copied: bool, saved: Result<&Path, &io::Error>) -> io::Result<Child> {
             } else {
                 "Screenshot failed"
             };
+            let mut command = Command::new(NOTIFIER);
             command.arg(title).arg(why.to_string());
+            command
         }
-    }
+    };
     command.env_remove(trusted::SOCKET_VARIABLE);
     command.stdin(Stdio::null()).stdout(Stdio::null());
     Child::spawn(command)
@@ -80,11 +86,12 @@ pub fn run(cut: &Cut) -> io::Result<()> {
     let told = told.inspect_err(|e| crate::log!(Level::Info, "{NOTIFIER}: {e}"));
     let mut told = told.ok();
     match offered {
-        Ok(clipboard) => clipboard.serve(&encoded)?,
+        Ok(clipboard) => clipboard.serve(encoded)?,
         Err(error) if saved.is_err() => return Err(error),
         Err(_) => {}
     }
-    // Ended with us, it might not have told yet.
+    // Ended with us, it might not have told yet. What waits for its button goes
+    // on without us.
     if let Some(child) = &mut told {
         let mut set = super::poll::PollSet::default();
         set.watch(child.as_fd(), false);

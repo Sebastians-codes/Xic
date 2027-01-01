@@ -1,5 +1,6 @@
 //! Finding a program: what is typed stands in the head of the list, where else `program` does.
 
+use desk::sketch::{Shelf, Sketch, cut};
 use qxtui::Rect;
 use qxtui::core::Cx;
 use qxtui::core::canvas::Canvas;
@@ -10,8 +11,7 @@ use qxtui::widgets::line_edit::{Edit, LineEdit};
 
 use super::Pulse;
 use super::head::MARGIN;
-use super::list::{ListEvent, NAMES, cut};
-use super::sketch::{Shelf, Sketch};
+use super::list::{ListEvent, NAMES};
 
 #[derive(Default)]
 pub struct Find {

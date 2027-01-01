@@ -271,6 +271,14 @@ pub const GLOBALS: &[Global] = &[
         enabled: config::PRESS_DRAG,
         bind: handlers::xic_press_drag_v1::bind,
     },
+    // Of use to what keeps the copies alone.
+    Global {
+        iface: Iface::XicCopiesV1,
+        version: 1,
+        privileged: true,
+        enabled: true,
+        bind: handlers::xic_copies_v1::bind,
+    },
 ];
 
 /// Where the names of outputs begin, above any the table uses: fixed, so

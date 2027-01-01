@@ -18,7 +18,6 @@ mod past;
 mod play;
 mod ridges;
 mod sight;
-mod sketch;
 mod strip;
 #[cfg(test)]
 mod tests;

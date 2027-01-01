@@ -4,6 +4,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+use desk::sketch::{At, Sketch, grain, within};
 use qxtui::core::canvas::Canvas;
 use qxtui::core::theme::Theme;
 use qxtui::core::{Cx, Styled, Ui, View, Widget};
@@ -14,7 +15,6 @@ use qxtui::{Color, Rect};
 use super::Pulse;
 use super::head::MARGIN;
 use super::ink::warmth;
-use super::sketch::{At, Sketch, grain, within};
 use crate::game::{Gait, Play};
 use crate::words::ago;
 

@@ -41,6 +41,7 @@ packages; their license headers must stay intact.
 | xic-shell-v1.xml | xic_shell_v1 17 | xic's own, written here | workspaces, windows and actions, for xic's shell |
 | xic-picker-v1.xml | xic_picker_v1 1 | xic's own, written here | the user picking a screen or window to share, for the portal |
 | xic-press-drag-v1.xml | xic_press_drag_v1 1 | xic's own, written here | a program inside a window dragging with the button held on it, as from a terminal |
+| xic-copies-v1.xml | xic_copies_v1 1 | xic's own, written here | how much of what is copied is kept, and how long, for what keeps it |
 | wlr-layer-shell-unstable-v1.xml | zwlr_layer_shell_v1 4 | wlr-protocols package | bars, wallpapers, launchers, for programs xic starts |
 | wlr-output-management-unstable-v1.xml | zwlr_output_manager_v1 4 | wlr-protocols package | seeing and scaling the monitor, for programs xic starts |
 | wlr-output-power-management-unstable-v1.xml | zwlr_output_power_manager_v1 1 | wlr-protocols package | switching displays off with nobody there, for programs xic starts |

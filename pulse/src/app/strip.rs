@@ -4,6 +4,7 @@
 
 use std::sync::PoisonError;
 
+use desk::sketch::{At, Sketch, inside};
 use qxtui::Rect;
 use qxtui::core::canvas::Canvas;
 use qxtui::core::{Cx, Flags, Styled, View, Widget, WidgetId};
@@ -18,7 +19,6 @@ use super::curve::{self, Ink};
 use super::head::MARGIN;
 use super::ink::{heat, warmth};
 use super::past::NAMES;
-use super::sketch::{At, Sketch, inside};
 use crate::away::What;
 use crate::body::{MOST, REST};
 use crate::words::long;

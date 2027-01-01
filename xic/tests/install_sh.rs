@@ -142,7 +142,9 @@ fn one_run_installs_everything_and_the_next_finds_nothing_to_do() {
             "sudo install",
             "sudo install",
             "cargo files",
-            "cargo pulse"
+            "cargo pulse",
+            "cargo copies",
+            "cargo shots"
         ]
     );
     for link in LINKS {
@@ -251,7 +253,7 @@ fn a_build_that_fails_ends_it_with_an_error() {
     assert_eq!(m.ran(), ["cargo xiq"]);
 }
 
-/// A login needs neither files nor pulse: one that does not build leaves the
+/// A login needs none of the programs for the terminal: one that does not build leaves the
 /// session whole, and the next run goes on with it.
 #[test]
 fn a_program_that_does_not_build_takes_nothing_from_the_session() {
@@ -264,7 +266,8 @@ fn a_program_that_does_not_build_takes_nothing_from_the_session() {
     m.ran();
     fs::remove_file(m.home.join("broken")).unwrap();
     assert!(m.install().1);
-    assert_eq!(m.ran(), ["cargo files", "cargo pulse"]);
+    let left = ["files", "pulse", "copies", "shots"];
+    assert_eq!(m.ran(), left.map(|name| format!("cargo {name}")));
 }
 
 #[test]

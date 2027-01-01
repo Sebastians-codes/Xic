@@ -4,6 +4,7 @@
 
 use std::ops::Range;
 
+use desk::sketch::{At, Sketch};
 use qxtui::core::canvas::Canvas;
 use qxtui::core::{App, Toast, ToastKind, Ui};
 use qxtui::render::drawing::Units;
@@ -14,7 +15,6 @@ use qxtui::{Color, Point};
 use super::glide::{between, go, quick};
 use super::list::Row;
 use super::page::Kind;
-use super::sketch::{At, Sketch};
 use super::{Msg, Pulse};
 
 /// Seconds in which one goes, and the next one comes.

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- shots' icon: a piece being cut out of a picture, and an arrow at what is in it. VeryVague's
+       colours, on the plate pulse's and files' icons have too. -->
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c2c35"/><stop offset="1" stop-color="#1d1d23"/>
+    </linearGradient>
+    <linearGradient id="arrow" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#d9b98f"/><stop offset="1" stop-color="#fbe9cd"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#plate)"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" fill="none" stroke="#4a4a58"/>
+  <rect x="14" y="16" width="36" height="32" rx="2" fill="#9fb0e0" opacity="0.16"/>
+  <g fill="none" stroke="#9fb0e0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M14 24 V16 H22"/><path d="M42 16 H50 V24"/>
+    <path d="M50 40 V48 H42"/><path d="M22 48 H14 V40"/>
+  </g>
+  <path d="M21 42 L38 27" stroke="url(#arrow)" stroke-width="4.4" stroke-linecap="round"/>
+  <path d="M43.5 22 L40.6 33.2 L32.4 24 Z" fill="#fbe9cd" stroke="#fbe9cd" stroke-width="1.6"
+        stroke-linejoin="round"/>
+</svg>

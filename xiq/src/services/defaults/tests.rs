@@ -114,6 +114,28 @@ fn a_command_follows_what_the_terminal_wants_before_it() {
 }
 
 #[test]
+fn a_window_goes_by_the_app_id_it_is_given_where_the_terminal_takes_one() {
+    let home = Home::new("named");
+    home.terminal("hyq", "X-TerminalArgExec=-e\nX-TerminalArgAppId=--class");
+    home.terminal("ghostty", "X-TerminalArgAppId=--class=");
+    home.terminal("foot", "");
+    home.terminal("xterm", "");
+    home.app("copies", "copies", "Terminal=true\nStartupWMClass=xic.copies");
+    home.app("top", "top", "Terminal=true\nStartupWMClass=top");
+    let apps = home.apps();
+    let called = |id: &str| apps.iter().find(|a| a.exec_name == id).unwrap();
+    let started = |terminal: &str, app: &str| {
+        let argv = called(app).clone().started_in(&Terminal::of(called(terminal)));
+        argv[1..argv.len() - 1].join(" ")
+    };
+    assert_eq!(
+        ["hyq", "ghostty", "foot", "xterm"].map(|t| started(t, "copies")),
+        ["--class xic.copies -e", "--class=xic.copies -e", "--app-id=xic.copies -e", "-e"]
+    );
+    assert_eq!(started("hyq", "top"), "-e", "what is no whole app id is a name for its title alone");
+}
+
+#[test]
 fn a_command_is_looked_for_beside_xiq_first() {
     let home = Home::new("beside");
     home.put("bin/pulse", "");
