@@ -350,6 +350,10 @@ times until a flip of it is done or it is seen unplugged. A look that says
 something new is a line at info, every probe one with how long it took. A monitor that sends no hotplug
 interrupt as it is switched on sends no message, and nothing is looked at.
 
+A monitor's `wl_output` is the one global that goes away, and a client may bind
+it before it hears of that: a name ever given (`Outputs::announced`) binds to
+an object that says nothing, and what is asked of it finds no monitor.
+
 ## Displays switched off
 
 The shell switches displays off with nobody there (`zwlr_output_power_v1`,

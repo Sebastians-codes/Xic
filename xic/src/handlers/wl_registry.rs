@@ -8,7 +8,7 @@ use crate::server::{Cx, Data, Fault, Global, OUTPUT_VERSION, Object, registry};
 
 pub fn request(cx: &mut Cx<'_>, id: u32, _: Object, request: Request<'_>) -> Result<(), Fault> {
     let Request::Bind { name, id: new } = request;
-    if cx.shared.outputs.get(name).is_some() {
+    if cx.shared.outputs.announced(name) {
         return bind_output(cx, id, name, new);
     }
     let global = find(cx, name).ok_or(Fault::invalid_object(id, "no such global"))?;
@@ -32,6 +32,11 @@ fn bind_output(cx: &mut Cx<'_>, id: u32, name: u32, new: NewId<'_>) -> Result<()
     }
     cx.create(new.id, iface, new.version)?;
     cx.resources.set(new.id, Data::Output(name));
+    // One gone since the client was told of it gets an object that says
+    // nothing; the removal is on its way.
+    if cx.shared.outputs.get(name).is_none() {
+        return Ok(());
+    }
     cx.describe_output(new.id, name)?;
     cx.enter_output(new.id, name)
 }
