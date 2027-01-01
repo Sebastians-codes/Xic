@@ -4,7 +4,7 @@
 use std::os::fd::BorrowedFd;
 
 use super::Drm;
-use crate::backend::drm::looks::Due;
+use crate::backend::drm::looks::{self, Due};
 use crate::log::Level;
 
 impl Drm {
@@ -31,10 +31,14 @@ impl Drm {
         if self.paused() {
             return;
         }
+        let shown: Vec<u32> = self.screens.iter().map(|s| s.plan.pipe.connector).collect();
+        let round = self.owed.round();
         let started = self.card.shared().and_then(|card| {
             self.probe.start(move || {
                 let asked = card.resources().and_then(|(_, connectors)| {
-                    let mut all = connectors.into_iter();
+                    let mut all = connectors;
+                    looks::order(&mut all, &shown, round);
+                    let mut all = all.into_iter();
                     all.try_for_each(|id| card.connector(id, true).map(drop))
                 });
                 if let Err(error) = asked {

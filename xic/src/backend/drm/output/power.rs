@@ -27,6 +27,10 @@ impl Drm {
             return Power::Lit;
         };
         if lit {
+            // What was found on it while it was to be dark counted for nothing.
+            if screen.flips.asleep() {
+                self.owed.lit(self.clock.now());
+            }
             if !screen.flips.wake() {
                 return Power::Lit;
             }

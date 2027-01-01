@@ -121,8 +121,14 @@ fn played(at: &[Duration], until: Duration, refused: bool) -> Vec<(Duration, Due
 /// How long a probe of the user's three monitors takes.
 const PROBE: Duration = ms(400);
 
-/// The user's dark monitor: every 7.5 s it drops for 0.6 s and says so. A
-/// probe begun in that moment sees it from round `first` on; let go and found
+/// How long one connector's detect takes, and how long the gap stays seen.
+const DETECT: Duration = ms(130);
+const GAP: Duration = ms(120);
+
+/// The user's dark monitor: every 7.5 s it drops for a moment and says so.
+/// A probe asks the connectors one after another, and the monitor's is not
+/// the first of them: only a detect begun in the gap sees it, from round
+/// `first` on; let go and found
 /// again it is set anew, which ends the rounds if that `helps`. When the
 /// probes began, and the round that ended it.
 fn dark(rounds: u64, first: u64, helps: bool) -> Dark {
@@ -160,8 +166,12 @@ fn dark(rounds: u64, first: u64, helps: bool) -> Dark {
             shown = seen || held;
         }
         if owed.take(now, running.is_some()) == Some(Due::Probe) {
-            let (round, within) = (now.as_millis() as u64 / 7500, now.as_millis() % 7500);
-            seen = !(within < 600 && round >= first && ended.is_none());
+            let mut asked = [3, 7, 9];
+            order(&mut asked, &[3, 7, 9], owed.round());
+            let before = asked.iter().position(|&c| c == 7).expect("it is asked");
+            let begins = now + DETECT * before as u32;
+            let (round, within) = (now.as_millis() as u64 / 7500, begins.as_millis() % 7500);
+            seen = !(within < GAP.as_millis() && round >= first && ended.is_none());
             running = Some(now + PROBE);
             probes.push(now);
         }
@@ -205,9 +215,11 @@ fn accepts_an_end_of_the_rounds_where_the_first_probe_sees_the_gap() {
         ended,
         sets,
     } = dark(8, 0, true);
-    assert_eq!((ended, sets), (Some(0), 1));
+    // Within as many rounds as there are monitors shown.
+    assert_eq!(sets, 1);
+    assert!(ended.is_some_and(|round| round < 3), "{ended:?}");
     assert_eq!(probes[0], Duration::ZERO);
-    assert!(probes.len() <= 4, "{probes:?}");
+    assert!(probes.len() <= 8, "{probes:?}");
 }
 
 #[test]
@@ -217,7 +229,11 @@ fn accepts_a_new_try_each_round_until_a_probe_sees_the_gap() {
         ended,
         sets,
     } = dark(8, 2, true);
-    assert_eq!((ended, sets), (Some(2), 1));
+    assert_eq!(sets, 1);
+    assert!(
+        ended.is_some_and(|round| (2..5).contains(&round)),
+        "{ended:?}"
+    );
     for round in 0..3 {
         assert!(probes.contains(&ms(round * 7500)), "{probes:?}");
     }
@@ -241,7 +257,7 @@ fn rejects_eager_probes_of_a_display_that_new_mode_sets_do_not_help() {
     // Ten minutes: gone and back three times, then held and rarely looked at.
     let Dark { probes, sets, .. } = dark(80, 0, false);
     assert_eq!(sets, usize::from(SETS));
-    assert!(probes.len() <= 25, "{probes:?}");
+    assert!(probes.len() <= 30, "{probes:?}");
 }
 
 #[test]
@@ -289,7 +305,7 @@ fn accepts_a_probe_of_its_own_once_the_display_is_ours_again() {
     assert_eq!(owed.due(false), Some(secs(11)));
     // A change of what is wanted asks for none.
     let mut owed = Owed::default();
-    owed.looked(Why::Wanted, secs(12), &[7], &[], true);
+    owed.looked(Why::Wanted, secs(12), &[7], &[], false);
     assert_eq!(owed.due(false), None);
 }
 
@@ -323,4 +339,70 @@ fn accepts_letting_a_held_display_go_once_its_messages_stop() {
     assert_eq!(owed.take(secs(70), false), Some(Due::Probe));
     owed.looked(Why::Message, secs(70), &[7], &[], false);
     assert_eq!(owed.held().count(), 0);
+}
+
+#[test]
+fn accepts_tests_of_a_display_given_up_with_no_message() {
+    // As at startup: the probe finds all well, then commits are refused.
+    let mut owed = Owed::default();
+    owed.message(ms(400));
+    assert_eq!(owed.take(ms(400), false), Some(Due::Probe));
+    owed.looked(Why::Message, ms(800), &[7], &[7], false);
+    owed.looked(Why::Wanted, ms(1900), &[7], &[7], true);
+    assert_eq!(owed.take(ms(3900), false), Some(Due::Test));
+}
+
+#[test]
+fn accepts_one_probe_a_moment_after_a_display_is_lit_again() {
+    let mut owed = Owed::default();
+    owed.lit(secs(100));
+    assert_eq!(owed.due(false), Some(secs(100) + WAKING));
+    // A message meanwhile does not wait for it.
+    owed.message(secs(101));
+    assert_eq!(owed.take(secs(101), false), Some(Due::Probe));
+    assert_eq!(owed.due(false), None);
+}
+
+/// (connector, CRTC, mode)
+type Way = (u32, u32, u8);
+
+fn kept(mut found: Vec<Way>, stay: &[Way]) -> Vec<Way> {
+    hold(&mut found, stay.iter().copied(), |w| (w.0, w.1));
+    found.sort();
+    found
+}
+
+#[test]
+fn accepts_a_screen_that_stays_whatever_is_found_on_it() {
+    // Gone, and there with another mode.
+    assert_eq!(kept(vec![(3, 0, 1)], &[(7, 1, 2)]), [(3, 0, 1), (7, 1, 2)]);
+    assert_eq!(kept(vec![(7, 1, 5)], &[(7, 1, 2)]), [(7, 1, 2)]);
+}
+
+#[test]
+fn rejects_a_screen_whose_crtc_another_display_needs() {
+    assert_eq!(kept(vec![(3, 1, 1)], &[(7, 1, 2)]), [(3, 1, 1)]);
+}
+
+#[test]
+fn accepts_each_shown_connector_first_in_turn() {
+    let first = |round| {
+        let mut ids = [1, 3, 7, 9];
+        order(&mut ids, &[3, 7, 9], round);
+        ids[0]
+    };
+    assert_eq!([0, 1, 2, 3].map(first), [3, 7, 9, 3]);
+    let mut ids = [1, 3];
+    order(&mut ids, &[], 5);
+    assert_eq!(ids, [1, 3]);
+}
+
+#[test]
+fn a_round_is_a_burst_of_messages() {
+    let mut owed = Owed::default();
+    let rounds = cycle(3).into_iter().map(|at| {
+        owed.message(at);
+        owed.round()
+    });
+    assert_eq!(rounds.collect::<Vec<_>>(), [0, 0, 0, 1, 1, 1, 2, 2, 2]);
 }

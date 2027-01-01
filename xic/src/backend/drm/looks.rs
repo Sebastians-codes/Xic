@@ -38,6 +38,13 @@ pub const APART: Duration = Duration::from_secs(60);
 /// Messages this far apart are no longer the same run of them.
 pub const QUIET: Duration = Duration::from_secs(30);
 
+/// How long after a display is lit again it is probed: one that dropped its
+/// connection while dark takes a moment to be back.
+pub const WAKING: Duration = Duration::from_secs(5);
+
+/// Messages closer than this are one burst.
+const BURST: Duration = Duration::from_secs(2);
+
 /// A display seen gone from its screen: how often, and whether it still is.
 #[derive(Debug)]
 struct Left {
@@ -71,6 +78,7 @@ pub struct Owed {
     /// When the last message came.
     heard: Option<Duration>,
     left: Vec<Left>,
+    round: usize,
     /// When the series of tests began, and how many of them were made.
     tests: Option<(Duration, usize)>,
 }
@@ -79,9 +87,27 @@ impl Owed {
     /// A device message came at `now`, or one may have been missed.
     pub fn message(&mut self, now: Duration) {
         self.forget(now);
+        if self.heard.is_some_and(|at| now.saturating_sub(at) >= BURST) {
+            self.round = self.round.wrapping_add(1);
+        }
         self.heard = Some(now);
-        let at = self.probed.map_or(now, |at| (at + self.apart).max(now));
-        self.probe.get_or_insert(at);
+        self.ask(now);
+    }
+
+    /// A probe from `from` on, as far from the last as probes are to be.
+    fn ask(&mut self, from: Duration) {
+        let at = self.probed.map_or(from, |at| (at + self.apart).max(from));
+        self.probe = Some(self.probe.map_or(at, |due| due.min(at)));
+    }
+
+    /// A display we had dark is lit again.
+    pub fn lit(&mut self, now: Duration) {
+        self.ask(now + WAKING);
+    }
+
+    /// Which burst of messages this is.
+    pub fn round(&self) -> usize {
+        self.round
     }
 
     /// Once the messages have stopped, nothing is held against any display.
@@ -105,17 +131,24 @@ impl Owed {
         match why {
             Why::Message => {
                 self.gone_from(now, shown, there);
-                let spent = |(at, _): (Duration, usize)| now.saturating_sub(at) >= SERIES;
-                if refused && self.tests.is_none_or(spent) {
-                    self.tests = Some((now, 0));
-                }
+                self.series(now, refused);
             }
+            // A display given up may have no message to come, as at startup.
+            Why::Wanted => self.series(now, refused),
             // What was away is probed anew, and nothing is held from before.
             Why::Back => {
                 *self = Owed::default();
                 self.message(now);
             }
-            Why::Wanted | Why::Later => {}
+            Why::Later => {}
+        }
+    }
+
+    /// Starts the tests of a display refused, unless some were just made.
+    fn series(&mut self, now: Duration, refused: bool) {
+        let spent = |(at, _): (Duration, usize)| now.saturating_sub(at) >= SERIES;
+        if refused && self.tests.is_none_or(spent) {
+            self.tests = Some((now, 0));
         }
     }
 
@@ -247,6 +280,30 @@ impl GivenUp {
 
     pub fn clear(&mut self) {
         self.0.clear();
+    }
+}
+
+/// Puts first the connector of `shown` whose turn it is in `round`: a probe
+/// asks one after another, and one dropped for a moment is seen only by a
+/// detect begun in that moment.
+pub fn order(ids: &mut [u32], shown: &[u32], round: usize) {
+    let turn = round.checked_rem(shown.len()).map(|at| shown[at]);
+    if let Some(at) = ids.iter().position(|&id| Some(id) == turn) {
+        ids.rotate_left(at);
+    }
+}
+
+/// Keeps each screen of `stay` among what is planned, in place of what was
+/// found on its connector, unless another needs its CRTC. `way` says the
+/// connector and CRTC of one.
+pub fn hold<T>(plans: &mut Vec<T>, stay: impl Iterator<Item = T>, way: impl Fn(&T) -> (u32, u32)) {
+    for screen in stay {
+        let (connector, crtc) = way(&screen);
+        let free = |p: &T| way(p).0 == connector || way(p).1 != crtc;
+        if plans.iter().all(free) {
+            plans.retain(|p| way(p).0 != connector);
+            plans.push(screen);
+        }
     }
 }
 

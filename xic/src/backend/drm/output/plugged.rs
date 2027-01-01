@@ -131,19 +131,16 @@ impl Drm {
         screen.remove(&mut self.gpu, &self.card)
     }
 
-    /// Keeps the screens of the displays held among what is planned, unless
-    /// another needs what one of them has.
+    /// Keeps the screens of the displays held, and of those we have dark:
+    /// one may drop its connection in standby, and seen gone and back it
+    /// would be a new monitor, lit with nobody there.
     fn hold(&self, plans: &mut Vec<Plan>) {
-        for connector in self.owed.held() {
-            let screen = self
-                .screens
-                .iter()
-                .find(|s| s.plan.pipe.connector == connector);
-            let free = |crtc| plans.iter().all(|p| p.pipe.crtc != crtc);
-            if let Some(screen) = screen.filter(|s| free(s.plan.pipe.crtc)) {
-                plans.push(screen.plan.clone());
-            }
-        }
+        let held: Vec<u32> = self.owed.held().collect();
+        let stay = self.screens.iter();
+        let stay = stay.filter(|s| s.flips.asleep() || held.contains(&s.plan.pipe.connector));
+        looks::hold(plans, stay.map(|s| s.plan.clone()), |p| {
+            (p.pipe.connector, p.pipe.crtc)
+        });
     }
 
     /// Looks again at what is connected, for `why`. While the display is
@@ -160,7 +157,9 @@ impl Drm {
             self.try_given_up(&plans)?;
         }
         let there: Vec<u32> = plans.iter().map(|p| p.pipe.connector).collect();
-        let shown: Vec<u32> = self.screens.iter().map(|s| s.plan.pipe.connector).collect();
+        // One we have dark stays, so what is found on it counts for nothing.
+        let shown = self.screens.iter().filter(|s| !s.flips.asleep());
+        let shown: Vec<u32> = shown.map(|s| s.plan.pipe.connector).collect();
         let mut plans = self.without_given_up(plans);
         let said = looks::said(&all, &self.given_up);
         let level = if said != self.said {

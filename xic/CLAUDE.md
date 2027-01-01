@@ -339,12 +339,15 @@ message at once and another the last: one that sees the gap lets the display
 go, and the next finds it and sets it anew. Each such mode set may black the
 other screens out, so after `SETS` of one display since its messages began its
 screen is held, and probes are made `APART`, until they have been `QUIET`.
-Only a display a probe saw gone or new is ever set anew.
+Only a display a probe saw gone or new is ever set anew. A probe asks one
+connector after another, and only a detect begun in the gap sees it, so each
+burst of messages begins with the next shown one. A display we have dark keeps
+its screen whatever is found, and is probed a moment after it is lit.
 
 A display given up is let back if the kernel takes its mode set in a test, at a
-message and a few times after it, at most `AGAIN` times until a flip of it is
-done or it is seen unplugged. A look that says something new is a line at info,
-every probe one with how long it took. A monitor that sends no hotplug
+message, and a few times after it or after the giving up, at most `AGAIN`
+times until a flip of it is done or it is seen unplugged. A look that says
+something new is a line at info, every probe one with how long it took. A monitor that sends no hotplug
 interrupt as it is switched on sends no message, and nothing is looked at.
 
 ## Displays switched off
