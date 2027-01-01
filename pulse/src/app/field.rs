@@ -14,7 +14,7 @@ use qxtui::{Color, Point, Rect};
 
 use super::head::MARGIN;
 use super::ink::{ago, bytes, clock, day, heat, long, warmth};
-use super::ridges::{LINES, Ridges, SAMPLES, height};
+use super::ridges::{LINES, Ridges, height};
 use super::sketch::{At, Sketch, Words};
 use super::{BEAT, Pulse, endless};
 use crate::body::{Load, MOST, REST};
@@ -23,10 +23,14 @@ use crate::diagnosis::Kind;
 /// Seconds a beat's wave takes from the front to the back.
 const WAVE: f32 = 1.1;
 /// Steps in which the light changes along a line, by how high it is, how near to its ends, how
-/// free of the one in front, and which way it faces. No finer than one sees: each step is a joint.
-const STEPS: [f32; 4] = [64.0, 14.0, 24.0, 20.0];
-/// How far one goes across from one place of a line to the next, in units.
-const PIECE: f32 = 0.62;
+/// free of the one in front, which way it faces, and how near to what is chosen. No finer than one
+/// sees: each step is a piece more.
+const STEPS: [f32; 5] = [64.0, 40.0, 24.0, 20.0, 8.0];
+/// How far one goes across from one place of a line to the next: pixels, or dots where those are
+/// all there is. However wide the field is, a hill needs no more places than the most.
+const PIECE: f32 = 3.0;
+const DOTS: f32 = 0.62;
+const MOST_PLACES: usize = 640;
 /// How much of the width the nearest line has.
 const WIDE: f32 = 0.94;
 /// Dots between the first two lines where dots are all there is: closer together they are a fog.
@@ -58,6 +62,8 @@ pub struct FieldView {
     pointer: Option<At>,
     look: At,
     plan: Option<Plan>,
+    /// How large a pixel is, in units.
+    pixel: f32,
 }
 
 impl Styled for FieldView {}
@@ -83,6 +89,15 @@ struct Found<'a> {
 
 /// A colour, and how much of what is behind it is hidden.
 type Ink = (Color, f32);
+
+/// A straight piece of a line, in the ink it has at its end.
+struct Run {
+    from: At,
+    to: At,
+    ink: Ink,
+    /// It has that from its beginning on.
+    even: bool,
+}
 
 /// The field as a camera sees it that stands before it and a little above, in units. All of it is
 /// one rule: what is `scale` as large is also that much nearer to where everything vanishes.
@@ -151,8 +166,8 @@ impl FieldView {
         let quiet = theme.dim.mix(theme.text, 0.45).mix(accent, 0.45);
         let now = app.time();
         let dots = self.sketch.dots();
-        // pieces shorter than the line is thick would show as beads
-        let columns = ((plan.size[0] / PIECE) as usize).clamp(1, SAMPLES);
+        let piece = if dots { DOTS } else { PIECE * self.pixel };
+        let columns = ((plan.size[0] / piece) as usize).clamp(1, MOST_PLACES);
         self.horizon.clear();
         self.horizon.resize(columns + 1, f32::INFINITY);
         let marked = self.marked(app).and_then(|name| self.shown().place(name));
@@ -194,23 +209,25 @@ impl FieldView {
             let thick = 0.62 * scale;
             // The ridges catch the light, the flats lie in the dark, and the ends are lost in it.
             // By steps, so that what looks the same is one line.
-            let shade = |[high, edge, free, side, lit]: [u16; 5]| {
-                let steps = [high, edge, free, side];
+            let shade = |steps: [u16; 5]| {
                 let color = colors[usize::from(steps[0]).min(colors.len() - 1)];
-                let color = if lit == 1 { accent } else { color };
-                let [high, edge, free, side] = [0, 1, 2, 3].map(|i| f32::from(steps[i]) / STEPS[i]);
+                let [high, edge, free, side, lit] =
+                    [0, 1, 2, 3, 4].map(|i| f32::from(steps[i]) / STEPS[i]);
+                let color = if lit > 0.0 { color.mix(accent, lit) } else { color };
                 let flat = if dots { 0.42 } else { 0.30 };
                 let light = flat + (1.0 - flat) * (high * 3.2).min(1.0) + 0.30 * swell;
                 // it comes from the left: one side of a hill is bright, the other in the shade
                 let light = light * (0.45 + 0.90 * side);
-                let light = if lit == 1 { light.max(0.85) } else { light };
+                let light = light + (light.max(0.85) - light) * lit;
                 (color, (far * light).min(1.0) * edge * edge * (3.0 - 2.0 * edge) * free)
             };
             let mut inked: Option<([u16; 5], Ink)> = None;
             let mut last: Option<(At, f32)> = None;
-            let mut run: Option<(At, At, Ink)> = None;
-            for column in 0..=columns {
-                // the same columns for every line, so that they can hide each other
+            let mut run: Option<Run> = None;
+            // the same columns for every line, so that they can hide each other
+            let column = |along: f32| plan.x(along, scale) / plan.size[0] * columns as f32;
+            let seen = column(0.0).max(0.0) as usize..=(column(1.0) as usize + 1).min(columns);
+            for column in seen {
                 let x = plan.size[0] * column as f32 / columns as f32;
                 let along = plan.along(x, scale);
                 if !(0.0..=1.0).contains(&along) {
@@ -224,8 +241,9 @@ impl FieldView {
                 self.horizon[column] = self.horizon[column].min(to[1]);
                 // across the line, not straight up: on a slope they are closer than they look
                 let slope = last.map_or(0.0, |(from, _)| (to[1] - from[1]) / (to[0] - from[0]));
+                let level = 1.0 / (1.0 + slope * slope).sqrt();
                 let [near, gone] = CROWDED[usize::from(dots)];
-                let gap = above / (1.0 + slope * slope).sqrt();
+                let gap = above * level;
                 let free = ((gap - gone) / (near - gone)).clamp(0.0, 1.0);
                 let free = free * self.sketch.open(to);
                 let clear = above - 0.2;
@@ -247,12 +265,10 @@ impl FieldView {
                     _ => (from, to),
                 };
                 let edge = (along.min(1.0 - along) / 0.16).min(1.0);
-                let lit = marked.is_some_and(|place| (along - place).abs() < 0.019);
-                let side = 0.5 - 0.5 * slope / (1.0 + slope * slope).sqrt();
-                let parts = [high, edge, free, side];
-                let [high, edge, free, side] =
-                    [0, 1, 2, 3].map(|i| (parts[i] * STEPS[i] + 0.5) as u16);
-                let look = [high, edge, free, side, u16::from(lit)];
+                let lit = marked.map_or(0.0, |place| (0.023 - (along - place).abs()) / 0.008);
+                let side = 0.5 - 0.5 * slope * level;
+                let parts = [high, edge, free, side, lit.clamp(0.0, 1.0)];
+                let look = [0, 1, 2, 3, 4].map(|i| (parts[i] * STEPS[i] + 0.5) as u16);
                 let ink = match inked {
                     Some((same, ink)) if same == look => ink,
                     _ => shade(look),
@@ -260,20 +276,30 @@ impl FieldView {
                 inked = Some((look, ink));
                 run = Some(match run {
                     // what goes straight on is one line
-                    Some((start, end, was))
-                        if end == from && was == ink && straight(start, from, to) =>
+                    Some(run)
+                        if run.to == from
+                            && run.even
+                            && run.ink == ink
+                            && straight(run.from, from, to) =>
                     {
-                        (start, to, ink)
+                        Run { to, ..run }
                     }
-                    Some((start, end, (color, light))) => {
-                        self.sketch.stroke(start, end, thick, color, light);
-                        (from, to, ink)
+                    Some(run) if run.to == from => {
+                        self.sketch.stroke(run.from, run.to, thick, run.ink.0, run.ink.1);
+                        Run { from, to, ink, even: run.ink == ink }
                     }
-                    None => (from, to, ink),
+                    gone => {
+                        if let Some(Run { from, to, ink, .. }) = gone {
+                            self.sketch.stroke(from, to, thick, ink.0, ink.1);
+                        }
+                        // it comes out from behind another as softly as it goes there
+                        self.sketch.stroke(from, from, thick, ink.0, 0.0);
+                        Run { from, to, ink, even: false }
+                    }
                 });
             }
-            if let Some((start, end, (color, light))) = run {
-                self.sketch.stroke(start, end, thick, color, light);
+            if let Some(Run { from, to, ink, .. }) = run {
+                self.sketch.stroke(from, to, thick, ink.0, ink.1);
             }
         }
         if dots {
@@ -485,13 +511,19 @@ impl FieldView {
     }
 }
 
-/// The height between two samples.
+/// The height between two samples, on a curve through all of them: a straight way from one to the
+/// next would give a hill corners.
 fn sample(heights: &[f32], along: f32) -> f32 {
-    let at = (along * heights.len() as f32 - 0.5).clamp(0.0, heights.len() as f32 - 1.0);
+    let last = heights.len() - 1;
+    let at = (along * heights.len() as f32 - 0.5).clamp(0.0, last as f32);
     let index = at as usize;
     let part = at - index as f32;
-    let next = heights.get(index + 1).copied().unwrap_or(heights[index]);
-    heights[index] + (next - heights[index]) * part
+    let [a, b, c, d] = match heights.get(index.wrapping_sub(1)..index + 3) {
+        Some(&[a, b, c, d]) => [a, b, c, d],
+        _ => [index.saturating_sub(1), index, index + 1, index + 2].map(|n| heights[n.min(last)]),
+    };
+    let bend = (2.0 * a - 5.0 * b + 4.0 * c - d) + (3.0 * (b - c) + d - a) * part;
+    b + 0.5 * part * ((c - a) + bend * part)
 }
 
 /// Whether `b` lies as good as on the way from `a` to `c`.
@@ -509,6 +541,10 @@ impl Widget<Pulse> for FieldView {
 
     fn mounted(&mut self, cx: &mut Cx<'_, Pulse, FieldEvent>) {
         cx.ui.animate(BEAT, 0.0, 1.0, endless());
+    }
+
+    fn prepare(&mut self, cx: &mut Cx<'_, Pulse, FieldEvent>) {
+        self.pixel = 2.0 / cx.ui.cell_pixels().w.max(1) as f32;
     }
 
     fn animate(&mut self, cx: &mut Cx<'_, Pulse, FieldEvent>, _key: u32, _value: f32) {
@@ -612,8 +648,7 @@ impl Widget<Pulse> for FieldView {
             self.sketch.disc(*top, 0.9, theme.accent, 1.0);
         }
         let still = Camera { x: 0.0, y: 0.0, zoom: 1.0 };
-        let lines = (&self.sketch.points, &self.sketch.marks);
-        canvas.drawing(Rect::new(0, 0, w, h), lines, still, theme.panel_bg);
+        canvas.drawing(Rect::new(0, 0, w, h), self.sketch.drawn(), still, theme.panel_bg);
         self.paint_ages(cx.app, canvas, plan);
         self.paint_names(cx.app, canvas, plan);
         if let Some(then) = cx.app.then() {
@@ -632,6 +667,21 @@ impl Widget<Pulse> for FieldView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_goes_through_its_samples_without_a_corner() {
+        let heights: Vec<f32> = (0..40).map(|n| (-((n - 20) as f32 / 3.4).powi(2)).exp()).collect();
+        let at = |place: f32| sample(&heights, (place + 0.5) / 40.0);
+        for (n, high) in heights.iter().enumerate() {
+            assert!((at(n as f32) - high).abs() < 1e-4);
+        }
+        for step in 0..390 {
+            let place = step as f32 * 0.1;
+            let hill = (-((place - 20.0) / 3.4).powi(2)).exp();
+            assert!((at(place) - hill).abs() < 0.004, "{place}: {} for {hill}", at(place));
+        }
+        assert_eq!((sample(&heights, 0.0), sample(&heights, 1.0)), (heights[0], heights[39]));
+    }
 
     #[test]
     fn the_field_vanishes_into_the_distance_and_the_front_stays() {

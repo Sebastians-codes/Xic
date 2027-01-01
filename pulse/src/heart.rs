@@ -132,7 +132,10 @@ impl Heart {
     /// A beat's points: how long after its beginning, and how high.
     pub fn points(beat: &Beat) -> impl Iterator<Item = (f32, f32)> + '_ {
         let pace = beat.pace();
-        STEPS.iter().map(move |t| (t * pace, beat.height(t * pace)))
+        // and one between each two, so that no corner shows
+        let between = STEPS.windows(2).flat_map(|pair| [pair[0], (pair[0] + pair[1]) / 2.0]);
+        let steps = between.chain(STEPS.last().copied());
+        steps.map(move |t| (t * pace, beat.height(t * pace)))
     }
 }
 

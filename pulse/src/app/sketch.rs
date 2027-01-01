@@ -2,13 +2,18 @@
 
 use qxtui::Color;
 use qxtui::core::canvas::Canvas;
-use qxtui::render::drawing::{Mark, Marks, Measure, Points, Units};
+use qxtui::render::drawing::{Mark, MarkKind, Marks, Measure, Points, Units};
 use qxtui::render::{Anchor, TextStyle, width};
 
 #[derive(Default)]
 pub struct Sketch {
-    pub points: Points,
-    pub marks: Marks,
+    points: Vec<At>,
+    marks: Vec<Mark>,
+    /// The same as QxTui takes them. It counts every change of those, and a field has thousands of
+    /// marks in each frame: they are handed over once.
+    drawn: (Points, Marks),
+    /// The width last drawn with, in units and as a mark has it.
+    width: (f32, Option<Measure>),
     /// The terminal has only the dots of its characters, one unit each. A place then lies on a
     /// whole one: between two of them a line would skip some.
     dots: bool,
@@ -19,6 +24,14 @@ pub struct Sketch {
 }
 
 pub type At = [f32; 2];
+/// How high it is in a column, its colour and its alpha.
+pub type Glow = (f32, Color, f32);
+
+/// How wide the columns of a light are, in units, where a pixel is so many: as narrow as whole
+/// pixels and a mark's width allow.
+pub fn grain(pixel: f32) -> f32 {
+    (1.0 / 16.0 / pixel - 0.01).ceil().max(1.0) * pixel
+}
 
 impl Sketch {
     /// Empty, and for what `canvas` can draw.
@@ -26,8 +39,15 @@ impl Sketch {
         self.words.clear();
         self.dots = !canvas.has_shapes();
         self.ground = canvas.theme().overlay_ground();
-        self.points.edit().clear();
-        self.marks.edit().clear();
+        self.points.clear();
+        self.marks.clear();
+    }
+
+    /// What was drawn since it began, for the canvas: nothing can be added after it.
+    pub fn drawn(&mut self) -> (&Points, &Marks) {
+        std::mem::swap(self.drawn.0.edit(), &mut self.points);
+        std::mem::swap(self.drawn.1.edit(), &mut self.marks);
+        (&self.drawn.0, &self.drawn.1)
     }
 
     pub fn dots(&self) -> bool {
@@ -61,18 +81,17 @@ impl Sketch {
 
     /// What was drawn first comes over the rest.
     pub fn turn_over(&mut self) {
-        self.marks.edit().reverse();
+        self.marks.reverse();
     }
 
     fn point(&mut self, at: At) -> u32 {
         let at = if self.dots { at.map(f32::round) } else { at };
-        let points = self.points.edit();
-        points.push(at);
-        points.len() as u32 - 1
+        self.points.push(at);
+        self.points.len() as u32 - 1
     }
 
     fn mark(&mut self, mark: Mark) {
-        self.marks.edit().push(mark);
+        self.marks.push(mark);
     }
 
     pub fn line(&mut self, from: At, to: At, width: f32, color: Color, alpha: f32) {
@@ -80,9 +99,9 @@ impl Sketch {
         self.mark(Mark { alpha: part(alpha), ..Mark::line(a, b, Measure::fixed(width), color) });
     }
 
-    /// A piece of a longer line. It fades by letting through what is behind the window, which
-    /// may be of any colour; so that the round ends of two pieces don't show where they meet,
-    /// each is as much shorter as its ends are longer.
+    /// A piece of a longer line, in the colour and with the alpha it has at its end. It fades by
+    /// letting through what is behind the window, which may be of any colour. One that begins where
+    /// the last one ended goes on from it, and from its colour and alpha: no joint shows.
     pub fn stroke(&mut self, from: At, to: At, width: f32, color: Color, alpha: f32) {
         if self.dots {
             // one that is as good as gone would take its colour to the others in its characters
@@ -91,14 +110,40 @@ impl Sketch {
             }
             return;
         }
-        let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
-        let long = (dx * dx + dy * dy).sqrt();
-        // what a round end is worth in length; where hardly anything shows through, an overlap
-        // is not seen, but a gap is
-        let round = width * 0.41 * ((1.0 - alpha) * 2.5).clamp(0.0, 1.0);
-        let part = (round / long.max(0.001)).min(0.34);
-        let (dx, dy) = (dx * part, dy * part);
-        self.line([from[0] + dx, from[1] + dy], [to[0] - dx, to[1] - dy], width, color, alpha);
+        let before = self.ends_at(from);
+        let a = before.unwrap_or_else(|| self.point(from));
+        let b = self.point(to);
+        let measure = match self.width {
+            (same, Some(measure)) if same == width => measure,
+            _ => Measure::fixed(width),
+        };
+        self.width = (width, Some(measure));
+        let line = Mark::line(a, b, measure, color);
+        self.mark(Mark { alpha: part(alpha), joined: before.is_some(), ..line });
+    }
+
+    /// The last point, if what was drawn last is a line that ends there, and that is `at`.
+    fn ends_at(&self, at: At) -> Option<u32> {
+        let (end, last) = (self.points.last()?, self.marks.last()?);
+        let index = self.points.len() as u32 - 1;
+        // worked out on two ways, the same place may differ in its last digits
+        let near = [0, 1].iter().all(|&i| (end[i] - at[i]).abs() < 0.01);
+        (near && last.kind == MarkKind::Line && last.b == index).then_some(index)
+    }
+
+    /// Light in a column `wide` units wide, a [`grain`], through places down it that have a colour
+    /// and an alpha each: it goes from one into the next, and is cut at no whole pixel, so that
+    /// what ends on a curve moves as evenly as that does.
+    pub fn column(&mut self, x: f32, wide: f32, places: impl IntoIterator<Item = Glow>) {
+        // a width goes by sixteenths of a unit: one too wide would shine on the columns beside it,
+        // one too narrow is a pixel wide as well, and fainter
+        let width = (wide * 16.0 + 0.01).floor().max(1.0) / 16.0;
+        let mut last = None;
+        for (y, color, alpha) in places {
+            let at = [x, y];
+            self.stroke(last.unwrap_or(at), at, width, color, alpha * wide / width);
+            last = Some(at);
+        }
     }
 
     pub fn disc(&mut self, at: At, radius: f32, color: Color, alpha: f32) {
@@ -125,14 +170,9 @@ impl Sketch {
     }
 
     /// A line through all of the points.
-    fn path(&mut self, points: &[At], width: f32, color: Color, alpha: f32) {
-        let mut last: Option<u32> = None;
-        for &at in points {
-            let next = self.point(at);
-            if let Some(last) = last.replace(next) {
-                let line = Mark::line(last, next, Measure::fixed(width), color);
-                self.mark(Mark { alpha: part(alpha), ..line });
-            }
+    fn path(&mut self, points: &[At], width: f32, color: Color) {
+        for pair in points.windows(2) {
+            self.stroke(pair[0], pair[1], width, color, 1.0);
         }
     }
 
@@ -151,13 +191,13 @@ impl Sketch {
             for path in figure(digit - b'0') {
                 let points: Vec<At> =
                     path.iter().map(|p| [x + p[0] * high, at[1] + p[1] * high]).collect();
-                self.path(&points, wide, color, 1.0);
+                self.path(&points, wide, color);
                 if self.dots && high > 14.0 {
                     // one dot wide is too thin for large ones to be read from afar
                     for [right, down] in [[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]] {
                         let points: Vec<At> =
                             points.iter().map(|p| [p[0] + right, p[1] + down]).collect();
-                        self.path(&points, wide, color, 1.0);
+                        self.path(&points, wide, color);
                     }
                 }
             }
@@ -271,6 +311,21 @@ pub fn within(a: At, b: At, [left, right]: At) -> Option<[At; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stroke_goes_on_from_the_one_that_ended_there() {
+        let mut sketch = Sketch::default();
+        let white = Color::rgb(255, 255, 255);
+        for [from, to] in [[0.0, 2.0], [2.000_001, 5.0], [5.0, 6.0], [8.0, 9.0]] {
+            sketch.stroke([from, 1.0], [to, 1.0], 0.5, white, 0.5);
+        }
+        sketch.disc([9.0, 1.0], 1.0, white, 1.0);
+        sketch.stroke([9.0, 1.0], [9.5, 1.0], 0.5, white, 0.5);
+        let lines = sketch.marks.iter().filter(|mark| mark.kind == MarkKind::Line);
+        let lines: Vec<_> = lines.map(|line| (line.a, line.b, line.joined)).collect();
+        assert_eq!(lines[..3], [(0, 1, false), (1, 2, true), (2, 3, true)]);
+        assert_eq!(lines[3..], [(4, 5, false), (7, 8, false)]);
+    }
 
     #[test]
     fn a_trace_is_cut_where_its_place_ends() {

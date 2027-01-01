@@ -10,7 +10,7 @@ use crate::body::{Load, MOST, REST};
 /// Lines that are kept.
 pub const LINES: usize = 64;
 /// Heights along one.
-pub const SAMPLES: usize = 420;
+const SAMPLES: usize = 420;
 /// Places for programs, and how much of the line they take: its ends stay still.
 const PLACES: usize = 17;
 const SPREAD: f32 = 0.80;

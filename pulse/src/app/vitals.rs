@@ -202,21 +202,24 @@ fn trace(
 ) {
     let [left, right] = across;
     let pace = (right - left) / SECONDS * LOOK as f32;
-    let mut newer: Option<At> = None;
+    let (mut newer, mut head): (Option<At>, _) = (None, None);
     for (back, &value) in trend.iter().rev().enumerate() {
         let (high, color) = look(value);
         let at = [right - (back as f32 - 1.0 + since) * pace, foot - high * (foot - top)];
         let Some(to) = newer.replace(at) else { continue };
         if let Some([from, to]) = within(at, to, across) {
             let lit = (to[0] - left) / (right - left);
-            sketch.stroke(from, to, 0.42, color, 0.2 + 0.75 * lit);
+            sketch.stroke(to, from, 0.42, color, 0.2 + 0.75 * lit);
             if to[0] >= right - 0.01 {
-                sketch.disc(to, 0.6, color, 1.0);
+                head = Some((to, color));
             }
         }
         if at[0] <= left {
             break;
         }
+    }
+    if let Some((at, color)) = head {
+        sketch.disc(at, 0.6, color, 1.0);
     }
 }
 

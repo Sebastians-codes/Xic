@@ -141,7 +141,7 @@ impl Widget<Pulse> for HeadView {
         let from = left + figures.max(high * 2.1) + 12.0;
         self.draw(app, theme, [from, units.of(w - signs - 3, 0)[0]], whole[1]);
         let still = Camera { x: 0.0, y: 0.0, zoom: 1.0 };
-        let sketch = (&self.sketch.points, &self.sketch.marks);
+        let sketch = self.sketch.drawn();
         canvas.drawing(Rect::new(0, 0, w, h - 1), sketch, still, theme.panel_bg);
 
         let ink = |fg, bold| TextStyle { fg, bg: theme.panel_bg, bold };
@@ -237,7 +237,7 @@ impl Widget<Pulse> for MemoryView {
             from += part;
         }
         let still = Camera { x: 0.0, y: 0.0, zoom: 1.0 };
-        let line = (&self.sketch.points, &self.sketch.marks);
+        let line = self.sketch.drawn();
         canvas.drawing(Rect::new(0, 0, w, 1), line, still, theme.panel_bg);
     }
 }

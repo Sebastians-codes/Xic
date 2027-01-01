@@ -18,7 +18,7 @@ use super::head::MARGIN;
 use super::ink::{ago, clock, heat, warmth, when};
 use super::play::{OPENS, shortened};
 use super::sight::Sight;
-use super::sketch::{At, Sketch, Words};
+use super::sketch::{At, Sketch, Words, grain};
 use super::then::Rather;
 use super::{Pulse, Took};
 use crate::body::{MOST, Moment, REST, Zone, worst};
@@ -34,13 +34,14 @@ const TIMES: [i64; 13] = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10_8
 const NAMES: i32 = 9;
 /// Units across from one point of the curve to the next, at least.
 const FINE: f32 = 0.8;
-/// And along the curve from one bend to the next.
-const BEND: f32 = 1.4;
+/// And along the curve from one bend to the next, for fine lines and for dots.
+const BEND: [f32; 2] = [0.5, 1.4];
 /// How wide half of a stutter's peak is, in units.
 const PEAK: f32 = 1.5;
-/// What lies under the curve: how far down to its foot each layer goes, and how dense it is.
-const FILL: [(f32, f32); 5] =
-    [(1.0, 0.035), (0.75, 0.025), (0.5, 0.025), (0.3, 0.03), (0.14, 0.035)];
+/// The light under the curve: how dense it is so far down to the foot, where nothing is left.
+const FILL: [(f32, f32); 5] = [(0.0, 0.30), (0.12, 0.20), (0.35, 0.11), (0.65, 0.045), (1.0, 0.0)];
+/// And over it, up to the highest of the moments that one point stands for.
+const HAZE: [f32; 2] = [0.24, 0.07];
 
 pub struct PastView {
     curve: Sketch,
@@ -52,8 +53,8 @@ pub struct PastView {
     pointed: Option<f32>,
     /// How many units a second it moves.
     pace: f32,
-    /// How wide a column under the curve is, in units: some whole pixels.
-    grain: f32,
+    /// How large a pixel is, in units.
+    pixel: f32,
     /// The moment that is shown hangs on the pointer.
     held: bool,
     /// The games that have a line below the curve, and how many of those lines are open.
@@ -69,7 +70,7 @@ impl Default for PastView {
             sight: Sight::default(),
             pointed: None,
             pace: 0.0,
-            grain: FINE,
+            pixel: FINE,
             last: 0.0,
             held: false,
             games: Vec::new(),
@@ -125,6 +126,12 @@ impl Place {
         // over the highest there is room for its name
         let (top, foot) = (self.height * 0.17, self.height - 0.8);
         foot - (rate - REST) / (MOST - REST) * (foot - top)
+    }
+
+    /// The rate that is so high.
+    fn rate(&self, y: f32) -> f32 {
+        let [foot, top] = [REST, MOST].map(|rate| self.y(rate));
+        REST + (foot - y) / (foot - top) * (MOST - REST)
     }
 }
 
@@ -270,6 +277,8 @@ impl PastView {
 
     fn draw(&mut self, app: &Pulse, canvas: &Canvas<'_>, place: Place) {
         let theme = canvas.theme();
+        // a height has one colour, whenever that was: nothing changes colour as it moves on
+        let color = |y: f32| heat(theme, place.rate(y));
         let then = app.then().map(|then| place.x(then.at));
         let curve = &mut self.curve;
         let dots = curve.dots();
@@ -287,45 +296,50 @@ impl PastView {
         }
         let foot = place.y(REST);
         let line: Vec<At> = self.points.iter().map(|p| [place.x(p.at), place.y(p.rate)]).collect();
-        let slopes = slopes(&line, |at| self.points[at].alone);
+        let alone = |at: usize| self.points[at].alone;
+        let peaks: Vec<At> =
+            line.iter().zip(&self.points).map(|(at, p)| [at[0], place.y(p.top.rate)]).collect();
+        let [slopes, steeps] = [&line, &peaks].map(|line| slopes(line, alone));
         // what came after the moment that is shown has not been yet
         let light = |x: f32| if then.is_some_and(|then| x > then + 0.1) { 0.35 } else { 1.0 };
-        // what lies under the curve, densest close to it, in columns of whole pixels: two that
-        // had one in common would show it
-        let grain = if dots { 1.0 } else { self.grain };
+        let wide = grain(self.pixel);
+        // dots have no light to spare
+        let columns = if dots { 0 } else { ((place.right - place.left) / wide) as usize };
         let mut at = 0;
-        for column in 0..((place.right - place.left) / grain) as i32 {
-            let x = place.left + (column as f32 + 0.5) * grain;
+        for column in 0..columns {
+            let x = place.left + (column as f32 + 0.5) * wide;
             while line.get(at + 1).is_some_and(|next| next[0] < x) {
                 at += 1;
             }
-            let Some(&[a, b]) = line.get(at..at + 2).and_then(|pair| pair.first_chunk()) else {
+            if line.get(at + 1).is_none() {
                 break;
-            };
-            let point = &self.points[at + 1];
-            if a[0] > x || point.alone {
+            }
+            if line[at][0] > x || alone(at + 1) {
                 continue;
             }
-            let (wide, slopes) = (b[0] - a[0], [slopes[at], slopes[at + 1]]);
-            let part = (x - a[0]) / wide;
-            let top = bend(part, wide, [a[1], b[1]], slopes);
+            let high = |line: &[At], slopes: &[f32]| {
+                let ([from, a], [to, b]) = (line[at], line[at + 1]);
+                let part = (x - from) / (to - from);
+                bend(part, to - from, [a, b], [slopes[at], slopes[at + 1]])
+            };
+            let (top, peak) = (high(&line, &slopes), high(&peaks, &steeps));
             let shown = light(x) * curve.open([x, top]);
-            let color = heat(theme, point.rate);
-            for (depth, alpha) in FILL {
-                let end = top + (foot - top) * depth;
-                curve.line([x, top], [x, end], grain, color, alpha * shown);
-            }
+            let fill = FILL.map(|(depth, alpha)| {
+                let y = top + (foot - top) * depth;
+                (y, color(y), alpha * shown)
+            });
+            curve.column(x, wide, fill);
             // and how high it went in between, where one point stands for many
-            let [from, to] = [&self.points[at], point].map(|point| place.y(point.top.rate));
-            let peak = from + (to - from) * part;
-            if top - peak > 0.4 && !dots {
-                let alpha = 0.22 * light(x) * curve.open([x, peak]);
-                curve.line([x, top], [x, peak], grain, heat(theme, point.top.rate), alpha);
+            if top - peak > 0.05 {
+                // out of nothing, as the two part
+                let shown = light(x) * curve.open([x, peak]) * ((top - peak) / 0.6).min(1.0);
+                let haze = [top, peak].into_iter().zip(HAZE);
+                curve.column(x, wide, haze.map(|(y, alpha)| (y, color(y), alpha * shown)));
             }
         }
         for (at, pair) in line.windows(2).enumerate() {
-            let ([a, b], point) = ([pair[0], pair[1]], &self.points[at + 1]);
-            if point.alone || b[0] <= place.left || a[0] >= place.right {
+            let [a, b] = [pair[0], pair[1]];
+            if alone(at + 1) || b[0] <= place.left || a[0] >= place.right {
                 continue;
             }
             let wide = b[0] - a[0];
@@ -336,12 +350,11 @@ impl PastView {
             // only what is between the two ends is seen
             let (first, end) = (part(place.left), part(place.right));
             let light = light(b[0]);
-            let color = heat(theme, point.rate);
-            let bends = (wide * (end - first) / BEND).ceil().max(1.0) as i32;
+            let bends = (wide * (end - first) / BEND[usize::from(dots)]).ceil().max(1.0) as i32;
             let mut from = on(first);
             for step in 1..=bends {
                 let to = on(first + (end - first) * step as f32 / bends as f32);
-                curve.stroke(from, to, 0.5, color, 0.95 * light * curve.open(to));
+                curve.stroke(from, to, 0.5, color(to[1]), 0.95 * light * curve.open(to));
                 from = to;
             }
         }
@@ -567,7 +580,7 @@ impl Widget<Pulse> for PastView {
         {
             return cx.app.now.to_bits();
         }
-        let creeps = (cx.app.now * f64::from(self.pace.max(0.05)) * 20.0) as u64;
+        let creeps = (cx.app.now * f64::from(self.pace.max(0.05) / self.pixel) * 4.0) as u64;
         // the moment that is shown moves with it, or under somebody's hand by itself
         let then = cx.app.then().map(|then| if then.held { then.at.to_bits() } else { 0 });
         let mut all = DefaultHasher::new();
@@ -576,8 +589,7 @@ impl Widget<Pulse> for PastView {
     }
 
     fn prepare(&mut self, cx: &mut Cx<'_, Pulse, ()>) {
-        let pixel = 2.0 / cx.ui.cell_pixels().w.max(1) as f32;
-        self.grain = (FINE / pixel).round().max(1.0) * pixel;
+        self.pixel = 2.0 / cx.ui.cell_pixels().w.max(1) as f32;
         let seconds = (cx.app.now - self.last).clamp(0.0, 0.1);
         self.last = cx.app.now;
         let step = seconds as f32 / OPENS;
@@ -673,7 +685,7 @@ impl Widget<Pulse> for PastView {
             self.trail(app, theme, place, (row + 0.7) * units.row, game);
         }
         let still = Camera { x: 0.0, y: 0.0, zoom: 1.0 };
-        let curve = (&self.curve.points, &self.curve.marks);
+        let curve = self.curve.drawn();
         canvas.drawing(Rect::new(0, 0, w, h), curve, still, theme.panel_bg);
 
         let mut above = f32::INFINITY;

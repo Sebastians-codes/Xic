@@ -285,7 +285,7 @@ impl ListView {
                 // one that is nearly at rest is no row of dashes, bright here and dark there
                 let does = value.max(newer).max(load.beats()) / 0.15;
                 let lit = lit * (0.25 + 0.7 * does.min(1.0));
-                self.marks.stroke(to, from, 0.45, heat(theme, REST + value * 2.2), lit * clear);
+                self.marks.stroke(from, to, 0.45, heat(theme, REST + value * 2.2), lit * clear);
             }
         }
     }
@@ -456,7 +456,7 @@ impl Widget<Pulse> for ListView {
             }
         }
         let still = Camera { x: 0.0, y: 0.0, zoom: 1.0 };
-        let marks = (&self.marks.points, &self.marks.marks);
+        let marks = self.marks.drawn();
         canvas.drawing(Rect::new(0, 0, w, h), marks, still, theme.panel_bg);
 
         let ground = theme.overlay_ground();

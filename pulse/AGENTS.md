@@ -72,6 +72,10 @@ then with no games and the accent of its theme.
   painted, and a change glides from what is seen, never jumps. A red accent must not look like heat.
 - No solid background: the window may be see-through, over any picture. So lines fade by letting
   through, never by getting darker, and what is hidden is left out, not painted over.
+- A curve is many strokes, one from where the last ended (`Sketch::stroke`): then hyq draws them as
+  one line that goes from colour to colour, without a joint. What lies under a curve is light in
+  columns of a pixel (`Sketch::column`). Both are cut by pixels, not by units: text can be any size.
+- A height in a graph has one colour, so that nothing changes colour as it moves on.
 - What marks something in a graph is a fine line in the graph's own colours: no dots, bars or beads.
 - Two rows that change places glide, and the lower one makes way (`clear`): letters never cross.
 - No boxes either: a hover is free `Words`, and the lines make way for them (`Sketch::leave`, `open`).
