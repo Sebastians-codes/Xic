@@ -22,16 +22,22 @@ pub struct Colours {
 }
 
 impl Colours {
-    /// With the two that go with an accent no wallpaper gave.
+    /// With two that go with an accent no wallpaper gave.
     pub fn with(accent: Rgba, track: Rgba) -> Self {
         let solid = |[r, g, b, _]: Rgba| [r, g, b];
-        let others = wallpaper::beside(solid(accent), solid(super::bg()));
+        let others = wallpaper::beside(solid(accent), solid(super::bg()), &[0.0; 36]);
         Colours { accent, others: others.map(|[r, g, b]| [r, g, b, 255]), track }
     }
 
     /// The theme's own. (Nothing else may be in force: outside drawing.)
     pub fn of_theme() -> Self {
         Self::with(super::accent_solid(), super::track())
+    }
+
+    /// The three there are to draw with: the first again for what is not in use.
+    pub fn in_use(self) -> [Rgba; 3] {
+        let [second, third] = self.others;
+        in_use(count(), [self.accent, second, third])
     }
 
     /// On the way to others, 0 to 1.
@@ -105,12 +111,30 @@ pub fn on_mark() -> Rgba {
 /// All three as they are drawn, the one for what is chosen first: for things
 /// that stand together and are to be told apart.
 pub fn accents() -> [Rgba; 3] {
-    let others = match [0, 1].map(|k| OTHERS[k].load(Relaxed)) {
-        [0, _] | [_, 0] => Colours::with(super::accent_solid(), super::track()).others,
+    let [_, second, third] = all();
+    let drawn = |c| if super::frosts_accents() { super::frosted(c) } else { c };
+    in_use(count(), [super::accent(), drawn(second), drawn(third)])
+}
+
+/// One as programs are told it: as it is drawn here, but not seen through.
+pub fn told(accent: Rgba) -> Rgba {
+    let [r, g, b, _] = if super::frosts_accents() { super::frosted(accent) } else { accent };
+    [r, g, b, 255]
+}
+
+/// Those in use before any frost.
+pub fn solid() -> [Rgba; 3] {
+    in_use(count(), all())
+}
+
+/// What the three are on the monitor being drawn, in use or not.
+fn all() -> [Rgba; 3] {
+    let first = super::accent_solid();
+    let [second, third] = match [0, 1].map(|k| OTHERS[k].load(Relaxed)) {
+        [0, _] | [_, 0] => Colours::with(first, super::track()).others,
         both => both.map(u32::to_be_bytes),
     };
-    let drawn = |c| if super::frosts_accents() { super::frosted(c) } else { c };
-    in_use(count(), [super::accent(), drawn(others[0]), drawn(others[1])])
+    [first, second, third]
 }
 
 /// What is received or read, and what is sent or written.
@@ -120,10 +144,16 @@ pub fn into_and_out() -> [Rgba; 2] {
 }
 
 /// Previews are drawn as on a monitor with the wallpaper `XIQ_WALL`, if it is
-/// set, and with `XIQ_ACCENTS` accents.
+/// set, with `XIQ_ACCENTS` accents and the border `XIQ_LINE` (a style of
+/// [`super::border::STYLES`]).
 #[cfg(test)]
 pub fn of_preview() {
-    set_count(std::env::var("XIQ_ACCENTS").ok().and_then(|n| n.parse().ok()).unwrap_or(1));
+    let number = |name| std::env::var(name).ok().and_then(|n| n.parse::<u8>().ok());
+    set_count(number("XIQ_ACCENTS").unwrap_or(1));
+    if let Some(style) = number("XIQ_LINE") {
+        super::border::set_style(style);
+        super::border::set_width(3);
+    }
     if let Some(wall) = std::env::var_os("XIQ_WALL") {
         let palette = wallpaper::small(std::path::Path::new(&wall)).and_then(|px| wallpaper::palette(&px)).expect("a wallpaper with colours");
         super::set_wall_colours(palette.taken(None, super::bg(), super::track()));

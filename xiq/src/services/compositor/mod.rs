@@ -16,6 +16,7 @@ pub mod niri;
 pub mod niri_outputs;
 pub mod xic;
 
+use crate::config::border::{Line, Run};
 use crate::config::Rgba;
 use std::io;
 use std::os::fd::RawFd;
@@ -209,12 +210,13 @@ pub enum Style {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     /// Round its windows (`None`: off).
-    pub border: Option<crate::config::border::Line>,
-    /// What it marks things with, from one side to the other.
-    pub marks: [Rgba; 2],
-    /// The same on each monitor by its name, for a compositor that can keep
-    /// them apart ([`Backend::rings_apart`]).
-    pub each: Vec<(String, [Rgba; 2])>,
+    pub border: Option<Line>,
+    /// What it marks things with, in no more than two colours: the first of
+    /// these is the accent.
+    pub marks: Run,
+    /// The same on each monitor by its name, in all accents in use, for a
+    /// compositor that can keep them apart ([`Backend::rings_apart`]).
+    pub each: Vec<(String, Run)>,
     /// The three accents of each monitor, the one in use first: for programs
     /// that ask the compositor.
     pub accents: Vec<(String, [Rgba; 3])>,
@@ -222,10 +224,12 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// The theme now, with this accent (the wallpaper's, where it is).
-    pub fn of(accent: Rgba) -> Self {
+    /// The theme now, with these for the accents in use (the wallpaper's, where
+    /// they are).
+    pub fn of(accents: [Rgba; 3]) -> Self {
         use crate::config::{bg, border};
-        Theme { border: border::line_in(accent), marks: border::marks_in(accent), each: Vec::new(), accents: Vec::new(), background: bg() }
+        let accents = border::two(accents);
+        Theme { border: border::line_in(accents), marks: border::marks_in(accents), each: Vec::new(), accents: Vec::new(), background: bg() }
     }
 }
 

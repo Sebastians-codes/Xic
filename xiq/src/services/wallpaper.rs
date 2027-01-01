@@ -107,12 +107,18 @@ pub struct HueChroma {
     pub c: f32,
 }
 
+const BINS: usize = 36; // 10° each
+
+/// How much of a picture's colour each of these parts of the wheel has.
+pub type Hues = [f32; BINS];
+
 /// A wallpaper's colours: accent candidates (best first, up to 3) and the
 /// secondary.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
     pub accents: Vec<HueChroma>,
     pub secondary: HueChroma,
+    pub hues: Hues,
 }
 
 /// Colours for a wallpaper (`px`: opaque 0xAARRGGBB), found in OKLCH. Accent
@@ -121,7 +127,6 @@ pub struct Palette {
 /// dominant hue is the secondary (ties the theme to it) and the last
 /// candidate. `None` without real colour.
 pub fn palette(px: &[u32]) -> Option<Palette> {
-    const BINS: usize = 36; // 10° each
     let step = (px.len() / 40_000).max(1);
     let mut n = [0f64; BINS];
     let mut wc = [0f64; BINS]; // chroma-weighted presence
@@ -200,7 +205,7 @@ pub fn palette(px: &[u32]) -> Option<Palette> {
             accents.insert(accents.len() - 1, HueChroma { h, c: dom.c.max(0.1) });
         }
     }
-    Some(Palette { accents, secondary: dom })
+    Some(Palette { accents, secondary: dom, hues: n.map(|n| (n / colourful) as f32) })
 }
 
 /// Final colours on a background: the accent at a lightness that stands
@@ -208,7 +213,11 @@ pub fn palette(px: &[u32]) -> Option<Palette> {
 /// colourful as sRGB allows there; the secondary quiet, near the background.
 pub fn tones(accent: HueChroma, secondary: HueChroma, bg: [u8; 3]) -> ([u8; 3], [u8; 3]) {
     let dark = oklab(bg).0 < 0.6;
-    let (la, ls) = if dark { (0.75, 0.40) } else { (0.52, 0.82) };
+    let (la, ls) = match dark {
+        true if is_olive(accent.h.into()) => (0.84, 0.40),
+        true => (0.75, 0.40),
+        false => (0.52, 0.82),
+    };
     let a = from_lch(la, (accent.c * 1.3).clamp(0.10, 0.20) as f64, accent.h as f64);
     let s = from_lch(ls, (secondary.c * 0.6).clamp(0.03, 0.07) as f64, secondary.h as f64);
     (a, s)
@@ -217,10 +226,42 @@ pub fn tones(accent: HueChroma, secondary: HueChroma, bg: [u8; 3]) -> ([u8; 3], 
 /// Less chroma than this is no colour to see.
 const GREY: f64 = 0.03;
 
-/// Two more to go with an accent that no wallpaper gave: as light and as
-/// colourful, a third of the way round the wheel each. A grey one has paler
-/// ones of itself.
-pub fn beside(accent: [u8; 3], bg: [u8; 3]) -> [[u8; 3]; 2] {
+/// From mustard over olive to moss: dirty beside any other colour, unless it
+/// is light enough for a yellow.
+fn is_olive(h: f64) -> bool {
+    (94.0..=134.0).contains(&h.rem_euclid(360.0))
+}
+
+/// How far round the wheel the ones that go with an accent are from it, in
+/// degrees: near enough to be of one family, far enough to be told from it.
+const CLOSEST: f64 = 28.0;
+const USUAL: f64 = 38.0;
+const FURTHEST: f64 = 50.0;
+/// From one of them to the other where both are on the same side.
+const STEP: f64 = 34.0;
+
+/// The neighbour of a hue on one `side` (-1 or 1) of it, and how much of the
+/// picture's colour is there: as far off as that is, if it is any.
+fn neighbour(h: f64, side: f64, hues: &Hues) -> (f64, f64) {
+    let (mut far, mut much) = (0.0, 0.0);
+    for (k, part) in hues.iter().enumerate() {
+        let off = ((k as f64 * 10.0 + 5.0 - h + 540.0).rem_euclid(360.0) - 180.0) * side;
+        if (20.0..=65.0).contains(&off) {
+            far += off * f64::from(*part);
+            much += f64::from(*part);
+        }
+    }
+    let off = if much < 0.01 { USUAL } else { (far / much).clamp(CLOSEST, FURTHEST) };
+    (h + side * off, much)
+}
+
+/// Two more to go with an accent: its neighbours on the wheel, where the
+/// picture has any of its own there (`hues`), and first the one it has more of.
+/// Colours from all round it are at odds with each other however well each of
+/// them goes with the picture. One is a little lighter than the accent and one
+/// darker, so that they are told apart by more than their hue. A grey accent
+/// has paler ones of itself.
+pub fn beside(accent: [u8; 3], bg: [u8; 3], hues: &Hues) -> [[u8; 3]; 2] {
     let (l, a, b) = oklab(accent);
     let c = a.hypot(b);
     if c < GREY {
@@ -228,7 +269,22 @@ pub fn beside(accent: [u8; 3], bg: [u8; 3]) -> [[u8; 3]; 2] {
         return [0.3, 0.55].map(paler);
     }
     let h = b.atan2(a).to_degrees();
-    [120.0, 240.0].map(|turn| from_lch(l, c, h + turn))
+    let [left, right] = [-1.0, 1.0].map(|side| neighbour(h, side, hues));
+    let [(one, _), (two, _)] = if right.1 > left.1 { [right, left] } else { [left, right] };
+    // (They are further from each other than olive is wide: no more than one is.)
+    let on = |from: f64| from + STEP.copysign(from - h);
+    let [one, two] = match (is_olive(one), is_olive(two)) {
+        (true, _) => [two, on(two)],
+        (_, true) => [one, on(one)],
+        _ => [one, two],
+    };
+    let dark = oklab(bg).0 < 0.6;
+    // Yellow is brown where it is not light.
+    let lit = |h: f64, l: f64| {
+        let off = ((h - 85.0 + 540.0).rem_euclid(360.0) - 180.0).abs();
+        if dark && off < 50.0 { l.max(0.82 - 0.0016 * (off - 10.0).max(0.0)) } else { l }
+    };
+    [from_lch(lit(one, (l + 0.05).min(0.9)), c * 0.9, one), from_lch(lit(two, l - 0.06), c * 0.95, two)]
 }
 
 fn to_lin(c: u8) -> f64 {
@@ -299,19 +355,15 @@ fn decode(path: &Path) -> Option<crate::bar::art::Image> {
 
 impl Palette {
     /// What xiq is drawn in with this wallpaper: the accent that was picked
-    /// for it, else its first, and the two that are left, as light as `bg`
-    /// asks for; the secondary as see-through as `track` is.
+    /// for it, else its first, as light as `bg` asks for, and two that go with
+    /// it; the secondary as see-through as `track` is.
     pub fn taken(&self, picked: Option<u8>, [r, g, b, _]: Rgba, track: Rgba) -> Option<Colours> {
         let at = Some(usize::from(picked.unwrap_or(0))).filter(|at| *at < self.accents.len()).unwrap_or(0);
-        let tone = |of: &HueChroma| tones(*of, self.secondary, [r, g, b]);
+        let bg = [r, g, b];
         let solid = |[r, g, b]: [u8; 3]| [r, g, b, 255];
-        let (accent, [sr, sg, sb]) = tone(self.accents.get(at)?);
-        let mut all = Colours::with(solid(accent), [sr, sg, sb, track[3]]);
-        let left = self.accents.iter().enumerate().filter(|(k, _)| *k != at);
-        for (other, (_, left)) in all.others.iter_mut().zip(left) {
-            *other = solid(tone(left).0);
-        }
-        Some(all)
+        let (accent, [sr, sg, sb]) = tones(*self.accents.get(at)?, self.secondary, bg);
+        let others = beside(accent, bg, &self.hues).map(solid);
+        Some(Colours { accent: solid(accent), others, track: [sr, sg, sb, track[3]] })
     }
 }
 
@@ -462,36 +514,60 @@ mod tests {
     #[test]
     fn a_wallpaper_s_picked_accent_is_taken_or_else_its_first() {
         let hue = |h| HueChroma { h, c: 0.15 };
-        let palette = Palette { accents: vec![hue(30.0), hue(150.0), hue(260.0)], secondary: hue(30.0) };
+        let palette = Palette { accents: vec![hue(30.0), hue(150.0), hue(260.0)], secondary: hue(30.0), hues: [0.0; BINS] };
         let (dark, track) = ([0x1c, 0x1c, 0x22, 255], [1, 2, 3, 77]);
         let tone = |k: usize| {
             let ([r, g, b], _) = tones(palette.accents[k], palette.secondary, [0x1c, 0x1c, 0x22]);
             [r, g, b, 255]
         };
-        let taken = |picked| palette.taken(picked, dark, track).map(|c| (c.accent, c.others));
-        assert_eq!(taken(None), Some((tone(0), [tone(1), tone(2)])));
-        assert_eq!(taken(Some(1)), Some((tone(1), [tone(0), tone(2)])), "the others are those that are left");
-        assert_eq!(taken(Some(2)), Some((tone(2), [tone(0), tone(1)])));
+        let taken = |picked| palette.taken(picked, dark, track).map(|c| c.accent);
+        assert_eq!([None, Some(0), Some(1), Some(2)].map(taken), [0, 0, 1, 2].map(|k| Some(tone(k))));
         assert_eq!(taken(Some(9)), taken(None), "one it no longer offers");
         assert_eq!(palette.taken(None, dark, track).map(|c| c.track[3]), Some(77));
     }
 
+    fn hue_of(c: [u8; 3]) -> f64 {
+        let (_, a, b) = oklab(c);
+        b.atan2(a).to_degrees().rem_euclid(360.0)
+    }
+
+    /// How far round the wheel from one hue to another, and which way.
+    fn turn(from: f64, to: f64) -> f64 {
+        (to - from + 540.0).rem_euclid(360.0) - 180.0
+    }
+
+    const GROUND: [u8; 3] = [0x1c, 0x1c, 0x22];
+
     #[test]
-    fn two_more_are_as_light_as_the_accent_and_far_from_it_and_a_grey_one_has_greys() {
-        let hue = |c| {
-            let (_, a, b) = oklab(c);
-            b.atan2(a).to_degrees()
-        };
-        for accent in [[0xd8, 0x64, 0x7e], [0x8f, 0xb0, 0xe8], [0x7f, 0xc0, 0x6a]] {
-            let all = beside(accent, [0x1c, 0x1c, 0x22]);
-            let apart = |x: f64, y: f64| ((x - y + 540.0) % 360.0 - 180.0).abs();
-            for other in all {
-                assert!((oklab(other).0 - oklab(accent).0).abs() < 0.03, "{accent:?} {other:?}");
-                assert!(apart(hue(other), hue(accent)) > 90.0, "{accent:?} {other:?}");
-            }
-            assert!(apart(hue(all[0]), hue(all[1])) > 90.0);
+    fn two_more_are_of_the_accent_s_family_and_never_olive() {
+        for h in 0..360 {
+            let accent = from_lch(0.75, 0.13, h.into());
+            let [one, two] = beside(accent, GROUND, &[0.0; BINS]);
+            let offs = [one, two].map(|c| turn(h.into(), hue_of(c)).abs());
+            assert!(offs.iter().all(|off| (20.0..=78.0).contains(off)), "{h}: {offs:?}");
+            assert!(turn(hue_of(one), hue_of(two)).abs() > 25.0, "{h}: told from each other");
+            assert!([one, two].iter().all(|c| !(97.0..131.0).contains(&hue_of(*c))), "{h}: {one:?} {two:?}");
+            let light = [one, two].map(|c| oklab(c).0);
+            assert!(light[0] > 0.78 && light.iter().all(|l| (0.67..0.84).contains(l)), "{h}: {light:?}");
         }
-        let [one, two] = beside([0xe1; 3], [0x1c; 3]);
+    }
+
+    #[test]
+    fn the_picture_says_how_far_its_neighbours_are_and_which_is_first() {
+        let accent = from_lch(0.75, 0.13, 220.0);
+        let mut hues = [0.0; BINS];
+        (hues[24], hues[19], hues[3]) = (0.2, 0.05, 0.7);
+        let offs = beside(accent, GROUND, &hues).map(|c| turn(220.0, hue_of(c)).round());
+        assert!((offs[0] - 28.0).abs() < 4.0 && (offs[1] + 28.0).abs() < 4.0, "{offs:?}: more at 245 than at 195, both nearer than they may be");
+        hues[24] = 0.0;
+        hues[17] = 0.1;
+        let offs = beside(accent, GROUND, &hues).map(|c| turn(220.0, hue_of(c)).round());
+        assert!((-45.0..-32.0).contains(&offs[0]) && (offs[1] - 38.0).abs() < 4.0, "{offs:?}: between the two it has, and the usual where it has none");
+    }
+
+    #[test]
+    fn a_grey_accent_has_paler_greys() {
+        let [one, two] = beside([0xe1; 3], [0x1c; 3], &[0.0; BINS]);
         assert!(one[0] == one[1] && one[1] == one[2] && 0xe1 > one[0] && one[0] > two[0] && two[0] > 0x50, "{one:?} {two:?}");
     }
 
@@ -499,9 +575,10 @@ mod tests {
     fn every_accent_is_equally_light_on_the_panel() {
         let dark = [0x1c, 0x1c, 0x22];
         let l = |h: f32| oklab(tones(HueChroma { h, c: 0.15 }, HueChroma { h, c: 0.05 }, dark).0).0;
-        for h in [30.0, 100.0, 150.0, 260.0, 320.0] {
+        for h in [30.0, 80.0, 150.0, 260.0, 320.0] {
             assert!((l(h) - 0.75).abs() < 0.02, "hue {h}: L {}", l(h));
         }
+        assert!(l(105.0) > 0.82, "what would be olive is a yellow");
         // On a light background the accent goes dark instead.
         let light = oklab(tones(HueChroma { h: 260.0, c: 0.15 }, HueChroma { h: 260.0, c: 0.05 }, [0xf0, 0xf0, 0xf0]).0).0;
         assert!(light < 0.6);

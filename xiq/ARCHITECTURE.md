@@ -514,14 +514,26 @@ Where things of a kind stand together (the CPU, the memory and the disk; receive
 and sent; volume and brightness; the settings' topics) they have one each, which says
 no more than that. What the user is asked about or warned of is not a matter of
 accents. They are frosted if the theme says so and are the monitor's own while it
-takes its wallpaper's colours; `accent_solid()` is for working out other colours. A
-wallpaper gives all three, and one picked by hand gets two to go with it
-(`wallpaper::beside`). Text on them is `on_accent()`, `on_level()`, `on_mark()`. Any
-preview has a wallpaper's with `XIQ_WALL=/a.jpg`, and as many as `XIQ_ACCENTS=3` says.
+takes its wallpaper's colours; `accent_solid()` is for working out other colours.
+
+The other two are always a family of the first (`wallpaper::beside`), for one picked by
+hand as for a wallpaper's: its neighbours on the colour wheel, one a bit lighter and one a
+bit darker, and how far off they are the picture says. Colours picked from it far apart
+clash, whatever picture they are from. None is ever between mustard and moss, which looks
+dirty beside anything, and a yellow is always a light one.
+
+The border style Blend (`border::BLEND`) runs through those in use, the first in the
+middle, round windows as round the bar, dock and panels. xic gets three colours for it
+(`ring-colours`); other compositors know two.
+
+Text on them is `on_accent()`, `on_level()`, `on_mark()`. Any preview has a wallpaper's
+with `XIQ_WALL=/a.jpg`, as many as `XIQ_ACCENTS=3` says, and the border's style by
+`XIQ_LINE=3`.
 
 When a wallpaper changes, `step_colours` turns them over as long as it arrives, and xic
 is told that time (`colour-fade-ms`) with the colours, all three of each monitor among
-them (`accents`), for programs that ask xic (`desk/` is what ours ask with). Both use the same curve (`Tween`'s sine,
+them as they look on the bar (`accents::told`), for programs that ask xic (`desk/` is what
+ours ask with). Both use the same curve (`Tween`'s sine,
 xic's `fades/tint.rs`): change one, change the other. The border and shadow are in no display list, so that
 `render` compares them itself (`Surf::redecorate`) and draws a surface anew
 whose border is no longer the theme's. A new kind of surface with one goes in

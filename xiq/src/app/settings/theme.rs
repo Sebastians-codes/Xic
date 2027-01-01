@@ -24,8 +24,12 @@ fn layout(c: &mut Ctx, v: &View, m: &Mon) {
     // One for all there is; an applet can only be without it.
     c.group("Border");
     let style = N::border::style();
-    c.choose("Border", "round the bar, panels and windows", &N::border::STYLES, Some(style as usize), &|k| Act::Border(k as u8));
-    c.also("outline focus ring frame line windows applets dock accent gradient");
+    let says = match style {
+        N::border::BLEND if count > 1 => "through your accents, round the bar, panels and windows",
+        _ => "round the bar, panels and windows",
+    };
+    c.choose("Border", says, &N::border::STYLES, Some(style as usize), &|k| Act::Border(k as u8));
+    c.also("outline focus ring frame line windows applets dock accent gradient two colours");
     if style != N::border::OFF {
         let widths: Vec<String> = (1..=N::border::WIDEST).map(|w| w.to_string()).collect();
         let widths: Vec<&str> = widths.iter().map(String::as_str).collect();

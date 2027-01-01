@@ -243,9 +243,9 @@ pub fn frame(b: &mut Buf, bg: &[u32], w: u32, h: u32, v: &View, fonts: &FontSet)
     crate::ui::scene::CpuRenderer::new(fonts).render(&items, b);
     // The border everything has, or where that is off a thin line of light.
     let light = [255, 255, 255, 32];
-    let line = N::border::line().unwrap_or(Line { from: light, to: light, width: 1.2 * k });
+    let line = N::border::line().unwrap_or(Line { run: [light; 3], width: 1.2 * k });
     for (r, radius, told) in rims {
-        let line = told.map_or(line, |c| Line { from: c, to: c, ..line });
+        let line = told.map_or(line, |c| Line { run: [c; 3], ..line });
         crate::ui::render::deco::ring(b, r, radius, line);
     }
     hits
