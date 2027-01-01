@@ -209,7 +209,7 @@ fn every_display_lists_its_modes_with_the_one_it_is_to_have_among_them() {
             wishes: vec![wish],
             ..Wanted::default()
         };
-        let found = plan::plans(&card, None, &[], &wanted, false).expect("the card answers");
+        let (_, found) = plan::plans(&card, None, &[], &wanted, false).expect("the card answers");
         let same = found
             .iter()
             .find(|p| p.name == plan.name)

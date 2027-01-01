@@ -13,6 +13,7 @@ use super::card::{Card, Property};
 use super::choose::{self, Connector, Feed};
 use super::dumb::ARGB8888;
 use super::lit::{self, Lit};
+use super::looks::{self, GivenUp};
 use super::uapi::{self, ModeInfo};
 use crate::desktop::monitors::screens;
 use crate::devices::edid;
@@ -122,14 +123,15 @@ fn overlay(card: &Card, plane: u32) -> Option<Overlay> {
 /// What of this card to show on: every connector with a display, or only the
 /// one named, the built-in panel first, each in the mode `wanted` or else its
 /// usual one. Those of `kept` stay on their CRTCs.
-/// With `probe` the displays are looked at anew.
+/// With `probe` the displays are looked at anew. Beside the plans comes what
+/// every connector said.
 pub fn plans(
     card: &Card,
     named: Option<&str>,
     kept: &[Feed],
     wanted: &Wanted,
     probe: bool,
-) -> io::Result<Vec<Plan>> {
+) -> io::Result<(Vec<Connector>, Vec<Plan>)> {
     card.use_atomic()?;
     let (crtcs, ids) = card.resources()?;
     let all = connectors(card, &ids, probe)?;
@@ -153,7 +155,7 @@ pub fn plans(
         made.cursor_size = size;
         found.push(made);
     }
-    Ok(found)
+    Ok((all, found))
 }
 
 fn plan(
@@ -273,7 +275,9 @@ pub fn find(
     let mut why = failed("no card");
     for path in paths {
         let found = Card::open(&path).and_then(|card| {
-            let plans = plans(&card, connector, &[], &Wanted::default(), true)?;
+            let (all, plans) = plans(&card, connector, &[], &Wanted::default(), true)?;
+            let said = looks::said(&all, &GivenUp::default());
+            crate::log!(Level::Info, "{}: {said}", path.display());
             Ok((card, plans))
         });
         match found {

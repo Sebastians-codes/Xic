@@ -122,6 +122,9 @@ fn on_the_display() -> io::Result<()> {
     let card = variable(config::DRM_DEVICE_VARIABLE);
     let connector = variable(config::CONNECTOR_VARIABLE);
     let bus = variable("DBUS_SYSTEM_BUS_ADDRESS");
+    // Bound before the first look at the connectors, so that what a monitor
+    // says while xic opens the display is kept for the loop.
+    let monitor = udev::Monitor::new();
     let display = open::open(Wanted {
         direct: variable(config::DIRECT_VARIABLE).is_some(),
         card: card.as_deref().map(Path::new),
@@ -137,10 +140,11 @@ fn on_the_display() -> io::Result<()> {
     let session = display.session.is_some();
     if let Some(session) = display.session {
         // Without udev's word, what is plugged in later stays unseen.
-        let monitor = udev::Monitor::new();
         let failed = monitor.as_ref().err();
         failed.inspect(|e| xic::log!(Level::Warn, "no device messages: {e}"));
         server.use_hardware(Hardware::new(Some(session), monitor.ok()));
+        // The first look may have been a stale one, before the card was ours.
+        server.displays_unsure();
     }
     draw_pointer(&mut server);
     if let Some(runtime) = variable("XDG_RUNTIME_DIR") {

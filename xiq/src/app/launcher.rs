@@ -29,8 +29,7 @@ impl AppState {
                     self.dirty_launcher();
                 }
             }
-            // The output with keyboard focus; fall back to the first.
-            Some(mode) => self.launcher_open(mode, self.outs.iter().position(|o| o.name == self.model.comp.focused_output).unwrap_or(0)),
+            Some(mode) => self.launcher_open(mode, self.focused_out()),
         }
     }
 
@@ -440,5 +439,41 @@ impl AppState {
                 d.surf.change = Change::Full; // come back to unmap
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A monitor that is let go leaves its slot behind, under its name: what
+    /// is asked for on it afterwards has to land on the slot that is there.
+    #[test]
+    fn a_monitor_added_again_under_its_name_is_the_one_found() {
+        let mut app = AppState { runner: None, ..Default::default() };
+        let (sock, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let backend = wayland_client::backend::Backend::connect(sock).unwrap();
+        let output = <wayland_client::protocol::wl_output::WlOutput as wayland_client::Proxy>::inert(backend.downgrade());
+        let add = |app: &mut AppState, name: &str, global: u32| {
+            let mut o = Out::new(output.clone());
+            (o.name, o.global, o.screen_w) = (name.into(), global, 1920);
+            app.outs.push(o);
+        };
+        add(&mut app, "A", 1);
+        add(&mut app, "B", 2);
+        app.model.comp.focused_output = "B".into();
+        for (gone, next) in [(2, 3), (3, 4)] {
+            app.on_output_removed(gone);
+            add(&mut app, "B", next);
+            let there = app.outs.len() - 1;
+            assert_eq!(app.focused_out(), there);
+            app.launcher_cmd(Some(Mode::Apps), false);
+            assert_eq!(app.l_out, Some(there));
+            app.launcher_cmd(None, false);
+        }
+        // Nor is the gone one what is fallen back to.
+        app.on_output_removed(1);
+        app.model.comp.focused_output = "nowhere".into();
+        assert_eq!(app.focused_out(), 3);
     }
 }

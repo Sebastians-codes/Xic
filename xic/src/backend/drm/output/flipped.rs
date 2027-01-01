@@ -29,6 +29,7 @@ impl Drm {
                 screen.vblank = Some(flip.at);
             }
             screen.flipped(&self.card);
+            self.given_up.shows(screen.plan.pipe.connector);
             // Nobody's picture: only a small plane changed.
             if commit.source == Source::Kept {
                 if commit.again {

@@ -112,7 +112,7 @@ impl AppState {
 
     pub(super) fn dirty_titles(&mut self) {
         for o in &mut self.outs {
-            let shown = o.name == self.cards.output || o.drop(Kind::Titles).surf.conf.is_some();
+            let shown = (!o.gone && o.name == self.cards.output) || o.drop(Kind::Titles).surf.conf.is_some();
             if shown {
                 o.drop_mut(Kind::Titles).surf.change = Change::Full;
             }

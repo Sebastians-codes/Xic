@@ -249,6 +249,11 @@ impl Flips {
         self.darkened();
     }
 
+    /// Whether the display is to be off.
+    pub fn asleep(&self) -> bool {
+        self.asleep
+    }
+
     pub fn dark(&self) -> bool {
         self.dark
     }
