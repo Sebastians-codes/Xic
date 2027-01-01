@@ -452,6 +452,12 @@ test in fedup's `tests/`): change neither the name nor the lock alone.
 
 ## Clips
 
+xic's helpers (`config::HELPERS`: the portal, screenshots, clips, recordings)
+are this same binary started through `/proc/self/exe`, so that an update under a
+running session changes nothing for them. The kernel would list each as `exe`:
+`backend/helper.rs` names them (`xic-grec` is the clips', `xic-rec` a
+recording's), and whatever starts one goes through its `command`.
+
 `xic clip` (`backend/clip/`) is a process of its own, started by
 `event_loop/game/clip.rs` when a fullscreen game first has the focus with
 `clips` on, on a `Trust::Portal` connection. It hears single bytes on its input

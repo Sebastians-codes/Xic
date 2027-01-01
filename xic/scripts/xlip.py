@@ -1356,7 +1356,7 @@ class Xlip:
         home they were given."""
         ours = f"HOME={os.environ['HOME']}\0".encode()
         found = []
-        for pid in subprocess.run(["pgrep", "-f", f"^/proc/self/exe {kind} "], capture_output=True, text=True).stdout.split():
+        for pid in subprocess.run(["pgrep", "-f", f"^xic-[a-z]+ {kind} "], capture_output=True, text=True).stdout.split():
             try:
                 if ours in open(f"/proc/{pid}/environ", "rb").read():
                     found.append(pid)
