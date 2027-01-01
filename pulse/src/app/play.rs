@@ -13,9 +13,10 @@ use qxtui::{Color, Rect};
 
 use super::Pulse;
 use super::head::MARGIN;
-use super::ink::{ago, warmth};
+use super::ink::warmth;
 use super::sketch::{At, Sketch, grain, within};
 use crate::game::{Gait, Play};
+use crate::words::ago;
 
 /// Seconds that are seen of it. A little more of it is kept: it is shown a look behind.
 pub const SECONDS: f32 = 10.0;

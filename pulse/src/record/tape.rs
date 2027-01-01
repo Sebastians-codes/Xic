@@ -4,7 +4,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use super::{Frame, GAP, Kept, Record};
-use crate::body::{LOOK, Pace, TREND, Waiting};
+use crate::body::{Did, LOOK, Pace, TREND, Trace, Waiting, beats};
 use crate::game::{self, Play, Spell};
 use crate::heart::{Beat, Drive};
 
@@ -69,6 +69,13 @@ impl Tape {
         })
     }
 
+    /// Goes on to a frame that comes after it.
+    pub fn end_with(&mut self, frame: Frame) {
+        if self.0.last().is_none_or(|last| last.at < frame.at) {
+            self.0.push(frame);
+        }
+    }
+
     /// The games as they ran in the seconds before a moment, as far as they were played then.
     pub fn games(&self, at: f64) -> Vec<Play> {
         let Some(end) = self.0.len().checked_sub(1) else { return Vec::new() };
@@ -109,6 +116,26 @@ impl Tape {
             .collect();
         loads.extend(before.into_values().map(|load| faded(load, 1.0 - part)));
         loads
+    }
+
+    /// What a program did at each frame. Where nobody recorded there is a moment without anything.
+    pub fn trace(&self, name: &str) -> Trace {
+        let mut trace = Vec::with_capacity(self.0.len());
+        for (nth, frame) in self.0.iter().enumerate() {
+            let before = nth.checked_sub(1).map(|before| self.0[before].at);
+            if before.is_some_and(|before| frame.at - before > GAP) {
+                trace.push((frame.at - LOOK, None));
+            }
+            // one that is not in it did nothing, or was not there
+            let kept = frame.loads.iter().find(|kept| &*kept.name == name);
+            let did = kept.map_or_else(Did::default, |kept| Did {
+                beats: beats(kept.share),
+                held: kept.held.all() as f32,
+                traffic: kept.traffic,
+            });
+            trace.push((frame.at, Some(did)));
+        }
+        trace
     }
 
     /// A value for each look up to a moment, the newest last, as far back as it was recorded.

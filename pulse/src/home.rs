@@ -27,6 +27,67 @@ struct Window<'a> {
     title: String,
     monitor: Option<&'a str>,
     process: Option<u32>,
+    /// What xiq calls it by.
+    number: Option<u32>,
+    x11: bool,
+    app: String,
+}
+
+/// A window of a program, or the one it runs in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Open {
+    pub title: String,
+    pub monitor: Option<String>,
+    /// What xiq calls it by; none where xic is too old to say it.
+    pub number: Option<u32>,
+    /// It is another program's, and this one runs in there.
+    pub within: bool,
+}
+
+/// The windows of a program called `name` that runs as `pids`, the one that began first at the
+/// front, by what xic `said` of them all. One without any has that in which it runs.
+pub fn windows(root: &Path, pids: &[i32], name: &str, said: &str) -> Vec<Open> {
+    let all: Vec<Window<'_>> = said.lines().filter_map(window).collect();
+    let open = |within: bool, fits: &dyn Fn(&Window<'_>) -> bool| {
+        let found = all.iter().filter(|window| fits(window)).map(|window| Open {
+            title: window.title.clone(),
+            monitor: window.monitor.map(str::to_owned),
+            number: window.number,
+            within,
+        });
+        Some(found.collect::<Vec<_>>()).filter(|found| !found.is_empty())
+    };
+    let of = |process: u32| move |window: &Window<'_>| window.process == Some(process);
+    let own = |window: &Window<'_>| {
+        pids.iter().any(|pid| u32::try_from(*pid).is_ok_and(|pid| of(pid)(window)))
+    };
+    // those of X11 are all of one process, which shows them for the others
+    let called = |window: &Window<'_>| {
+        let last = window.app.rsplit('.').next().unwrap_or_default();
+        window.x11 && (window.app.eq_ignore_ascii_case(name) || last.eq_ignore_ascii_case(name))
+    };
+    let around = || {
+        let first = u32::try_from(*pids.first()?).ok()?;
+        let set = std::fs::read(root.join(first.to_string()).join("environ")).unwrap_or_default();
+        let set = String::from_utf8_lossy(&set);
+        let variable = |name: &str| {
+            let all = set.split('\0').filter_map(|set| set.split_once('='));
+            all.into_iter().find(|(key, _)| *key == name).map(|(_, value)| value.to_owned())
+        };
+        let Home { line, session } = Home::of(root, first, variable);
+        let started = line.iter().skip(1).find_map(|process| open(true, &of(*process)));
+        started.or_else(|| {
+            let session = session?;
+            open(true, &|window| ends_with(&window.title, &session))
+        })
+    };
+    open(false, &own).or_else(|| open(false, &called)).or_else(around).unwrap_or_default()
+}
+
+/// Whether a window is titled with the name of that hyq at the end.
+fn ends_with(title: &str, session: &str) -> bool {
+    let before = title.strip_suffix(session);
+    before.is_some_and(|before| before.is_empty() || before.ends_with("· "))
 }
 
 impl Home {
@@ -55,10 +116,7 @@ impl Home {
         });
         let session = || {
             let name = self.session.as_deref()?;
-            pick(&|window| {
-                let before = window.title.strip_suffix(name);
-                before.is_some_and(|before| before.is_empty() || before.ends_with("· "))
-            })
+            pick(&|window| ends_with(&window.title, name))
         };
         started.or_else(session).or_else(|| pick(&named))?.map(str::to_owned)
     }
@@ -72,11 +130,13 @@ fn is_pulse(title: &str) -> bool {
 
 /// `app_id "…"  title "…"`, then `on CONNECTOR`, `process N` and more, two spaces between them.
 fn window(line: &str) -> Option<Window<'_>> {
-    let (_, rest) = quoted(line.strip_prefix("app_id ")?)?;
+    let (app, rest) = quoted(line.strip_prefix("app_id ")?)?;
     let (title, rest) = quoted(rest.trim_start().strip_prefix("title ")?)?;
     let said = |what: &str| rest.split("  ").find_map(|word| word.strip_prefix(what));
-    let process = said("process ").and_then(|process| process.parse().ok());
-    Some(Window { title, monitor: said("on "), process })
+    let number = |what: &str| said(what).and_then(|number| number.parse().ok());
+    let (process, number) = (number("process "), number("window "));
+    let x11 = rest.split("  ").any(|word| word == "x11");
+    Some(Window { title, monitor: said("on "), process, number, x11, app })
 }
 
 #[cfg(test)]
@@ -138,6 +198,31 @@ mod tests {
         for said in ["", old, others] {
             assert_eq!(on(&[9, 7], None, said, Some("DP-1")), None, "{said}");
         }
+    }
+
+    #[test]
+    fn a_program_has_its_own_windows_or_the_one_it_runs_in() {
+        let folder = Folder::new("windows");
+        for (pid, parent) in [(30, 20), (20, 10), (10, 1), (41, 40), (40, 1), (50, 1)] {
+            let stat =
+                format!("{pid} (x) S {parent} 1 1 0 -1 1 9 9 9 9 1 1 3 4 20 0 5 0 90 99 8 7");
+            folder.write(&format!("{pid}/stat"), &stat);
+        }
+        folder.write("41/environ", "A=1\0HYQ=hyq2\0");
+        let said = "app_id \"foot\"  title \"~\"  on DP-1  process 10  window 3\n\
+                    app_id \"web\"  title \"one\"  on DP-2  process 50  window 4\n\
+                    app_id \"web\"  title \"two\"  process 50  window 5\n\
+                    app_id \"hyq\"  title \"vim · hyq2\"  on DP-1  process 77  window 6\n\
+                    app_id \"steam\"  title \"Steam\"  on DP-1  process 78  window 7  x11\n";
+        let found = |pids: &[i32], name: &str| {
+            let found = windows(&folder.0, pids, name, said);
+            found.iter().map(|open| (open.number.unwrap(), open.within)).collect::<Vec<_>>()
+        };
+        assert_eq!(found(&[50, 51], "web"), [(4, false), (5, false)]);
+        assert_eq!(found(&[30], "cargo"), [(3, true)], "in a terminal");
+        assert_eq!(found(&[41], "node"), [(6, true)], "in a hyq, whose window is another's");
+        assert_eq!(found(&[99], "Steam"), [(7, false)], "X11 says no process");
+        assert_eq!(found(&[99], "nobody"), []);
     }
 
     #[test]

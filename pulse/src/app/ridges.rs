@@ -241,6 +241,7 @@ mod tests {
             held: Held::default(),
             count: shares.len(),
             busy: shares.to_vec(),
+            traffic: None,
             parts: Vec::new(),
             trend: VecDeque::new(),
             jumped: false,

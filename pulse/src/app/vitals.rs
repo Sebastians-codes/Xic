@@ -11,12 +11,14 @@ use qxtui::core::theme::Theme;
 use qxtui::render::{TextStyle, width};
 
 use super::Pulse;
+use super::glide::between;
 use super::head::MARGIN;
-use super::ink::{bytes, pace, warmth};
+use super::ink::warmth;
 use super::play;
 use super::sketch::{At, Sketch, within};
 use crate::body::{LOOK, Signs};
 use crate::read::vitals::{Battery, Charge};
+use crate::words::{bytes, pace};
 
 const NAMES: i32 = 10;
 const TRACE: i32 = 18;
@@ -74,31 +76,35 @@ fn rows<'a>(signs: &'a Signs, app: &Pulse, theme: &Theme) -> Vec<(Row, Shows<'a>
     // one that is at rest steps back
     let told = |sign: &str, by: f32| match by {
         0.0 => (format!("{sign} 0"), theme.dim),
-        by => (format!("{sign} {}", pace(by)), theme.text),
+        by => {
+            let color = theme.dim.mix(theme.text, between(by, 0.0, 2000.0));
+            (format!("{sign} {}", pace(by)), color)
+        }
     };
     let share = |share: f32, warm: f32| {
-        let color = if warm > 0.05 { warmth(theme, warm) } else { theme.text };
+        let color = theme.text.mix(warmth(theme, warm), between(warm, 0.02, 0.12));
         (format!("{:.0}%", share * 100.0), color)
     };
     let degrees = |of: f32| {
-        let color = if hot(of) > 0.05 { warmth(theme, hot(of)) } else { theme.dim };
+        let color = theme.dim.mix(warmth(theme, hot(of)), between(hot(of), 0.02, 0.12));
         (format!("{of:.0}°"), color)
     };
     let none = || plain(String::new());
 
-    let (cpu, memory) = (signs.cpu.now, signs.memory.now);
+    let seen = &app.seen;
+    let (cpu, memory) = (seen.cpu, seen.memory);
     let mut rows = vec![
         (
             Row {
                 name: "processor".into(),
-                values: [share(cpu, cpu), signs.heat.map_or_else(none, degrees)],
+                values: [share(cpu, cpu), signs.heat.map_or_else(none, |_| degrees(seen.heat))],
             },
             Shows::Threads,
         ),
         (
             Row {
                 name: "memory".into(),
-                values: [share(memory, scarce(memory)), plain(bytes(app.body.memory.used()))],
+                values: [share(memory, scarce(memory)), plain(bytes(seen.used as u64))],
             },
             Shows::Past(&signs.memory.trend, |used| used, scarce),
         ),
@@ -114,22 +120,20 @@ fn rows<'a>(signs: &'a Signs, app: &Pulse, theme: &Theme) -> Vec<(Row, Shows<'a>
         };
         rows.insert(1, (Row { name, values }, Shows::Nothing));
     }
-    let (network, disk) = (signs.network.now, signs.disk.now);
     let flows = [
-        ("network", ["↓", "↑"], network, &signs.network.trend),
-        ("disk", ["r", "w"], disk, &signs.disk.trend),
+        ("network", ["↓", "↑"], seen.network, &signs.network.trend),
+        ("disk", ["r", "w"], seen.disk, &signs.disk.trend),
     ];
     rows.extend(flows.map(|(name, [into, out], now, trend)| {
         let values = [told(into, now.into), told(out, now.out)];
         (Row { name: name.into(), values }, Shows::Past(trend, flow, |_| 0.0))
     }));
-    rows.extend(signs.cards.iter().map(|card| {
+    rows.extend(signs.cards.iter().zip(&seen.cards).map(|(card, &[busy, heat])| {
         let Some(doing) = card.sign.now else {
             let values = [none(), ("asleep".to_owned(), theme.dim)];
             return (Row { name: card.maker.into(), values }, Shows::Nothing);
         };
-        let busy = doing.busy.map(|busy| f32::from(busy) / 100.0);
-        let heat = doing.heat.map(|heat| heat as f32 / 1000.0);
+        let (busy, heat) = (doing.busy.map(|_| busy), doing.heat.map(|_| heat));
         let awake = || ("awake".to_owned(), theme.dim);
         let values =
             [busy.map_or_else(awake, |busy| share(busy, busy)), heat.map_or_else(none, degrees)];

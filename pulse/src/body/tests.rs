@@ -1,12 +1,24 @@
 use std::time::Duration;
 
 use super::*;
+use crate::flows::Moved;
 use crate::read::vitals::{self, Vitals};
 use crate::read::{Ticks, Waits};
+use crate::record::{Frame, Kept, Tape};
 
 fn proc(pid: i32, name: &str, ticks: u64, ram: u64) -> Proc {
     let (name, held) = (name.into(), Held { ram, swapped: 0 });
-    Proc { pid, parent: 1, started: 1, name, mine: true, ticks, held, threads: 1 }
+    Proc {
+        pid,
+        parent: 1,
+        started: 1,
+        name,
+        mine: true,
+        ticks,
+        held,
+        threads: 1,
+        ..Proc::default()
+    }
 }
 
 /// Second `second` of a machine of 100 ticks a second, `busy` of them in use so far.
@@ -193,4 +205,78 @@ fn a_stutter_is_noted_where_it_was_and_only_once() {
     let told: Vec<(f64, f32)> = body.history.iter().map(|m| (m.at, m.games[0].1)).collect();
     let late: Vec<_> = told.iter().filter(|(_, stutter)| *stutter > 0.0).collect();
     assert_eq!(late, [&(5.0, 0.1)], "{told:?}");
+}
+
+#[test]
+fn the_last_minute_of_each_program_and_process_is_known() {
+    let mut body = Body::default();
+    for second in 1..200 {
+        let moved = |into: u64, written: Option<u64>| Moved {
+            disk: written.map(|out| Flow { into: 0, out }),
+            links: Flow { into, out: second * 10 },
+        };
+        let web = |pid: i32, into: u64, disk: bool| Proc {
+            moved: Some(moved(second * into, disk.then_some(second * 500))),
+            ..proc(pid, "web", second * 10, 5)
+        };
+        let all = vec![web(10, 1000, true), web(11, 200, false), proc(12, "calm", 0, 1)];
+        body.take(sample(second, second * 20, all));
+    }
+    let web = body.past("web", None).unwrap();
+    assert_eq!(web.len(), TREND, "and no more than that");
+    let did = web.back().unwrap();
+    let moves = did.traffic.unwrap();
+    assert_eq!((did.held, moves.links), (10.0, Pace { into: 1200.0, out: 20.0 }));
+    assert_eq!(moves.disk, Some(Pace { into: 0.0, out: 500.0 }));
+    let one = body.past("web", Some(11)).unwrap();
+    let last = one.back().unwrap();
+    let moves = last.traffic.unwrap();
+    assert_eq!((one.len(), moves.links.into), (TREND, 200.0));
+    assert!((last.beats * 2.0 - did.beats).abs() < 0.01);
+    assert_eq!(moves.disk, None, "that only the system knows");
+    assert_eq!(body.past("calm", None).unwrap().back().unwrap().traffic, None, "nobody looked");
+    assert!(body.past("gone", None).is_none());
+
+    // one that ended is forgotten
+    body.take(sample(200, 4000, vec![proc(12, "calm", 0, 1)]));
+    assert!(body.past("web", None).is_none() && body.own.len() == 1);
+}
+
+#[test]
+fn what_was_recorded_before_the_first_look_is_the_start_of_the_last_minute() {
+    let kept = |name: &str, share: f32| Kept {
+        name: name.into(),
+        share,
+        held: Held { ram: 100, swapped: 0 },
+        count: 1,
+        parts: vec![share],
+        traffic: Some(Traffic { disk: None, links: Pace { into: 50.0, out: 0.0 } }),
+    };
+    let mut tape = Tape::default();
+    for n in 0..8 {
+        let at = 960.0 + f64::from(n) * 5.0;
+        let loads = vec![kept("web", 0.1)];
+        tape.end_with(Frame { at, share: 0.2, loads, ..Frame::default() });
+    }
+    let mut body = Body::default();
+    for second in 1..4 {
+        let procs = vec![proc(10, "web", second * 30, 300), proc(11, "new", second * 20, 1)];
+        body.take(Sample {
+            wall: 1000.0 + second as f64 * LOOK,
+            ..sample(second, second * 50, procs)
+        });
+    }
+    let at = 1000.0 + 3.0 * LOOK;
+    body.remember(tape, at);
+    let web = body.past("web", None).unwrap();
+    let all = [web.len(), body.signs.cpu.trend.len(), body.loads[0].trend.len()];
+    // back to the first frame, which is 41.5 seconds before the last look
+    assert_eq!(all, [84; 3]);
+    let first = web[0];
+    assert!((first.beats - beats(0.1)).abs() < 0.1 && first.held == 100.0, "{first:?}");
+    assert_eq!(first.traffic.unwrap().links.into, 50.0);
+    assert!((body.signs.cpu.trend[0] - 0.2).abs() < 1e-3);
+    // from the last frame it goes to what was seen first
+    let way: Vec<f32> = web.iter().skip(70).map(|did| did.beats).collect();
+    assert!(way.windows(2).all(|pair| pair[0] <= pair[1] + 0.01), "{way:?}");
 }

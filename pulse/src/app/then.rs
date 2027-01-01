@@ -10,6 +10,8 @@ use crate::record::Tape;
 
 /// Seconds before now that are now: the record is behind by as much as two of its frames.
 const NEAR: f64 = 15.0;
+/// Seconds that its last frame may lie before the first look: one comes every five.
+const LATE: f64 = 8.0;
 /// Seconds before a moment that the field shows, and a few after it.
 const BEFORE: f64 = 90.0;
 const AFTER: f64 = 6.0;
@@ -19,6 +21,8 @@ pub struct Then {
     pub at: f64,
     /// It stays under somebody's hand. Else it goes on as time does.
     pub held: bool,
+    /// Somebody had it stand still.
+    pub still: bool,
     /// What was recorded around it.
     pub tape: Tape,
     /// The look the figures are of, by the clock on the wall.
@@ -76,12 +80,23 @@ impl Pulse {
     pub fn beat(&mut self, now: f64) {
         let passed = (now - self.now).clamp(0.0, 0.25);
         self.now = now;
-        let Some(then) = &mut self.then else { return self.heart.run(now, self.body.drive()) };
-        then.heart.run(now, then.body.drive());
-        if !then.held {
-            then.at += passed;
+        // what others hear is how it beats now, whatever is shown here
+        let (body, heart) = match &mut self.then {
+            Some(then) => (&then.body, &mut then.heart),
+            None => (&self.body, &mut self.heart),
+        };
+        if let Some(beat) = heart.run(now, body.drive()) {
+            (self.listener)(beat);
         }
-        self.show();
+        if let Some(then) = &mut self.then {
+            if !then.held && !then.still {
+                then.at += passed;
+            }
+            self.show();
+        }
+        self.seen.follow(&self.body, passed as f32);
+        let stands = self.then.as_ref().is_some_and(|then| then.held || then.still);
+        self.trail(if stands { 0.0 } else { passed }, passed);
     }
 
     /// Goes to a time of the past, or as near to it as the record does.
@@ -113,6 +128,7 @@ impl Pulse {
                 self.then = Some(Then {
                     at,
                     held: false,
+                    still: false,
                     tape: Tape::default(),
                     look: f64::NAN,
                     body: std::mem::replace(&mut self.body, body),
@@ -131,6 +147,13 @@ impl Pulse {
         }
     }
 
+    /// Has the past stand still, or go on.
+    pub fn stand(&mut self) {
+        if let Some(then) = &mut self.then {
+            then.still ^= true;
+        }
+    }
+
     /// Shows what is now. Answers whether it did not already.
     pub fn to_now(&mut self) -> bool {
         let Some(then) = self.then.take() else { return false };
@@ -138,6 +161,23 @@ impl Pulse {
         (self.body, self.heart) = (then.body, then.heart);
         self.body.set_order(order);
         true
+    }
+
+    /// Has the last minute begin with what the recorder wrote before pulse was opened, once that
+    /// was read.
+    pub(super) fn remember(&mut self) {
+        let record = self.record.read().unwrap_or_else(PoisonError::into_inner);
+        let at = self.looked.1;
+        let first = *self.began.get_or_insert(at);
+        // it is read from its beginning on, and by then is not where pulse began
+        let near = record.ends().is_some_and(|[_, last]| last >= first - LATE);
+        if self.remembers || !near {
+            return;
+        }
+        let tape = record.tape(at - BEFORE, at);
+        drop(record);
+        self.remembers = true;
+        self.live_body().remember(tape, at);
     }
 
     /// Takes from the record what is to be seen of the moment.

@@ -1,6 +1,7 @@
 use pulse::accent;
 use pulse::read::Reader;
 use pulse::record::{self, Recorder};
+use pulse::tell::Teller;
 
 const HELP: &str = "\
 Shows what the machine does, as a heartbeat.
@@ -12,7 +13,8 @@ usage: pulse [--accent COLOUR]
                     takes the accent xic and xiq have on the monitor it is on,
                     and changes with it; where there is none, its theme's own
   --record          show nothing and write down what the machine does, for
-                    pulse to look back at: every five seconds, for a day
+                    pulse to look back at: every five seconds, for a day.
+                    What is wrong is told in a notification
   --version         say which version it is";
 
 fn main() -> std::io::Result<()> {
@@ -45,7 +47,10 @@ fn record() -> std::io::Result<()> {
     // a pulse that is open may be writing it: this one goes on once that is closed
     loop {
         if let Some(recorder) = Recorder::open(&folder)? {
-            return recorder.run(Reader::here(record::EVERY));
+            let mut teller = Teller::new(&folder, |name| std::env::var(name).ok());
+            return recorder.run(Reader::here(record::EVERY).with_flows(), |frame| {
+                teller.hear(frame);
+            });
         }
         std::thread::sleep(record::EVERY);
     }

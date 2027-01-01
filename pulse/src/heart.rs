@@ -88,11 +88,13 @@ impl Heart {
         Self { count: 0, beats: beats.into() }
     }
 
-    /// Goes on to `now`. Every beat that begins until then takes `drive`.
-    pub fn run(&mut self, now: f64, drive: Drive) {
+    /// Goes on to `now`. Every beat that begins until then takes `drive`; the last of them is
+    /// answered.
+    pub fn run(&mut self, now: f64, drive: Drive) -> Option<&Beat> {
         let next = self.beats.back().map_or(now, |last| last.at + f64::from(last.gap));
         // nobody looked for a while, or the machine slept: it does not catch up
         let mut next = if now - next > KEPT { now } else { next };
+        let before = self.count;
         while next <= now {
             self.count = self.count.wrapping_add(1);
             let gap = 60.0 / drive.rate.max(1.0) * (1.0 + drive.uneven * stagger(self.count));
@@ -102,6 +104,7 @@ impl Heart {
         while self.beats.front().is_some_and(|beat| now - beat.at > KEPT) {
             self.beats.pop_front();
         }
+        self.beats.back().filter(|_| self.count != before)
     }
 
     /// How far it is from the last beat to the next, 0 to 1.
@@ -147,7 +150,9 @@ mod tests {
 
     fn gaps(drive: Drive) -> Vec<f32> {
         let mut heart = Heart::default();
-        (0..300).for_each(|frame| heart.run(f64::from(frame) * 0.1, drive));
+        for frame in 0..300 {
+            heart.run(f64::from(frame) * 0.1, drive);
+        }
         heart.beats().map(|beat| beat.gap).collect()
     }
 
@@ -181,6 +186,13 @@ mod tests {
         let beat = Beat { at: 0.0, gap: 0.33, drive: Drive { rate: 180.0, ..CALM } };
         assert!(beat.height(0.33).abs() < 0.02, "{}", beat.height(0.33));
         assert!(beat.peak() < 0.15);
+    }
+
+    #[test]
+    fn each_beat_is_answered_as_it_begins() {
+        let mut heart = Heart::default();
+        let began = (0..50).filter(|frame| heart.run(f64::from(*frame) * 0.1, CALM).is_some());
+        assert_eq!(began.collect::<Vec<_>>(), [0, 10, 20, 30, 40]);
     }
 
     #[test]

@@ -8,7 +8,7 @@ build = "../scripts/app-version.rs"
 
 [dependencies]
 qxtui = { git = "https://github.com/Sebastians-codes/QxTuiRust", branch = "main" }
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["net", "process"] }
 
 [lints.rust]
 unsafe_code = "forbid"

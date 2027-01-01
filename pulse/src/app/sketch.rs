@@ -5,6 +5,8 @@ use qxtui::core::canvas::Canvas;
 use qxtui::render::drawing::{Mark, MarkKind, Marks, Measure, Points, Units};
 use qxtui::render::{Anchor, TextStyle, width};
 
+use super::glide::between;
+
 #[derive(Default)]
 pub struct Sketch {
     points: Vec<At>,
@@ -20,10 +22,23 @@ pub struct Sketch {
     /// What the dots are on: they fade into it.
     ground: Color,
     /// Where words stand.
-    words: Vec<[At; 2]>,
+    words: Vec<([At; 2], f32)>,
+    /// How much of all of it is taken away, 0 to 1.
+    veil: f32,
 }
 
 pub type At = [f32; 2];
+
+/// Where something stands in light, in units.
+#[derive(Clone, Copy)]
+pub struct Shelf {
+    /// Where it begins and where nothing is left of it.
+    pub across: [f32; 2],
+    pub foot: f32,
+    /// How far up the light goes.
+    pub high: f32,
+}
+
 /// How high it is in a column, its colour and its alpha.
 pub type Glow = (f32, Color, f32);
 
@@ -37,10 +52,16 @@ impl Sketch {
     /// Empty, and for what `canvas` can draw.
     pub fn begin(&mut self, canvas: &Canvas<'_>) {
         self.words.clear();
+        self.veil = 0.0;
         self.dots = !canvas.has_shapes();
         self.ground = canvas.theme().overlay_ground();
         self.points.clear();
         self.marks.clear();
+    }
+
+    /// Of all that is drawn from now on only so much is seen, 0 to 1.
+    pub fn fade(&mut self, seen: f32) {
+        self.veil = 1.0 - seen;
     }
 
     /// What was drawn since it began, for the canvas: nothing can be added after it.
@@ -54,19 +75,21 @@ impl Sketch {
         self.dots
     }
 
-    /// Words are to stand there: what is drawn has to ask [`Sketch::open`].
-    pub fn leave(&mut self, room: [At; 2]) {
-        self.words.push(room);
+    /// Words are to stand there, of which so much is `seen`: what is drawn has to ask
+    /// [`Sketch::open`].
+    pub fn leave(&mut self, room: [At; 2], seen: f32) {
+        self.words.push((room, seen));
     }
 
     /// Where the first ones do.
     pub fn words(&self) -> Option<[At; 2]> {
-        self.words.first().copied()
+        self.words.first().map(|(room, _)| *room)
     }
 
     /// How much of a line may be seen at a place, 0 to 1: it makes way for words, and softly.
     pub fn open(&self, at: At) -> f32 {
-        self.words.iter().map(|words| self.beside(at, *words)).fold(1.0, f32::min)
+        let free = |(room, seen): &([At; 2], f32)| 1.0 - (1.0 - self.beside(at, *room)) * seen;
+        self.words.iter().map(free).fold(1.0, f32::min)
     }
 
     fn beside(&self, [x, y]: At, [[left, top], [right, foot]]: [At; 2]) -> f32 {
@@ -91,7 +114,8 @@ impl Sketch {
     }
 
     fn mark(&mut self, mark: Mark) {
-        self.marks.push(mark);
+        let alpha = part(f32::from(mark.alpha) / 255.0 * (1.0 - self.veil) + 1e-4);
+        self.marks.push(Mark { alpha, ..mark });
     }
 
     pub fn line(&mut self, from: At, to: At, width: f32, color: Color, alpha: f32) {
@@ -146,6 +170,30 @@ impl Sketch {
         }
     }
 
+    /// Light that stands on a line and goes out upwards and, over `soft`, to both sides: what it
+    /// lies behind is picked out.
+    pub fn pool(
+        &mut self,
+        [[left, top], [right, foot]]: [At; 2],
+        soft: f32,
+        (color, alpha): (Color, f32),
+        pixel: f32,
+    ) {
+        let wide = grain(pixel);
+        let begin = left - soft;
+        let columns = ((right + soft - begin) / wide) as usize;
+        for column in 0..columns {
+            let x = begin + (column as f32 + 0.5) * wide;
+            let alpha = alpha * inside([left, right], soft, x);
+            let light = [(0.0, 0.0), (0.3, 0.42), (0.65, 0.8), (1.0, 1.0)];
+            self.column(
+                x,
+                wide,
+                light.map(|(y, much)| (top + (foot - top) * y, color, alpha * much)),
+            );
+        }
+    }
+
     pub fn disc(&mut self, at: At, radius: f32, color: Color, alpha: f32) {
         self.glow(at, radius, 0.0, color, alpha);
     }
@@ -157,16 +205,35 @@ impl Sketch {
         self.mark(Mark { alpha, soft, ..Mark::disc(at, Measure::fixed(radius.max(0.0)), color) });
     }
 
-    /// Light that falls along a row from its left end and is lost towards the other: what is
-    /// chosen lies in it, and nothing around it is covered.
-    pub fn beam(&mut self, [from, to]: At, y: f32, high: f32, color: Color, alpha: f32) {
-        // one over the other, each a little shorter: no joint shows, and no end
-        let layers = 20;
-        for layer in 1..=layers {
-            let part = layer as f32 / layers as f32;
-            let end = from + high / 2.0 + (to - from) * part * part;
-            self.line([from + high / 2.0, y], [end, y], high, color, alpha / layers as f32);
+    /// A fine line that runs out to the right, and light standing on it, as it lies under a curve:
+    /// what is chosen or typed stands there, and nothing around it is covered.
+    pub fn shelf(
+        &mut self,
+        Shelf { across: [from, to], foot, high }: Shelf,
+        color: Color,
+        light: f32,
+    ) {
+        // how far along, and how much of it is left there
+        let parts = [0.0, 0.02, 0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9, 1.0];
+        let left = |part: f32| (part / 0.05).min(1.0) * (1.0 - part * part).powi(2);
+        let mut lay = |y: f32, wide: f32, alpha: f32| {
+            for pair in parts.windows(2) {
+                let [a, b] = [pair[0], pair[1]].map(|part| [from + (to - from) * part, y]);
+                if pair[0] == 0.0 {
+                    self.stroke(a, a, wide, color, 0.0);
+                }
+                self.stroke(a, b, wide, color, alpha * left(pair[1]));
+            }
+        };
+        const LAYERS: u32 = 14;
+        let wide = high / LAYERS as f32;
+        // a width goes by sixteenths of a unit: wider ones would shine on each other
+        let width = (wide * 16.0 + 0.01).floor().max(1.0) / 16.0;
+        for layer in 0..LAYERS {
+            let up = (layer as f32 + 0.5) / LAYERS as f32;
+            lay(foot - high * up, width, light * 0.34 * (1.0 - up).powf(1.6) * wide / width);
         }
+        lay(foot, 0.3, light * 0.9);
     }
 
     /// A line through all of the points.
@@ -176,19 +243,21 @@ impl Sketch {
         }
     }
 
-    /// A number or a time in thin round figures `high` units high, its first corner at `at`.
+    /// A number or a time, of digits and `:.+%`, in thin round figures `high` units high, its first corner at `at`.
     /// Answers how wide it is.
     pub fn figures(&mut self, text: &str, at: At, high: f32, wide: f32, color: Color) -> f32 {
         let mut x = at[0];
         for digit in text.bytes() {
-            if digit == b':' {
-                for y in [0.30, 0.74] {
-                    self.disc([x + high * 0.06, at[1] + y * high], wide * 0.75, color, 1.0);
-                }
-                x += high * 0.32;
-                continue;
+            let (points, wide_of): (&[f32], f32) = match digit {
+                b':' => (&[0.30, 0.74], 0.12),
+                b'.' => (&[0.97], 0.08),
+                _ => (&[], FIGURE),
+            };
+            for y in points {
+                let at = [x + high * wide_of / 2.0, at[1] + y * high];
+                self.disc(at, wide * 0.75, color, 1.0);
             }
-            for path in figure(digit - b'0') {
+            for path in figure(digit) {
                 let points: Vec<At> =
                     path.iter().map(|p| [x + p[0] * high, at[1] + p[1] * high]).collect();
                 self.path(&points, wide, color);
@@ -201,7 +270,7 @@ impl Sketch {
                     }
                 }
             }
-            x += high * (FIGURE + 0.20);
+            x += high * (wide_of + 0.20);
         }
         x - at[0] - high * 0.20
     }
@@ -220,26 +289,33 @@ fn figure(digit: u8) -> Vec<Vec<At>> {
     };
     let half = FIGURE / 2.0;
     match digit {
-        0 => vec![oval([half, 0.5], [half, 0.5], [0.0, 360.0])],
-        1 => vec![vec![[0.12, 0.17], [0.34, 0.0], [0.34, 1.0]]],
-        2 => {
+        b':' | b'.' => Vec::new(),
+        b'+' => vec![vec![[half, 0.34], [half, 0.86]], vec![[0.02, 0.60], [0.54, 0.60]]],
+        b'%' => vec![
+            oval([0.12, 0.20], [0.12, 0.17], [0.0, 360.0]),
+            oval([0.46, 0.82], [0.12, 0.17], [0.0, 360.0]),
+            vec![[0.50, 0.03], [0.08, 0.99]],
+        ],
+        b'0' => vec![oval([half, 0.5], [half, 0.5], [0.0, 360.0])],
+        b'1' => vec![vec![[0.12, 0.17], [0.34, 0.0], [0.34, 1.0]]],
+        b'2' => {
             let mut path = oval([half, 0.27], [0.26, 0.27], [-78.0, 128.0]);
             path.extend([[0.01, 1.0], [FIGURE, 1.0]]);
             vec![path]
         }
-        3 => vec![
+        b'3' => vec![
             oval([0.27, 0.24], [0.24, 0.24], [-72.0, 180.0]),
             oval([0.27, 0.74], [0.28, 0.26], [0.0, 252.0]),
         ],
-        4 => vec![vec![[0.42, 1.0], [0.42, 0.0], [0.0, 0.70], [FIGURE, 0.70]]],
-        5 => {
+        b'4' => vec![vec![[0.42, 1.0], [0.42, 0.0], [0.0, 0.70], [FIGURE, 0.70]]],
+        b'5' => {
             let mut path = vec![[0.51, 0.0], [0.10, 0.0], [0.06, 0.45]];
             path.extend(oval([0.27, 0.68], [0.28, 0.32], [-48.0, 236.0]));
             vec![path]
         }
-        6 => vec![six()],
-        7 => vec![vec![[0.0, 0.0], [FIGURE, 0.0], [0.18, 1.0]]],
-        8 => vec![
+        b'6' => vec![six()],
+        b'7' => vec![vec![[0.0, 0.0], [FIGURE, 0.0], [0.18, 1.0]]],
+        b'8' => vec![
             oval([half, 0.24], [0.23, 0.24], [0.0, 360.0]),
             oval([half, 0.74], [half, 0.26], [0.0, 360.0]),
         ],
@@ -279,10 +355,11 @@ impl Words {
         [[x * 2.0 - 2.0, y * units.row], [end * 2.0 + 2.0, (y + 1.0) * units.row]]
     }
 
-    pub fn paint(&self, canvas: &mut Canvas<'_>, [mut x, y]: At) {
-        let bg = canvas.theme().panel_bg;
+    /// Writes them, as much of them as is `seen`, 0 to 1.
+    pub fn paint(&self, canvas: &mut Canvas<'_>, [mut x, y]: At, seen: f32) {
+        let (bg, ground) = (canvas.theme().panel_bg, canvas.theme().overlay_ground());
         for (text, fg, bold) in &self.0 {
-            let ink = TextStyle { fg: *fg, bg, bold: *bold };
+            let ink = TextStyle { fg: fg.faded(ground, 1.0 - seen), bg, bold: *bold };
             canvas.free_text([x, y], text, ink, Anchor::Start);
             x += width::of_text(text) as f32;
         }
@@ -297,6 +374,12 @@ fn part(alpha: f32) -> u8 {
 fn along([a, b, c]: [At; 3], t: f32) -> At {
     let u = 1.0 - t;
     [0, 1].map(|i| u * u * a[i] + 2.0 * u * t * b[i] + t * t * c[i])
+}
+
+/// 1 between two places and 0 further than `soft` out of them, with a soft way between.
+pub fn inside([left, right]: At, soft: f32, x: f32) -> f32 {
+    let off = (left - x).max(x - right).max(0.0);
+    1.0 - between(off, 0.0, soft)
 }
 
 /// The part of the way from `a` to `b` that is between `left` and `right`.
