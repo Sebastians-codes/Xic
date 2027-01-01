@@ -52,6 +52,20 @@ impl Desktop {
         self.clients.of(window)
     }
 
+    /// The connector of the monitor a client's window is on, whether its
+    /// workspace is shown there or not.
+    pub fn connector_of(&self, client: WindowRef) -> Option<&str> {
+        let placement = self.layout.placement(self.clients.window(client)?)?;
+        let on = self.layout.monitor_info(placement.monitor)?;
+        Some(&on.connector)
+    }
+
+    /// What the shell calls this window by.
+    pub fn shell_number(&self, client: WindowRef) -> Option<u32> {
+        let number = self.number_of(self.clients.window(client)?);
+        (number > 0).then_some(number)
+    }
+
     /// What moved since this was last asked.
     pub fn take_moved(&mut self) -> Moved {
         std::mem::take(&mut self.moved)

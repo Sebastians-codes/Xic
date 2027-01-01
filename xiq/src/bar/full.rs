@@ -384,7 +384,7 @@ mod tests {
     fn laid_by(at: ScreenEdge, stats: &Stats, tray: &[TrayIcon], style: u8, w: u32, size: Size, parts: Parts) -> Laid {
         let model = BarModel { clock: "21:30".into(), date: DATE.into(), has_backlight: stats.battery.is_some(), vol: 0.5, ..Default::default() };
         let ws = Default::default();
-        let look = Look { alpha: 1.0, ws: &ws, vol: 0.5, bright: 0.7, mute: 0.0, night: 0.0, warm: 0.0, lit: Default::default() };
+        let look = Look { alpha: 1.0, ws: &ws, vol: 0.5, bright: 0.7, mute: 0.0, night: 0.0, heart: Default::default(), lit: Default::default() };
         let (fonts, snap) = (fonts(), Default::default());
         let v = Show { model: &model, look: &look, output: "A", stats, snap: &snap, tray, title: Some("a window"), style, size, at, pinned: None, fonts: &fonts };
         layout(&v, &parts, Some((SONG, 1.0)), w)

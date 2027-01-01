@@ -11,6 +11,7 @@ use super::EventLoop;
 use super::restart::Restart;
 use super::sources::Source;
 use crate::backend::child::Child;
+use crate::backend::helper;
 use crate::backend::trusted;
 use crate::config::{self, Keep, Privileged, Way};
 use crate::log::Level;
@@ -177,8 +178,8 @@ impl EventLoop {
         let [program, arguments @ ..] = of.argv else {
             return Err(io::ErrorKind::InvalidInput.into());
         };
-        let mut command = Command::new(program);
-        command.args(arguments).stdin(Stdio::null());
+        let mut command = helper::command(program, arguments);
+        command.stdin(Stdio::null());
         self.surroundings()(&mut command);
         command.env("WAYLAND_DISPLAY", path);
         Child::spawn(command)

@@ -19,6 +19,8 @@ pub mod gpu_choice;
 pub mod gpu_heard;
 pub mod headless;
 #[allow(unsafe_code)]
+pub mod helper;
+#[allow(unsafe_code)]
 pub mod inotify;
 #[allow(unsafe_code)]
 pub mod limits;

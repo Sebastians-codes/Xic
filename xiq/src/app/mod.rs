@@ -789,7 +789,6 @@ impl AppState {
         self.vol_disp.is_active()
             || self.bright_disp.is_active()
             || self.mute_disp.is_active()
-            || self.heart.is_active()
             || self.night_disp.is_active()
             || self.popups.is_active()
             || self.ws_anim.values().any(|a| a.active.is_active() || a.hover.is_active())
@@ -805,12 +804,13 @@ impl AppState {
         self.asked_check(Instant::now());
         self.trial_check(Instant::now());
         self.sync_looks();
+        self.step_heart(Instant::now());
         let vol = self.vol_disp.step(dt);
         if vol && self.popup_open(crate::bar::parts::Popup::Sound) {
             self.dirty_drop(Kind::Sys);
         }
         let mut looks =
-            [vol, self.bright_disp.step(dt), self.mute_disp.step(dt), self.night_disp.step(dt), self.heart.advance(dt), self.step_popups(dt)]
+            [vol, self.bright_disp.step(dt), self.mute_disp.step(dt), self.night_disp.step(dt), self.step_popups(dt)]
                 .contains(&true);
         let mut ws_moving = false;
         for a in self.ws_anim.values_mut() {

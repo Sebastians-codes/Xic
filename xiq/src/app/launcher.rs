@@ -64,6 +64,12 @@ impl AppState {
         self.dirty_launcher();
     }
 
+    /// How far out it is on monitor `i`: nowhere but on the one it was opened
+    /// on last, or one it was still leaving would keep a piece of it.
+    fn launcher_out(&self, i: usize) -> f32 {
+        if self.l_out == Some(i) { self.l_ext.value() } else { 0.0 }
+    }
+
     /// Where it stands on monitor `i`, and how it shows what it has.
     fn launcher_geom(&self, i: usize) -> view::Geom {
         view::Geom::for_screen(self.outs[i].screen(), &self.panels, self.launcher.pinned())
@@ -355,7 +361,7 @@ impl AppState {
         }
         let g = self.launcher_geom(i);
         self.place_launcher(i, g, qh);
-        let (rolled, shows) = g.stand.comes(self.l_ext.value(), self.fade_mgr.is_some());
+        let (rolled, shows) = g.stand.comes(self.launcher_out(i), self.fade_mgr.is_some());
         let anim = view::Anim { ext: rolled, body_h: self.l_body.value(), sel: self.l_sel.value() };
         let seen = anim.seen(&g);
         let ext = seen.w.min(seen.h);
@@ -445,6 +451,51 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FRAME: f32 = 1.0 / 60.0;
+
+    fn opened() -> AppState {
+        let mut app = crate::app::input::tests::two_monitors(STYLE_FULL, 0);
+        for o in &mut app.outs {
+            (o.screen_w, o.geom_w, o.geom_h) = (1920, 1920, 1080);
+        }
+        app.launcher_open(Mode::Apps, 0);
+        (0..60).for_each(|_| _ = app.step_launcher(FRAME));
+        assert_eq!((app.launcher_out(0), app.launcher_out(1)), (1.0, 0.0));
+        app
+    }
+
+    fn take_change(app: &mut AppState, out: usize) -> bool {
+        std::mem::replace(&mut app.outs[out].drop_mut(Kind::Launcher).surf.change, Change::Nothing) != Change::Nothing
+    }
+
+    #[test]
+    fn a_closed_launcher_is_drawn_until_nothing_of_it_is_left() {
+        let mut app = opened();
+        app.launcher_close();
+        let mut drawn = 1.0;
+        for _ in 0..60 {
+            app.step_launcher(FRAME);
+            if take_change(&mut app, 0) {
+                drawn = app.launcher_out(0);
+            }
+        }
+        assert_eq!(drawn, 0.0);
+    }
+
+    #[test]
+    fn one_opened_on_another_monitor_leaves_nothing_on_the_first() {
+        let mut app = opened();
+        app.launcher_close();
+        (0..5).for_each(|_| _ = app.step_launcher(FRAME));
+        assert!(app.launcher_out(0) > 0.1, "it is still on its way");
+        take_change(&mut app, 0);
+        app.launcher_open(Mode::Apps, 1);
+        app.step_launcher(FRAME);
+        assert!(take_change(&mut app, 0), "drawn once more");
+        assert_eq!(app.launcher_out(0), 0.0);
+        assert!(app.launcher_out(1) > 0.0);
+    }
 
     /// A monitor that is let go leaves its slot behind, under its name: what
     /// is asked for on it afterwards has to land on the slot that is there.

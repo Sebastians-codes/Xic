@@ -37,7 +37,6 @@ UNDO, REDO = at(946, 40), at(1016, 40)
 RECORD, KEY, MORE_DAYS, YES_RULE = at(581, 133), at(515, 179), at(1172, 357), at(1024, 484)
 RECORD_NOW, SMOOTHER = at(953, 133), at(1141, 239)
 ONLY_SOUND, SOUND_KEY = at(581, 421), at(515, 467)
-DOT = (1000, 170)
 # The first window's on the panel that asks what to record.
 TILE = (640, 700)
 NEXT_CARD = at(420, 165)
@@ -185,6 +184,20 @@ class Xlip:
         shot = e2e.screenshot()
         e2e.save(shot, f"{self.keep}/{name}.ppm")
         return shot
+
+    def dot(self):
+        """Where the bar says that something is recorded: behind the date,
+        which is not as long every day."""
+        width, _, stride, data = e2e.screenshot()
+        red = []
+        for y in range(150, 200):
+            for x in range(width // 4, width * 3 // 4):
+                r, g, b = data[y * stride + x * 4 : y * stride + x * 4 + 3]
+                if r > 180 and g < 90 and b < 90:
+                    red.append((x, y))
+        if len(red) < 20:
+            raise e2e.Failed("there is no dot in the bar")
+        return tuple(sum(at) // len(red) for at in zip(*red))
 
     def ask(self, *what):
         done = subprocess.run([XIQ, *what], env=self.env, capture_output=True, text=True, timeout=5)
@@ -1125,7 +1138,7 @@ class Xlip:
             e2e.until("the recorder", lambda: self.recorders("sound record"), 5)
             time.sleep(3)
             self.shot("sound-dot")
-            self.click(DOT)
+            self.click(self.dot())
             e2e.until("the recorder to end", lambda: not self.recorders("sound record"), 5)
             e2e.until("the recording", lambda: sounds() - was, 5)
             self.apart((sounds() - was).pop(), 2.5)
@@ -1276,7 +1289,7 @@ class Xlip:
         time.sleep(0.8)
         self.shot("area")
         self.drag((700, 400), (1101, 651), hold=0)
-        _, part = self.recorded(lambda: self.click(DOT))
+        _, part = self.recorded(lambda: self.click(self.dot()))
         if not (part[0] < whole[0] and part[1] < whole[1]):
             raise e2e.Failed(f"an area of {part}, the screen has {whole}")
         self.session.done("an area was recorded until the dot was clicked")
@@ -1316,7 +1329,7 @@ class Xlip:
         time.sleep(1.5)
         self.shot("pick-from-xlip")
         self.keys.tap(e2e.ENTER)
-        self.recorded(lambda: self.click(DOT), 2)
+        self.recorded(lambda: self.click(self.dot()), 2)
         self.session.done("xlip had a screen recorded")
 
         subprocess.run([self.xic, "set", "clip-rate", "30"], env=self.env, check=True)
@@ -1356,7 +1369,7 @@ class Xlip:
         home they were given."""
         ours = f"HOME={os.environ['HOME']}\0".encode()
         found = []
-        for pid in subprocess.run(["pgrep", "-f", f"^/proc/self/exe {kind} "], capture_output=True, text=True).stdout.split():
+        for pid in subprocess.run(["pgrep", "-f", f"^xic-[a-z]+ {kind} "], capture_output=True, text=True).stdout.split():
             try:
                 if ours in open(f"/proc/{pid}/environ", "rb").read():
                     found.append(pid)

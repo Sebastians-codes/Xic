@@ -25,6 +25,10 @@ pub struct Doing {
     pub heat: Option<i32>,
     /// Bytes of its own memory.
     pub held: Option<u64>,
+    /// What it takes, in thousandths of a watt, and whether the processor's is in it: some are
+    /// one chip.
+    pub power: Option<u32>,
+    pub with_cpu: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +53,8 @@ pub struct Battery {
     pub charge: Charge,
     /// Until it is empty or full, as it goes now.
     pub left: Option<Duration>,
+    /// What goes out of it or into it, in thousandths of a watt.
+    pub power: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -163,7 +169,15 @@ fn cards(sys: &Path, teller: &mut Teller) -> Vec<Card> {
                 .iter()
                 .find_map(|sensor| number(&sensor.join("temp1_input"))),
             held: number(&device.join("mem_info_vram_used")),
+            ..Doing::default()
         };
+        if let Some(sensor) = inside(&device.join("hwmon")).first() {
+            let of = |name: &str| number::<u64>(&sensor.join(name));
+            let power = of("power1_average").or_else(|| of("power1_input"));
+            doing.power = power.map(|power| (power / 1000) as u32);
+            // the voltage of the rest of the chip, which only one with a processor has
+            doing.with_cpu = text(&sensor.join("in1_label")).as_deref() == Some("vddnb");
+        }
         if maker == "NVIDIA" {
             // Being asked keeps this one awake. So it is only while a screen hangs on it, for
             // which it has to be awake anyway.
@@ -186,13 +200,43 @@ fn cards(sys: &Path, teller: &mut Teller) -> Vec<Card> {
     cards
 }
 
-fn battery(sys: &Path) -> Option<Battery> {
-    let supplies = inside(&sys.join("class/power_supply"));
-    let it = supplies.iter().find(|supply| {
+/// The folder of the machine's own battery.
+fn supply(sys: &Path) -> Option<PathBuf> {
+    inside(&sys.join("class/power_supply")).into_iter().find(|supply| {
         // a mouse has one as well
         let of_device = text(&supply.join("scope")).as_deref() == Some("Device");
         text(&supply.join("type")).as_deref() == Some("Battery") && !of_device
-    })?;
+    })
+}
+
+/// What does not change about a battery while one looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cell {
+    /// The watt hours it has when it is full, and had when it was new.
+    pub whole: f32,
+    pub new: Option<f32>,
+    /// How many times it was filled.
+    pub cycles: Option<u32>,
+}
+
+pub fn cell(sys: &Path) -> Option<Cell> {
+    let it = supply(sys)?;
+    let of = |name: &str| number::<u64>(&it.join(name)).filter(|&number| number > 0);
+    // told as energy by some, as charge by others
+    let hours = |energy: &str, charge: &str| {
+        let energy = of(energy).map(|energy| energy as f32 / 1e6);
+        let volts = || of("voltage_min_design").or_else(|| of("voltage_now"));
+        energy.or_else(|| Some(of(charge)? as f32 / 1e6 * (volts()? as f32 / 1e6)))
+    };
+    Some(Cell {
+        whole: hours("energy_full", "charge_full")?,
+        new: hours("energy_full_design", "charge_full_design"),
+        cycles: of("cycle_count").map(|count| count as u32),
+    })
+}
+
+fn battery(sys: &Path) -> Option<Battery> {
+    let it = supply(sys)?;
     let of = |name: &str| number::<u64>(&it.join(name)).filter(|&number| number > 0);
     let charge = match text(&it.join("status")).as_deref() {
         Some("Charging") => Charge::Filling,
@@ -211,7 +255,12 @@ fn battery(sys: &Path) -> Option<Battery> {
         Charge::Filling => whole.zip(now).map(|(whole, now)| whole.saturating_sub(now)),
     };
     let left = way.zip(pace).map(|(way, pace)| Duration::from_secs(way * 3600 / pace));
-    Some(Battery { full: number(&it.join("capacity"))?, charge, left })
+    let power = of("power_now").map(|power| power / 1000).or_else(|| {
+        // a millionth of one times a millionth of the other
+        Some(of("current_now")? * of("voltage_now")? / 1_000_000_000)
+    });
+    let power = power.filter(|_| charge != Charge::Resting).map(|power| power as u32);
+    Some(Battery { full: number(&it.join("capacity"))?, charge, left, power })
 }
 
 /// The driver of NVIDIA's cards tells nothing in files; the tool that comes with it does, a line
@@ -245,7 +294,7 @@ impl Teller {
 
     fn start(&self, tool: PathBuf) -> std::io::Result<Child> {
         let mut child = Command::new(tool)
-            .arg("--query-gpu=pci.bus_id,utilization.gpu,temperature.gpu,memory.used")
+            .arg("--query-gpu=pci.bus_id,utilization.gpu,temperature.gpu,memory.used,power.draw")
             .arg("--format=csv,noheader,nounits")
             .arg(format!("--loop={}", self.every.max(1)))
             .stdin(Stdio::null())
@@ -283,14 +332,17 @@ impl Drop for Teller {
     }
 }
 
-/// `00000000:01:00.0, 39, 43.89, 880`, the last in MiB. What it can't say it says in words.
+/// `00000000:01:00.0, 39, 43.89, 880, 11.38`, in parts of a hundred, degrees, MiB and watts. What
+/// it can't say it says in words.
 fn told(line: &str) -> Option<(String, Doing)> {
     let words: Vec<&str> = line.split(',').map(str::trim).collect();
-    let [at, busy, heat, held] = words[..] else { return None };
+    let [at, busy, heat, held, power] = words[..] else { return None };
     let doing = Doing {
         busy: busy.parse().ok(),
         heat: heat.parse::<f32>().ok().map(|degrees| (degrees * 1000.0) as i32),
         held: held.parse::<u64>().ok().map(|mib| mib << 20),
+        power: power.parse::<f32>().ok().map(|watts| (watts * 1000.0) as u32),
+        with_cpu: false,
     };
     Some((at.split_once(':')?.1.to_ascii_lowercase(), doing))
 }
@@ -339,7 +391,7 @@ mod tests {
         write("capacity", "95\n");
         write("status", "Not charging\n");
         write("power_now", "0\n");
-        assert_eq!(of(), Some(Battery { full: 95, charge: Charge::Resting, left: None }));
+        assert_eq!(of(), Some(Battery { full: 95, charge: Charge::Resting, ..Battery::default() }));
         write("status", "Discharging\n");
         write("energy_now", "50000000\n");
         write("energy_full", "80000000\n");
@@ -361,7 +413,7 @@ mod tests {
         symlink(folder.0.join("devices/0000:01:00.0"), device).unwrap();
         let tool = folder.0.join("tool");
         let script = format!(
-            "#!/bin/sh\n: > {}/asked\necho '00000000:01:00.0, 39, 43.5, 880'\nexec sleep 20\n",
+            "#!/bin/sh\n: > {}/asked\necho '00000000:01:00.0, 39, 43.5, 880, 11.38'\nexec sleep 20\n",
             folder.0.display()
         );
         fs::write(&tool, script).unwrap();
@@ -384,7 +436,13 @@ mod tests {
     fn a_card_that_shows_a_screen_is_asked_until_it_shows_none() {
         let folder = Folder::new("awake");
         let mut teller = Teller::new(nvidia(&folder, "active", "connected"), Duration::ZERO);
-        let want = Doing { busy: Some(39), heat: Some(43_500), held: Some(880 << 20) };
+        let want = Doing {
+            busy: Some(39),
+            heat: Some(43_500),
+            held: Some(880 << 20),
+            power: Some(11_380),
+            with_cpu: false,
+        };
         let limit = std::time::Instant::now() + Duration::from_secs(5);
         while cards(&folder.0, &mut teller)[0].doing != Some(want) {
             assert!(std::time::Instant::now() < limit, "the tool was never heard");
@@ -403,6 +461,8 @@ mod tests {
         write("card1/device/gpu_busy_percent", "12\n");
         write("card1/device/mem_info_vram_used", "4096\n");
         write("card1/device/hwmon/hwmon9/temp1_input", "44000\n");
+        write("card1/device/hwmon/hwmon9/power1_average", "24013000\n");
+        write("card1/device/hwmon/hwmon9/in1_label", "vddnb\n");
         write("card1-DP-1/status", "disconnected\n");
         write("renderD128/device/vendor", "0x1002\n");
         folder.write("class/hwmon/hwmon1/name", "nvme\n");
@@ -410,15 +470,23 @@ mod tests {
         folder.write("class/hwmon/hwmon4/name", "k10temp\n");
         folder.write("class/hwmon/hwmon4/temp1_input", "52125\n");
         let vitals = read(&folder.0, &folder.0, &mut Teller::default());
-        let doing = Some(Doing { busy: Some(12), heat: Some(44_000), held: Some(4096) });
+        let doing = Doing {
+            busy: Some(12),
+            heat: Some(44_000),
+            held: Some(4096),
+            power: Some(24_013),
+            with_cpu: true,
+        };
+        let doing = Some(doing);
         assert_eq!(vitals.cards, [Card { maker: "AMD", doing }]);
         assert_eq!(vitals.heat, Some(52_125));
     }
 
     #[test]
     fn words_in_place_of_a_number_are_nothing() {
-        let (at, doing) = told("00000000:0A:00.0, [N/A], 44, [N/A]").unwrap();
+        let (at, doing) = told("00000000:0A:00.0, [N/A], 44, [N/A], 11.50").unwrap();
         assert_eq!((&*at, doing.busy, doing.heat), ("0a:00.0", None, Some(44_000)));
+        assert_eq!(doing.power, Some(11_500));
         assert_eq!(told("No devices were found"), None);
     }
 }

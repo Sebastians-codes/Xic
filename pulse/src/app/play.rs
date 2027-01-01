@@ -13,9 +13,10 @@ use qxtui::{Color, Rect};
 
 use super::Pulse;
 use super::head::MARGIN;
-use super::ink::{ago, warmth};
-use super::sketch::{At, Sketch, within};
+use super::ink::warmth;
+use super::sketch::{At, Sketch, grain, within};
 use crate::game::{Gait, Play};
+use crate::words::ago;
 
 /// Seconds that are seen of it. A little more of it is kept: it is shown a look behind.
 pub const SECONDS: f32 = 10.0;
@@ -32,6 +33,8 @@ const PIECE: f32 = 0.9;
 const SMOOTH: usize = 5;
 /// How far down the light below the line goes, in parts of the whole height.
 const FALL: f32 = 0.34;
+/// How dense it is so far down.
+const FILL: [(f32, f32); 3] = [(0.0, 0.12), (0.4, 0.045), (1.0, 0.0)];
 /// How long the band takes to open.
 pub const OPENS: f32 = 0.35;
 
@@ -163,8 +166,8 @@ struct Band {
 pub struct PlayView {
     bands: Vec<Band>,
     pace: f32,
-    /// How wide a column of the ribbon is, in units: some whole pixels.
-    grain: f32,
+    /// How large a pixel is, in units.
+    pixel: f32,
 }
 
 impl Styled for PlayView {}
@@ -176,7 +179,7 @@ impl Band {
         theme: &Theme,
         play: &Play,
         ([left, right], h): (At, f32),
-        [pace, grain]: [f32; 2],
+        [pace, pixel]: [f32; 2],
     ) {
         let (top, foot) = (0.8, h - 0.6);
         let dots = self.sketch.dots();
@@ -199,30 +202,31 @@ impl Band {
         let warm = |wait: f32| warmth(theme, play.late(wait));
         let pairs = || self.spots.windows(2).filter(|pair| !pair[1].alone);
 
-        // how far apart the waits are, in columns that stand still, so that nothing shimmers
-        let grain = if dots { 1.0 } else { grain };
+        // how far apart the waits are, and light from the line down, which has no floor one would
+        // see the edge of
+        let wide = grain(pixel);
         let fall = (foot - top) * FALL;
+        let columns = if dots { 0 } else { ((right - left) / wide) as usize };
         let mut ribbon = level(&self.spots).peekable();
-        for column in 0..((right - left) / grain) as i32 {
-            let x = left + (column as f32 + 0.5) * grain;
+        for column in 0..columns {
+            let x = left + (column as f32 + 0.5) * wide;
             while ribbon.next_if(|[_, to]| to.x <= x).is_some() {}
             let Some([from, to]) = ribbon.peek() else { break };
             if from.x > x {
                 continue;
             }
             let part = (x - from.x) / (to.x - from.x);
-            let at = |of: usize| y(from.heights[of] + (to.heights[of] - from.heights[of]) * part);
-            let ([mean, low, high], color) = ([at(0), at(1), at(2)], warm(to.wait));
-            if low - high > if dots { 2.0 } else { 0.3 } {
-                self.sketch.line([x, high], [x, low], grain, color, 0.17 * lit(x));
-            }
-            if !dots {
-                // it is lit from the line down, and has no floor one would see the edge of
-                for (depth, alpha) in [(1.0, 0.025), (0.6, 0.03), (0.3, 0.035)] {
-                    let end = (mean + fall * depth).min(foot);
-                    self.sketch.line([x, mean], [x, end], grain, color, alpha * lit(x));
-                }
-            }
+            let between = |from: f32, to: f32| from + (to - from) * part;
+            let at = |of: usize| y(between(from.heights[of], to.heights[of]));
+            let ([mean, low, high], color) =
+                ([at(0), at(1), at(2)], warm(between(from.wait, to.wait)));
+            // out of nothing, as the two part
+            let apart = ((low - high) / 0.6).min(1.0);
+            self.sketch.column(x, wide, [high, low].map(|y| (y, color, 0.17 * apart * lit(x))));
+            let end = (mean + fall).min(foot);
+            let down =
+                FILL.map(|(depth, alpha)| (mean + (end - mean) * depth, color, alpha * lit(x)));
+            self.sketch.column(x, wide, down);
         }
         let mut head = None;
         for pair in pairs() {
@@ -251,7 +255,7 @@ impl Band {
         canvas: &mut Canvas<'_>,
         play: &Play,
         [top, h]: [i32; 2],
-        grain: f32,
+        pixel: f32,
     ) -> Option<f32> {
         let (theme, w) = (canvas.theme(), canvas.width());
         let units = canvas.units();
@@ -270,10 +274,10 @@ impl Band {
         let (from, to) = (names + 8.0, units.of(w - MARGIN, 0)[0]);
         let pace = (to - from > 40.0).then_some((to - from) / SECONDS);
         if let Some(pace) = pace {
-            self.draw(app, theme, play, ([from, to], whole), [pace, grain]);
+            self.draw(app, theme, play, ([from, to], whole), [pace, pixel]);
         }
         let still = Camera { x: 0.0, y: 0.0, zoom: 1.0 };
-        let sketch = (&self.sketch.points, &self.sketch.marks);
+        let sketch = self.sketch.drawn();
         canvas.drawing(Rect::new(0, top + 1, w, h - 2), sketch, still, theme.panel_bg);
 
         let ink = TextStyle { fg: theme.dim, bg: theme.panel_bg, bold: false };
@@ -350,8 +354,7 @@ impl Widget<Pulse> for PlayView {
     type Event = ();
 
     fn prepare(&mut self, cx: &mut Cx<'_, Pulse, ()>) {
-        let pixel = 2.0 / cx.ui.cell_pixels().w.max(1) as f32;
-        self.grain = (PIECE / pixel).round().max(1.0) * pixel;
+        self.pixel = 2.0 / cx.ui.cell_pixels().w.max(1) as f32;
     }
 
     fn watch(&self, cx: &View<'_, Pulse>) -> u64 {
@@ -372,7 +375,7 @@ impl Widget<Pulse> for PlayView {
             // while it opens there is not room for all of it
             let rows = (h - row * each).min(each);
             if rows > 2 {
-                let pace = band.paint(cx.app, canvas, play, [row * each, rows], self.grain);
+                let pace = band.paint(cx.app, canvas, play, [row * each, rows], self.pixel);
                 self.pace = pace.unwrap_or(0.0);
             }
         }

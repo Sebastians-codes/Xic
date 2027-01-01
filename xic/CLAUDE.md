@@ -482,6 +482,12 @@ test in fedup's `tests/`): change neither the name nor the lock alone.
 
 ## Clips
 
+xic's helpers (`config::HELPERS`: the portal, screenshots, clips, recordings)
+are this same binary started through `/proc/self/exe`, so that an update under a
+running session changes nothing for them. The kernel would list each as `exe`:
+`backend/helper.rs` names them (`xic-grec` is the clips', `xic-rec` a
+recording's), and whatever starts one goes through its `command`.
+
 `xic clip` (`backend/clip/`) is a process of its own, started by
 `event_loop/game/clip.rs` when a fullscreen game first has the focus with
 `clips` on, on a `Trust::Portal` connection. It hears single bytes on its input
@@ -664,8 +670,11 @@ A command says for itself whether it takes the pointer from a game
 
 `xic dump`, `xic windows`, `xic frames`, `xic set` and `xic reopen` talk to
 `$XDG_RUNTIME_DIR/xic-<wayland name>.sock` (owner only; `XIC_SOCKET` names it
-for what xic starts). It offers the dump, the windows' names and matched rules,
-when the frames of games were shown (`game/pace.rs`, which pulse asks for),
+for what xic starts). It offers the dump, the windows' names and matched rules
+with the monitor and process of each, by which pulse finds the accent of the
+monitor it is on (its `home.rs`; `ring-colours` has one for each), the number the
+shell calls each by (pulse hands it to xiq, which may go there: this socket may not), when the
+frames of games were shown (`game/pace.rs`, which pulse asks for too),
 live settings, `xic trace SECONDS frames|latency`, which has the running
 xic write that trace to its log and ends by itself (`event_loop/traced.rs`;
 60 s at most), and `xic reopen [skip]`, which starts only what xic itself
@@ -755,7 +764,9 @@ with the repo's path in it, to `/usr/share/wayland-sessions`, and that runs
 failure. Without `--unlocked` the script stays the laptop's, locked: a login
 that asks for no password must never get the other by leaving something out.
 SDDM takes an entry's `Exec` apart at every space, whatever the quotes, and
-hides one whose `TryExec` its own user cannot see, as in a home.
+hides one whose `TryExec` its own user cannot see, as in a home. cosmic-greeter
+puts `DesktopNames` unquoted into a shell's command, where a `;` ends it before
+anything starts: the entry has the one name, and the script says `xic:GNOME`.
 
 `fedup sync` first brings this repo up to date (fast-forward only; what is here
 and not pushed stays), then builds and installs all four into `~/.local/bin`

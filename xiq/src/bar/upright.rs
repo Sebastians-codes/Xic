@@ -10,7 +10,6 @@
 use crate::app::Hit;
 use crate::bar::along::stretches;
 use crate::bar::full::{self, body, frame, panel, Laid, CLOCK_SIZE, PAD};
-use crate::bar::heart;
 use crate::bar::notch::{fade, mix, REC_DOT};
 use crate::bar::parts::{Part, Parts, Side, Slot};
 use crate::bar::status::{mark, percent, Place, Show, BAT_H, BAT_W, ICON, MARK, NEAR, TEXT, TRAY_GAP};
@@ -92,7 +91,11 @@ impl Show<'_> {
             }
             Part::Bluetooth => self.bluetooth().map_or(0, |(color, _)| self.sign(out, y, at, Icon::Bluetooth, color, None)),
             Part::Battery => self.charge(out, y, at, slot.text),
-            Part::Pulse if self.model.has_pulse => self.sign(out, y, at, Icon::Heart, heart::color(self.look.warm), None),
+            Part::Pulse if self.model.has_pulse => {
+                let s = self.size.px(ICON);
+                out.push(self.heart(self.across(y, at, s, s)));
+                s
+            }
             Part::Pulse => 0,
             Part::System => {
                 let s = self.size.px(N::SYS_DOT);

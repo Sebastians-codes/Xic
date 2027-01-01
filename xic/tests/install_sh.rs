@@ -180,6 +180,31 @@ fn the_login_screen_gets_an_entry_that_starts_it_unlocked() {
     assert_eq!(fs::read_to_string(&entry).unwrap(), text);
 }
 
+/// cosmic-greeter puts the entry's names and its line, unquoted, into one
+/// command that greetd hands to a shell: a `;` between two names ends it there,
+/// and the login is back at the greeter without a word.
+#[test]
+fn the_entry_starts_the_session_from_cosmic_greeter_too() {
+    let m = Machine::new("cosmic");
+    assert!(m.install().1);
+    let text = fs::read_to_string(m.home.join("logins/xic.desktop")).unwrap();
+    let value = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)).unwrap();
+    let names = value("DesktopNames=");
+    let first = names.split(':').next().unwrap();
+    write(
+        &m.root.join("scripts/xic-session.sh"),
+        "echo \"started $* as $XDG_SESSION_DESKTOP\"",
+    );
+    let line = format!(
+        "exec /usr/bin/env XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP={names} \
+         XDG_SESSION_DESKTOP={first} {}",
+        value("Exec=")
+    );
+    let (text, done) = said(Command::new("/bin/sh").env_clear().args(["-c", &line]));
+    assert!(done, "{text}");
+    assert_eq!(text.trim(), "started --unlocked as xic");
+}
+
 /// Quotes would not help: login screens take the line apart at every space.
 #[test]
 fn a_folder_whose_name_an_entry_cannot_have_is_said_and_all_else_installed() {

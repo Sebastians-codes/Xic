@@ -2,10 +2,12 @@
 //! where one looks closer. Pure: times in seconds in, times out.
 
 /// Seconds it shows at least and at most.
-const LEAST: f64 = 20.0;
+const LEAST: f64 = 60.0;
 const MOST: f64 = 24.0 * 3600.0;
 /// How fast it glides, in parts a second.
 const GLIDE: f64 = 13.0;
+/// How much of what it shows it slides over at most, however far one went.
+const FAR: f64 = 1.2;
 /// How far from its ends a moment is at least that it is to show, as a part of the whole.
 const EDGE: f64 = 0.08;
 
@@ -23,11 +25,13 @@ pub struct Sight {
     about: Option<(f64, f64)>,
     /// The moment it was last told of.
     moment: Option<f64>,
+    /// How far what is seen is still behind, in seconds: it slides to where one went.
+    behind: f64,
 }
 
 impl Default for Sight {
     fn default() -> Self {
-        Self { span: 300.0, to: 300.0, end: None, about: None, moment: None }
+        Self { span: 300.0, to: 300.0, end: None, about: None, moment: None, behind: 0.0 }
     }
 }
 
@@ -40,13 +44,18 @@ impl Sight {
         self.end.unwrap_or(now)
     }
 
+    /// Where that end is seen, on its way there.
+    pub fn seen(&self, now: f64) -> f64 {
+        self.end(now) + self.behind
+    }
+
     /// It does not show what is now.
     pub fn is_away(&self) -> bool {
         self.end.is_some()
     }
 
     pub fn is_moving(&self) -> bool {
-        self.span != self.to
+        self.span != self.to || self.behind != 0.0
     }
 
     /// Ends at a time, but never where there is hardly anything to show.
@@ -71,8 +80,12 @@ impl Sight {
     }
 
     pub fn glide(&mut self, seconds: f64, known: Known) {
-        if self.is_moving() {
-            let part = 1.0 - (-seconds * GLIDE).exp();
+        let part = 1.0 - (-seconds * GLIDE).exp();
+        self.behind -= self.behind * part;
+        if self.behind.abs() < self.span * 1e-3 {
+            self.behind = 0.0;
+        }
+        if self.span != self.to {
             // each step as many times closer as the last, not as many seconds
             self.span *= (self.to / self.span).powf(part);
             if (self.span / self.to - 1.0).abs() < 0.002 {
@@ -84,7 +97,7 @@ impl Sight {
             None if self.is_away() => self.look(self.end(known[1]), known),
             None => {}
         }
-        if !self.is_moving() {
+        if self.span == self.to {
             self.about = None;
         }
     }
@@ -92,12 +105,41 @@ impl Sight {
     /// Has a moment in sight, with some of what was before it and after.
     pub fn reveal(&mut self, moment: f64, known: Known) {
         let (end, edge) = (self.end(known[1]), self.span * EDGE);
+        let seen = self.seen(known[1]);
         let to = end.clamp(moment + edge, moment + self.span - edge);
         if to != end {
             self.about = None;
             self.look(to, known);
+            self.slide_from(seen, known[1]);
         }
         self.moment = Some(moment);
+    }
+
+    /// Lets what was seen until now slide to where one is.
+    fn slide_from(&mut self, seen: f64, now: f64) {
+        let far = self.span * FAR;
+        self.behind = (seen - self.end(now)).clamp(-far, far);
+    }
+
+    /// Goes to a moment, which is in the middle then.
+    pub fn center(&mut self, moment: f64, known: Known) {
+        let seen = self.seen(known[1]);
+        (self.about, self.to) = (None, self.span);
+        self.look(moment + self.span * 0.5, known);
+        self.moment = Some(moment);
+        self.slide_from(seen, known[1]);
+    }
+
+    /// Shows what lies between two times.
+    pub fn stretch(&mut self, [from, to]: [f64; 2], known: Known) {
+        self.span = (to - from).clamp(LEAST, MOST);
+        (self.about, self.to, self.behind) = (None, self.span, 0.0);
+        self.look(to, known);
+    }
+
+    /// How much of it lies after a moment: 0 at its right end and 1 at its left one.
+    pub fn after(&self, moment: f64, now: f64) -> f64 {
+        ((self.end(now) - moment) / self.span).clamp(0.0, 1.0)
     }
 
     /// Goes with a moment that goes on, if it was in sight. One that somebody has turned away
@@ -146,6 +188,24 @@ mod tests {
         (0..20).for_each(|_| sight.zoom(1.4, 0.25, DAY));
         settle(&mut sight, DAY);
         assert!(!sight.is_away());
+    }
+
+    #[test]
+    fn one_goes_far_and_sees_it_come_from_that_side() {
+        let mut sight = Sight::default();
+        sight.center(5000.0, DAY);
+        assert_eq!(sight.end(DAY[1]), 5150.0);
+        let seen: Vec<f64> = (0..60)
+            .map(|_| {
+                sight.glide(1.0 / 60.0, DAY);
+                sight.seen(DAY[1])
+            })
+            .collect();
+        assert!(seen[0] < 5150.0 + 300.0 * FAR && seen.windows(2).all(|pair| pair[1] <= pair[0]));
+        assert!(seen[59] == 5150.0 && !sight.is_moving());
+        assert_eq!((sight.after(5150.0, DAY[1]), sight.after(4925.0, DAY[1])), (0.0, 0.75));
+        sight.stretch([10_000.0, 13_600.0], DAY);
+        assert_eq!((sight.span(), sight.seen(DAY[1])), (3600.0, 13_600.0));
     }
 
     #[test]

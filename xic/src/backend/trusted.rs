@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::child::Child;
+use super::helper;
 
 /// Names the descriptor of its end to a program started here.
 pub const SOCKET_VARIABLE: &str = "WAYLAND_SOCKET";
@@ -48,8 +49,8 @@ pub fn start(argv: &[&str], prepare: impl FnOnce(&mut Command)) -> io::Result<(C
     let [program, arguments @ ..] = argv else {
         return Err(io::ErrorKind::InvalidInput.into());
     };
-    let mut command = Command::new(program);
-    command.args(arguments).stdin(Stdio::null());
+    let mut command = helper::command(program, arguments);
+    command.stdin(Stdio::null());
     prepare(&mut command);
     super::forget_host(&mut command);
     let fd = theirs.as_raw_fd();

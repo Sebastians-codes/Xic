@@ -131,9 +131,10 @@ the M2 layout spec and the default `config.rs`.
   and its popups are not in them: black shows the one sharing that something is
   there, and gives away nothing of what lies beneath. The screenshot picker
   shows it black as well, as it will be saved.
-- `xic windows` lists each window's app id and title and the rules that
-  matched, numbered from 1 as in `config/rules.rs`, and says which are
-  games.
+- `xic windows` lists each window's app id and title, the monitor it is on, its
+  program's process and the rules that matched, numbered from 1 as in
+  `config/rules.rs`, and says which are games. pulse finds the monitor it is on
+  by it, and has the accent that one has.
 - Shipped: picture-in-picture floats in the bottom right corner without focus;
   file pickers and calculators float. So does the window `wl-copy` opens for a
   moment to have the focus: no other moves as something is copied.

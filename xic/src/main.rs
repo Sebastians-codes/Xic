@@ -14,6 +14,7 @@ use xic::backend::control::client::{self, Named};
 use xic::backend::desktop_entries;
 use xic::backend::drm::vt;
 use xic::backend::gpu_choice;
+use xic::backend::helper;
 use xic::backend::limits;
 use xic::backend::log_writer;
 use xic::backend::nested::{Nested, host_socket};
@@ -38,6 +39,7 @@ use xic::server::Settings;
 use xic::{config, desktop, record};
 
 fn main() -> ExitCode {
+    helper::take_name(std::env::args_os().nth(1).as_deref());
     log::init();
     xic::latency::init();
     let command = match args::parse(std::env::args().skip(1)) {
