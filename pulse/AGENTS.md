@@ -24,14 +24,12 @@ then with no games and the accent of its theme.
             it, and says what was at any moment between two frames
     diagnosis  frames in, what is not as it should be out. Pure
     clock   the time on the wall, by the system's time zone file
-    xic     one question to xic's control socket, and its answer
     words   how sizes, times and days are said. Pure
     tell    what the recorder says to others: warnings to the desktop, and its beat to xiq's bar.
             `Bell` decides what is worth a warning, and is pure
-    accent  the colour given with --accent, else xic's on the monitor pulse is on
-    home    which of the windows in `xic windows` pulse is in, and so on which monitor: by the
-            processes it was started by, in hyq by that one's name, else by its title. Pure but for
-            `Home::of`
+    ../desk a crate shared with files: one question to xic's control socket (`xic`), which window and
+            so which monitor pulse is on (`home`), and the desktop's accents, followed and glided to
+            (`Wearer`), unless one was given with --accent
     game    when each frame of each game was shown, as `xic frames` says it, in; how it runs out. Pure
             but for the asking
     about   what there is to know of one program beside its figures: who started it, with what,
@@ -155,6 +153,10 @@ then with no games and the accent of its theme.
 - Works in any terminal, with the same layout, keys and mouse; hyq only draws it better.
 - One scale of colour, how hard something works (`heat`): the accent while calm, then fire. All else
   is the theme's own greys, and the accent for what is chosen. VeryVague is the default.
+- The desktop's two other accents only tell a pair apart (`ink::pair`): received and sent, read and
+  written, two games. They never mark what is chosen and never say how much. One that could be taken
+  for heat becomes a grey, and so does one that is the accent said again, as where the user has fewer in
+  use; both are where no desktop tells of them. A game alone is grey too.
 - The accent is the desktop's and changes at any time: every colour is taken from the theme as it is
   painted, and a change glides from what is seen, never jumps. A red accent must not look like heat.
 - No solid background: the window may be see-through, over any picture. So lines fade by letting
@@ -187,5 +189,5 @@ then with no games and the accent of its theme.
 
 ## Rust
 - Edition 2024, no warnings, `make check` green, rustfmt decides the layout, no unsafe.
-- Dependencies: std, `qxtui`, `rustix`. Any other needs the user's yes.
+- Dependencies: std, `desk`, `qxtui`, `rustix`. Any other needs the user's yes.
 - Comments say why, never what.

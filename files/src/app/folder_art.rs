@@ -38,9 +38,9 @@ pub struct Tones {
 }
 
 impl Tones {
-    /// Those of a folder that is so far `open`: it lights up with it.
-    pub fn of(theme: &Theme, open: f32) -> Self {
-        let tone = |part| solid(theme).mix(theme.accent, part);
+    /// Those of a folder in this accent that is so far `open`: it lights up with it.
+    pub fn of(accent: Color, theme: &Theme, open: f32) -> Self {
+        let tone = |part| solid(theme).mix(accent, part);
         Self { front: tone(0.72 + 0.14 * open), back: tone(0.46 + 0.06 * open) }
     }
 
@@ -272,7 +272,7 @@ pub fn blocks(
     ground: Color,
 ) {
     let theme = canvas.theme();
-    let tones = Tones::of(theme, pose.open);
+    let tones = Tones::of(theme.accent, theme, pose.open);
     let shown = |c: Color| if pale && c != ground { paler(theme, ground, c) } else { c };
     let (w, h) = (area.w * 2, area.h * 2);
     // an odd number of cells, so that the sign has a middle

@@ -1,4 +1,4 @@
-use pulse::accent;
+use desk::accent;
 use pulse::read::Reader;
 use pulse::record::{self, Recorder};
 use pulse::tell::Teller;

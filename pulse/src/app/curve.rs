@@ -57,7 +57,7 @@ pub struct Ink<'a> {
     pub color: &'a dyn Fn(f32) -> Color,
     /// How much of it is seen at a place across.
     pub light: &'a dyn Fn(f32) -> f32,
-    /// There is light under it. Else it is only a line, and a fainter one.
+    /// There is light under it. Else it is only a line, and a finer one.
     pub fills: bool,
     /// How large a pixel is, in units.
     pub pixel: f32,
@@ -100,7 +100,7 @@ pub fn draw(
         let fill = FILL.map(|(depth, alpha)| (y + (foot - y) * depth, alpha * light(x)));
         sketch.column(x, wide, fill.map(|(y, alpha)| (y, color(y), alpha)));
     }
-    let [thick, strong] = if fills { [0.45, 0.95] } else { [0.3, 0.6] };
+    let [thick, strong] = if fills { [0.45, 0.95] } else { [0.38, 0.9] };
     for at in 0..line.len().saturating_sub(1) {
         let [from, to] = [line[at][0].max(left), line[at + 1][0].min(right)];
         if alone(at + 1) || to <= from {

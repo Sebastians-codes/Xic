@@ -392,13 +392,13 @@ impl Brush<'_, '_> {
 
     /// A line with a knob where `part` of it is done.
     fn line(&mut self, area: Rect, part: f64, over: bool, large: bool) {
-        let Tones { track, accent, text, .. } = self.tones;
+        let Tones { track, level, text, .. } = self.tones;
         let Some(cell) = self.masks else {
             let at = (part * f64::from(area.w - 1)).round() as i32;
             for n in 0..area.w {
                 let (c, ink) = match n.cmp(&at) {
-                    std::cmp::Ordering::Less => ("━", accent),
-                    std::cmp::Ordering::Equal => ("●", if over { accent } else { text }),
+                    std::cmp::Ordering::Less => ("━", level),
+                    std::cmp::Ordering::Equal => ("●", if over { level } else { text }),
                     std::cmp::Ordering::Greater => ("━", track),
                 };
                 self.write(area.x + n, area.y, c, ink);
@@ -420,7 +420,7 @@ impl Brush<'_, '_> {
         let rest = ((f64::from(played) - middle) * 16.0) as u8;
         let inset = [0, up(thick), rest, up(thick)];
         let done = Rect::new(area.x, area.y, played, 1);
-        self.canvas.shape(Shape { area: done, inset, fill: accent, ..base });
+        self.canvas.shape(Shape { area: done, inset, fill: level, ..base });
         let (first, last) = (left.floor() as i32, (left + side).ceil() as i32);
         let high = up((side * f64::from(cell.w)).round() as i32);
         let within = |cells: f64| (cells * 16.0).round().clamp(0.0, 255.0) as u8;

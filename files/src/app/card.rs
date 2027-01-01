@@ -162,7 +162,7 @@ impl Card {
                 shown,
             };
             let known = app.known.get(&path).copied();
-            let tones = Tones::of(ui.theme(), 0.0);
+            let tones = Tones::of(app.folder_accent, ui.theme(), 0.0);
             let step = views::STEPS as u8;
             Folder { wish, look: Look { known, size, tones, step, open: 0, pale: false } }
         });

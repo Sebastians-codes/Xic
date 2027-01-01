@@ -4,6 +4,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use desk::shade;
 use qxtui::core::View;
 use qxtui::core::canvas::{Canvas, Part, PartState, Sign};
 use qxtui::render::{Style, TextStyle, width};
@@ -289,7 +290,7 @@ fn row(
     let kind = Kind::of(entry.kind, entry.name);
     let tint = if pale { theme.dim } else { kind.colour(theme) };
     let at = Rect::new(x, y, 2, 1);
-    let (sign, letter) = match known.and_then(|known| place_look(known, theme)) {
+    let (sign, letter) = match known.and_then(place_look) {
         Some((sign, letter, _)) => (sign, letter),
         None => (kind.sign(), kind.letter()),
     };
@@ -311,7 +312,7 @@ fn row(
         paint::sign(canvas, at, (Sign::ArrowUpRight, "↗"), ink(theme.dim, ground));
     }
     if let Some((hit, root)) = found {
-        let marked = ink(theme.accent, ground);
+        let marked = ink(shade::mark(theme), ground);
         mark(canvas, (x, y), wrote, name, &hit.spots, marked);
         let after = x + wrote + 2 + if entry.link { 2 } else { 0 };
         // where a name alone does not tell which of several it is

@@ -62,7 +62,7 @@ pub struct Colours {
 impl Colours {
     pub fn of(theme: &Theme) -> Self {
         Self {
-            tones: Tones::of(theme, 0.0),
+            tones: Tones::of(theme.accent, theme, 0.0),
             page: theme.faint,
             ground: theme.get(ThemeRole::Bar),
             title: theme.title,

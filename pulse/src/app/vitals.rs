@@ -13,7 +13,7 @@ use qxtui::render::{TextStyle, width};
 use super::Pulse;
 use super::glide::between;
 use super::head::MARGIN;
-use super::ink::warmth;
+use super::ink::{pair, warmth};
 use super::play;
 use super::sketch::{At, Sketch, within};
 use crate::body::{LOOK, Signs};
@@ -43,6 +43,14 @@ enum Shows<'a> {
 struct Row {
     name: Cow<'static, str>,
     values: [(String, Color); 2],
+    /// The colour of the sign that each value begins with, if that has one of its own.
+    signs: Option<[Color; 2]>,
+}
+
+impl Row {
+    fn of(name: impl Into<Cow<'static, str>>, values: [(String, Color); 2]) -> Self {
+        Self { name: name.into(), values, signs: None }
+    }
 }
 
 /// Bytes a second from ten thousand to a thousand million: each step up is ten times as much, so
@@ -95,17 +103,14 @@ fn rows<'a>(signs: &'a Signs, app: &Pulse, theme: &Theme) -> Vec<(Row, Shows<'a>
     let (cpu, memory) = (seen.cpu, seen.memory);
     let mut rows = vec![
         (
-            Row {
-                name: "processor".into(),
-                values: [share(cpu, cpu), signs.heat.map_or_else(none, |_| degrees(seen.heat))],
-            },
+            Row::of(
+                "processor",
+                [share(cpu, cpu), signs.heat.map_or_else(none, |_| degrees(seen.heat))],
+            ),
             Shows::Threads,
         ),
         (
-            Row {
-                name: "memory".into(),
-                values: [share(memory, scarce(memory)), plain(bytes(seen.used as u64))],
-            },
+            Row::of("memory", [share(memory, scarce(memory)), plain(bytes(seen.used as u64))]),
             Shows::Past(&signs.memory.trend, |used| used, scarce),
         ),
     ];
@@ -118,30 +123,31 @@ fn rows<'a>(signs: &'a Signs, app: &Pulse, theme: &Theme) -> Vec<(Row, Shows<'a>
             1 => "game".into(),
             _ => play::shortened(&play.name, NAMES - 1).into(),
         };
-        rows.insert(1, (Row { name, values }, Shows::Nothing));
+        rows.insert(1, (Row { name, values, signs: None }, Shows::Nothing));
     }
+    let inks = pair(theme);
     let flows = [
         ("network", ["↓", "↑"], seen.network, &signs.network.trend),
         ("disk", ["r", "w"], seen.disk, &signs.disk.trend),
     ];
     rows.extend(flows.map(|(name, [into, out], now, trend)| {
         let values = [told(into, now.into), told(out, now.out)];
-        (Row { name: name.into(), values }, Shows::Past(trend, flow, |_| 0.0))
+        let [a, b] = inks;
+        let some = |ink, by| theme.dim.mix(ink, between(by, 0.0, 2000.0));
+        let signs = Some([some(a, now.into), some(b, now.out)]);
+        (Row { signs, ..Row::of(name, values) }, Shows::Past(trend, flow, |_| 0.0))
     }));
     rows.extend(signs.cards.iter().zip(&seen.cards).map(|(card, &[busy, heat])| {
         let Some(doing) = card.sign.now else {
             let values = [none(), ("asleep".to_owned(), theme.dim)];
-            return (Row { name: card.maker.into(), values }, Shows::Nothing);
+            return (Row::of(card.maker, values), Shows::Nothing);
         };
         let (busy, heat) = (doing.busy.map(|_| busy), doing.heat.map(|_| heat));
         let awake = || ("awake".to_owned(), theme.dim);
         let values =
             [busy.map_or_else(awake, |busy| share(busy, busy)), heat.map_or_else(none, degrees)];
         let past = Shows::Past(&card.sign.trend, |busy| busy, |busy| busy);
-        (
-            Row { name: card.maker.into(), values },
-            if busy.is_some() { past } else { Shows::Nothing },
-        )
+        (Row::of(card.maker, values), if busy.is_some() { past } else { Shows::Nothing })
     }));
     rows.extend(signs.battery.map(|battery| {
         let full = f32::from(battery.full) / 100.0;
@@ -151,7 +157,7 @@ fn rows<'a>(signs: &'a Signs, app: &Pulse, theme: &Theme) -> Vec<(Row, Shows<'a>
             _ => String::new(),
         };
         let values = [share(full, low(battery)), (left, theme.dim)];
-        (Row { name: "battery".into(), values }, Shows::Full(full, low(battery)))
+        (Row::of("battery", values), Shows::Full(full, low(battery)))
     }));
     rows
 }
@@ -170,8 +176,13 @@ pub fn paint(
     let ink = |fg| TextStyle { fg, bg: theme.panel_bg, bold: false };
     for (y, (row, shows)) in (0..high).zip(rows(&app.body.signs, app, theme)) {
         canvas.text(left, y, &row.name, ink(theme.dim));
-        for ((text, color), end) in row.values.iter().zip([end - VALUE - 1, end]) {
-            canvas.text(end - width::of_text(text), y, text, ink(*color));
+        for (nth, end) in [end - VALUE - 1, end].into_iter().enumerate() {
+            let (text, color) = &row.values[nth];
+            let x = end - width::of_text(text);
+            canvas.text(x, y, text, ink(*color));
+            if let Some((signs, sign)) = row.signs.zip(text.split(' ').next()) {
+                canvas.text(x, y, sign, ink(signs[nth]));
+            }
         }
         if wide < WIDE {
             continue;

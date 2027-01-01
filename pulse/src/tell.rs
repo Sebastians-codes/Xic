@@ -12,7 +12,7 @@ use crate::heart::Drive;
 use crate::record::{Frame, Reading, Shared};
 use crate::session::Book;
 use crate::words::{bytes, long};
-use crate::xic;
+use desk::xic;
 
 /// Seconds for which something has to be well before it is told of again.
 const WELL: f64 = 3600.0;

@@ -1,7 +1,8 @@
 //! The colour that marks things: one that was asked for, else that of the desktop. xic tells it
 //! on its control socket; there it is the colour of the ring around the window in use, which
 //! xiq sets to its accent. With a wallpaper of its own on each monitor that is another one on
-//! each, and pulse has that of the one it is on.
+//! each, and a program has that of the one it is on. A newer xic also tells two more of each: how
+//! many are in use the user chooses in xiq, and what is not is the first one again.
 
 use std::path::Path;
 use std::time::Duration;
@@ -21,8 +22,13 @@ const FADE: Duration = Duration::from_millis(1400);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Accent {
     pub color: Color,
+    /// Two more that go with it, where the desktop has them.
+    pub others: Option<[Color; 2]>,
     pub fade: Duration,
 }
+
+/// An accent, and the two that go with it.
+pub type Colors = (Color, Option<[Color; 2]>);
 
 /// `#rrggbb`, with or without the sign.
 pub fn parse(text: &str) -> Option<Color> {
@@ -36,7 +42,7 @@ pub fn parse(text: &str) -> Option<Color> {
 /// Looks for the desktop's accent, which may be another one on each monitor.
 pub struct Eye {
     home: Home,
-    /// The monitor pulse was on when that was last told.
+    /// The monitor it was on when that was last told.
     monitor: Option<String>,
 }
 
@@ -45,7 +51,7 @@ impl Eye {
         Self { home, monitor: None }
     }
 
-    /// The accent of the xic that listens at `socket`, on the monitor pulse is on; `None` if it
+    /// The accent of the xic that listens at `socket`, on the monitor it is on; `None` if it
     /// can't be had.
     pub fn look(&mut self, socket: &Path) -> Option<Accent> {
         let answer = xic::ask(socket, "set").ok()??;
@@ -58,43 +64,53 @@ impl Eye {
         let fade = setting("colour-fade-ms").and_then(|ms| ms.parse().ok());
         let fade = fade.map_or(FADE, |ms: u16| Duration::from_millis(ms.into()));
         let main = parse(setting("focus-ring")?)?;
-        let each = setting("ring-colours").map(each).unwrap_or_default();
+        let known = setting("accents").map(each).unwrap_or_default();
+        let each = match &known[..] {
+            [] => setting("ring-colours").map(each).unwrap_or_default(),
+            _ => known,
+        };
         // where it is matters only if it makes a difference
-        let differ = each.iter().any(|(_, color)| *color != main);
-        let color = differ.then(|| self.here(socket, &each)).flatten().unwrap_or(main);
-        Some(Accent { color, fade })
+        let differ = each.iter().any(|(_, colors)| colors.0 != main || *colors != each[0].1);
+        let here = differ.then(|| self.here(socket, &each)).flatten();
+        // not told where it is, it has the one of the desktop, and what goes with that
+        let own = || each.iter().map(|(_, colors)| *colors).find(|colors| colors.0 == main);
+        let (color, others) = here.or_else(own).unwrap_or((main, None));
+        Some(Accent { color, others, fade })
     }
 
-    /// The one of these that is of the monitor pulse is on.
-    fn here(&mut self, socket: &Path, each: &[(String, Color)]) -> Option<Color> {
+    /// The one of these that is of the monitor it is on.
+    fn here(&mut self, socket: &Path, each: &[(String, Colors)]) -> Option<Colors> {
         let said = xic::ask(socket, "windows").ok().flatten().unwrap_or_default();
         if let Some(monitor) = self.home.monitor(&said, self.monitor.as_deref()) {
             self.monitor = Some(monitor);
         }
         let on = self.monitor.as_ref()?;
-        each.iter().find(|(monitor, _)| monitor == on).map(|(_, color)| *color)
+        each.iter().find(|(monitor, _)| monitor == on).map(|(_, colors)| *colors)
     }
 }
 
-/// The accent of each monitor in `CONNECTOR@RRGGBB,RRGGBB; …`: a ring goes from that colour to
-/// another.
-fn each(rings: &str) -> Vec<(String, Color)> {
-    let one = |ring: &str| {
-        let (monitor, colors) = ring.trim().split_once('@')?;
-        Some((monitor.to_owned(), parse(colors.split(',').next()?)?))
+/// The colours of each monitor in `CONNECTOR@RRGGBB,RRGGBB; …`, its accent first: a ring goes from
+/// that to another, and only of accents there are three.
+fn each(all: &str) -> Vec<(String, Colors)> {
+    let one = |one: &str| {
+        let (monitor, colors) = one.trim().split_once('@')?;
+        let mut colors = colors.split(',').map(parse);
+        let colors = (colors.next()??, colors.collect::<Option<Vec<_>>>()?.try_into().ok());
+        Some((monitor.to_owned(), colors))
     };
-    rings.split(';').filter_map(one).collect()
+    all.split(';').filter_map(one).collect()
 }
 
 /// Tells the desktop's accent and each change of it, for as long as `tell` says that somebody
 /// listens. Where no xic runs it goes on asking: one may be started.
 pub fn follow(socket: &Path, mut eye: Eye, mut tell: impl FnMut(Accent) -> bool) {
-    let mut last: Option<Color> = None;
+    let mut last = None;
     loop {
-        if let Some(accent) = eye.look(socket).filter(|accent| Some(accent.color) != last) {
+        let seen = eye.look(socket).map(|accent| (accent, (accent.color, accent.others)));
+        if let Some((accent, colors)) = seen.filter(|(_, colors)| Some(*colors) != last) {
             // the first is simply there
             let fade = if last.is_none() { Duration::ZERO } else { accent.fade };
-            last = Some(accent.color);
+            last = Some(colors);
             if !tell(Accent { fade, ..accent }) {
                 return;
             }
@@ -117,7 +133,7 @@ mod tests {
 
     /// A desktop that is asked these one after the other, and answers so, at a socket of its own.
     fn desktop(name: &str, talk: Vec<Turn>) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("pulse-{}-{name}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("desk-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("sock");
         let _ = std::fs::remove_file(&path);
@@ -148,13 +164,13 @@ mod tests {
         ))
     }
 
-    /// The terminal pulse runs in, with what is said of where it is.
+    /// The terminal it runs in, with what is said of where it is.
     fn terminal(place: &str) -> Turn {
         ("windows", format!("ok 1\napp_id \"a\"  title \"pulse\"{place}  process 7\n"))
     }
 
     fn eye() -> Eye {
-        Eye::new(Home { line: vec![9, 7], session: None })
+        Eye::new(Home { title: "pulse", line: vec![9, 7], session: None })
     }
 
     fn blue(b: u8) -> Color {
@@ -191,7 +207,7 @@ mod tests {
         ];
         let (path, mut eye) = (desktop("ring", talk), eye());
         let (color, fade) = (Color::rgb(0xa9, 0xb6, 0xde), Duration::from_millis(250));
-        assert_eq!(eye.look(&path), Some(Accent { color, fade }));
+        assert_eq!(eye.look(&path), Some(Accent { color, others: None, fade }));
         assert_eq!(eye.look(&path).map(|accent| accent.fade), Some(FADE));
         assert_eq!([eye.look(&path), eye.look(&path)], [None; 2]);
         assert_eq!(eye.look(Path::new("/nobody/listens/here")), None);
@@ -216,8 +232,45 @@ mod tests {
         let path = desktop("monitors", talk);
         let fades = [0, 250, 250, 250].map(Duration::from_millis);
         let colors = [2, 1, 2, 3].map(blue);
-        let wanted = colors.into_iter().zip(fades).map(|(color, fade)| Accent { color, fade });
+        let wanted = colors.into_iter().zip(fades);
+        let wanted = wanted.map(|(color, fade)| Accent { color, others: None, fade });
         assert_eq!(told(path, 4), wanted.collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn two_more_are_those_of_the_monitor_it_is_on_and_a_change_of_them_is_told() {
+        let three = |third: &str| {
+            set(&format!(
+                "focus-ring 000001\nring-colours eDP-2@000001,111111; HDMI-A-1@000001,222222\n\
+                 colour-fade-ms 250\naccents eDP-2@000001,000002,000003; \
+                 HDMI-A-1@000001,000005,{third}    (auto (none), or CONNECTOR@RRGGBB,RRGGBB)\n"
+            ))
+        };
+        let talk = vec![
+            three("000006"),
+            terminal("  on HDMI-A-1"),
+            three("000007"),
+            terminal("  on HDMI-A-1"),
+            // the accent is the same, and yet it went to another one
+            three("000007"),
+            terminal("  on eDP-2"),
+        ];
+        let seen = told(desktop("three", talk), 3).into_iter();
+        let seen = seen.map(|accent| (accent.color, accent.others)).collect::<Vec<_>>();
+        let others = [[5, 6], [5, 7], [2, 3]].map(|pair| (blue(1), Some(pair.map(blue))));
+        assert_eq!(seen, others);
+    }
+
+    #[test]
+    fn not_told_where_it_is_it_has_what_goes_with_the_desktop_s_own() {
+        let settings =
+            "focus-ring 000004\naccents a@000001,000002,000003; b@000004,000005,000006\n";
+        let nowhere = ("windows", "ok 0\n".to_owned());
+        let talk = vec![set(settings), nowhere, set("focus-ring 000004\naccents auto    (none)\n")];
+        let (path, mut eye) = (desktop("nowhere", talk), eye());
+        let mut look = || eye.look(&path).map(|accent| (accent.color, accent.others));
+        assert_eq!(look(), Some((blue(4), Some([blue(5), blue(6)]))));
+        assert_eq!(look(), Some((blue(4), None)));
     }
 
     #[test]
@@ -234,7 +287,7 @@ mod tests {
     fn the_first_is_there_at_once_and_only_changes_are_told() {
         let [one, two] = ["focus-ring 000001\n", "focus-ring 000002\n"].map(set);
         let path = desktop("changes", vec![one.clone(), one, two]);
-        let first = Accent { color: blue(1), fade: Duration::ZERO };
-        assert_eq!(told(path, 2), [first, Accent { color: blue(2), fade: FADE }]);
+        let first = Accent { color: blue(1), others: None, fade: Duration::ZERO };
+        assert_eq!(told(path, 2), [first, Accent { color: blue(2), others: None, fade: FADE }]);
     }
 }

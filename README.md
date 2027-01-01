@@ -119,6 +119,7 @@ The settings show all of them: press `?` there. They are also in
 |---|---|
 | `xic/`, `xiq/` | the compositor and its shell, each built by itself, with its checks in `scripts/check.sh` |
 | `pulse/`, `files/` | the resource manager and the file manager, each built by itself, with its checks in `make check` |
+| `desk/` | what programs for the terminal ask the desktop: its colours, and which monitor they are on |
 | `install.sh` | installs and updates all four |
 | `scripts/` | what it is made of, the login session, the way back |
 | `session/`, `pam/` | the login screen's entry, systemd units, desktop portals, the lock screen's PAM service |

@@ -31,9 +31,19 @@ A module each, in `src/<name>/`: `ops`, `app`, `desktop`, `preview`, `read`. Onl
 draw. The others know nothing of `Ui`: plain functions and jobs that take a `Send` callback for
 progress and a cancel flag; `app` runs them with `Ui::spawn`. Public types first.
 
+## Colours
+- The accent is the desktop's, of the monitor the window is on, and changes at any time (`../desk`,
+  shared with pulse): every colour is taken from the theme as it is painted and none is kept. Without
+  xic it is the theme's own.
+- The accent is what is chosen, and folders. How much there is of something (a full disk, how far a
+  song is, a volume) is `shade::level`, what was found `shade::mark`; where the user has one accent in
+  use all three are the same.
+- A picture that has the accent in it is painted again only every few steps of a change
+  (`folder_accent`), and the one before stays until it is there.
+
 ## Rust
 - Edition 2024, no warnings, `make check` green (under a minute). rustfmt decides the layout.
-- Dependencies: std, `rustix`, `libc`. Any other needs the overseer's yes. Installed programs
+- Dependencies: std, `desk`, `rustix`, `libc`. Any other needs the overseer's yes. Installed programs
   (ffmpeg, pdftoppm, bsdtar, 7z, udisksctl, gio) are fine as helpers; say plainly when one is missing.
 - No work on the main thread that can wait on a disk. First screen under 30 ms.
 - Works in any terminal.

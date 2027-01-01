@@ -269,7 +269,7 @@ pub fn row(
     let tint = if cut { theme.dim } else { kind.colour(theme) };
     let known =
         (kind == Kind::Folder).then(|| cx.app.known.get(&shown.path_of(entry)).copied()).flatten();
-    let (sign, letter) = match known.and_then(|known| place_look(known, theme)) {
+    let (sign, letter) = match known.and_then(place_look) {
         Some((sign, letter, _)) => (sign, letter),
         None => (kind.sign(), kind.letter()),
     };
