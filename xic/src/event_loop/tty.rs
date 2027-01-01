@@ -15,7 +15,7 @@ use crate::backend::fence::Timelines;
 use crate::backend::syncobj;
 use crate::backend::tty::open;
 use crate::config;
-use crate::desktop::{self, OWN, Plug};
+use crate::desktop::{self, Plug};
 use crate::log::Level;
 use crate::render::scale;
 use crate::server::Settings;
@@ -155,10 +155,6 @@ impl EventLoop {
         };
         for change in changed {
             match change {
-                // The backend's own monitor goes only for another to take its
-                // number; with none, it stays and shows nothing, and a
-                // waiting lock is not confirmed.
-                Hotplug::Gone(OWN) => {}
                 Hotplug::Gone(number) => {
                     self.input(Input::Unplug(number));
                 }

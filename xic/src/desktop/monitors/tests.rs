@@ -172,6 +172,49 @@ fn an_unplugged_monitors_workspaces_move_over_and_come_back() {
     assert_eq!(desktop.monitors().count(), 2);
 }
 
+/// Two displays of a card, the first as number 0.
+fn displays() -> Desktop {
+    let mut desktop = Desktop::new(Options::default());
+    let mut first = beside();
+    (first.number, first.origin.x) = (OWN, 0);
+    assert!(desktop.plug(&first));
+    assert!(desktop.plug(&panel()));
+    desktop
+}
+
+#[test]
+fn accepts_number_0_standing_empty_while_another_display_stays() {
+    let mut desktop = displays();
+    send(&mut desktop, 2, Event::Pointer { x: 5, y: 5 });
+    desktop.unplug(OWN);
+    let numbers: Vec<u32> = desktop.monitors().map(Monitor::number).collect();
+    assert_eq!(numbers, [2]);
+    assert_eq!(focused(&desktop), "eDP-1");
+    assert!(desktop.pointer().is_some(), "not moved off its monitor");
+    // The next to come takes the number.
+    let mut back = beside();
+    back.number = OWN;
+    assert!(desktop.plug(&back));
+    assert_eq!(desktop.monitors().count(), 2);
+}
+
+#[test]
+fn accepts_the_last_display_staying_as_number_0_when_it_goes() {
+    let mut desktop = displays();
+    desktop.unplug(OWN);
+    desktop.unplug(2);
+    let left: Vec<_> = desktop
+        .monitors()
+        .map(|m| (m.number(), m.connector()))
+        .collect();
+    assert_eq!(left, [(OWN, "eDP-1")]);
+    // It comes back as number 0, as the first there is.
+    let mut back = panel();
+    back.number = OWN;
+    assert!(desktop.plug(&back));
+    assert_eq!(desktop.monitors().count(), 1);
+}
+
 /// Sets what `xic set` would.
 fn set(desktop: &mut Desktop, key: &str, value: &str) {
     let change = desktop.read_setting(key, value).expect("it takes that");
