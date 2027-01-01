@@ -25,7 +25,7 @@ fn main() -> std::io::Result<()> {
             return Ok(());
         }
         ["--version" | "-V"] => {
-            println!("pulse {}", env!("CARGO_PKG_VERSION"));
+            println!("pulse {}", env!("SOURCE_VERSION"));
             return Ok(());
         }
         ["--record"] => return record(),
@@ -42,9 +42,12 @@ fn record() -> std::io::Result<()> {
     let Some(folder) = record::folder(|name| std::env::var(name).ok()) else {
         fail("there is no home folder to keep the record in")
     };
-    match Recorder::open(&folder)? {
-        Some(recorder) => recorder.run(Reader::here(record::EVERY)),
-        None => fail("another pulse writes the record already"),
+    // a pulse that is open may be writing it: this one goes on once that is closed
+    loop {
+        if let Some(recorder) = Recorder::open(&folder)? {
+            return recorder.run(Reader::here(record::EVERY));
+        }
+        std::thread::sleep(record::EVERY);
     }
 }
 

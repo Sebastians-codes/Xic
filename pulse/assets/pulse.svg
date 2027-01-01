@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- pulse's icon: a heartbeat in front of the ridges it leaves behind it. VeryVague's
+       colours, on the plate files' icon has too. -->
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c2c35"/><stop offset="1" stop-color="#1d1d23"/>
+    </linearGradient>
+    <linearGradient id="beat" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8a6e56"/><stop offset="0.45" stop-color="#ecd2ae"/>
+      <stop offset="1" stop-color="#fbe9cd"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#fbe9cd" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#fbe9cd" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#plate)"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" fill="none" stroke="#4a4a58"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+    <path d="M17 20 H36 C40 20 40 12 43 12 C46 12 46 20 49 20" stroke="#9fb0e0" opacity="0.5"/>
+    <path d="M12 29 H14 C18 29 17 19 21 19 C25 19 24 29 28 29 H53" stroke="#c98795" opacity="0.75"/>
+  </g>
+  <path d="M9 44 H24 L27 39.5 L30 44 H31.5 L36 26 L40.5 54 L43.5 44 H53" fill="none"
+        stroke="url(#beat)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="53" cy="44" r="8" fill="url(#glow)"/>
+  <circle cx="53" cy="44" r="3.2" fill="#fbe9cd"/>
+</svg>

@@ -10,3 +10,5 @@ Wants=xdg-desktop-autostart.target
 Before=xdg-desktop-autostart.target
 # Asks for passwords when a program needs more rights.
 Wants=plasma-polkit-agent.service
+# Writes down what pulse can look back at.
+Wants=pulse-record.service

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Keeps the build directories (~/.cache/xic/build and ~/.cache/xiq/build, one
-# per checkout, up to tens of gigabytes each: .cargo/config.toml) from filling
-# the disk. Run by check.sh.
+# Keeps the build directories (~/.cache/NAME/build for xic, xiq, files and
+# pulse, one per checkout, up to tens of gigabytes each: .cargo/config.toml)
+# from filling the disk. Run by check.sh.
 #   sweep-builds.sh [--dry-run]
 # A directory is kept while it belongs to a checkout that is there: a git
 # worktree of this repository, or whatever checkout wrote its path into it
@@ -47,7 +47,7 @@ if [[ $root != */xic/build ]]; then
     echo "sweep: $own is not in a xic/build directory: nothing done"
     exit 0
 fi
-xiq_root=${root%/xic/build}/xiq/build
+caches=${root%/xic/build}
 
 # Names workspace $2 in build directory $1, so that it is known by it.
 name_it() {
@@ -59,15 +59,18 @@ name_it() {
 name_it "$own" "$here"
 declare -A live=(["$own"]=$here)
 owns=("$own")
-shell=${here%/*}/xiq
-if [[ -f $shell/Cargo.toml ]] && found=$(build_dir "$shell") && [[ $found == "$xiq_root"/??/* ]]; then
-    name_it "$found" "$shell"
-    live[$found]=$shell
-    owns+=("$found")
-fi
+for other in xiq files pulse; do
+    workspace=${here%/*}/$other
+    if [[ -f $workspace/Cargo.toml ]] && found=$(build_dir "$workspace") &&
+        [[ $found == "$caches/$other/build"/??/* ]]; then
+        name_it "$found" "$workspace"
+        live[$found]=$workspace
+        owns+=("$found")
+    fi
+done
 unasked=
 while IFS= read -r tree; do
-    for workspace in "$tree/xic" "$tree/xiq"; do
+    for workspace in "$tree"/{xic,xiq,files,pulse}; do
         [[ -f $workspace/Cargo.toml ]] || continue
         if found=$(build_dir "$workspace"); then
             live[$found]=$workspace
@@ -117,7 +120,7 @@ now=$(date +%s)
 total=0
 # Those nobody can be named for, kept unless there is no room: "used size dir".
 spare=()
-for dir in "$root"/??/* "$xiq_root"/??/*; do
+for dir in "$caches"/{xic,xiq,files,pulse}/build/??/*; do
     [[ -d $dir && ! -L $dir ]] || continue
     size=$(kib "$dir")
     owner=${live[$dir]:-}
@@ -197,7 +200,7 @@ for dir in "${owns[@]}"; do
     ((own_size <= own_cap)) || trim "$dir/debug" "$why"
 done
 
-printf 'sweep: %s in %s and %s\n' "$(gib "$total")" "$root" "$xiq_root"
+printf 'sweep: %s in %s/{xic,xiq,files,pulse}/build\n' "$(gib "$total")" "$caches"
 if ((total > cap)); then
     echo "sweep: still over $(gib "$cap"), all of it belonging to checkouts that are there"
 fi

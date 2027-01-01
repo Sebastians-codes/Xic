@@ -60,12 +60,14 @@ impl Machine {
             .join(hash)
     }
 
-    /// The xiq workspace of `tree`, building in `hash`, with what it built.
-    fn shell(&self, tree: &Path, hash: &str) -> PathBuf {
-        let dir = self.build_of("xiq", hash);
-        fs::create_dir_all(tree.join("xiq")).unwrap();
-        fs::write(tree.join("xiq/Cargo.toml"), "").unwrap();
-        fs::write(tree.join("xiq/builddir"), format!("{}\n", dir.display())).unwrap();
+    /// The workspace `of` a program in `tree`, building in `hash`, with what it
+    /// built.
+    fn beside(&self, tree: &Path, of: &str, hash: &str) -> PathBuf {
+        let dir = self.build_of(of, hash);
+        let workspace = tree.join(of);
+        fs::create_dir_all(&workspace).unwrap();
+        fs::write(workspace.join("Cargo.toml"), "").unwrap();
+        fs::write(workspace.join("builddir"), format!("{}\n", dir.display())).unwrap();
         fill(&dir, None);
         dir
     }
@@ -223,31 +225,42 @@ fn trims_only_its_own_incremental_caches_first_then_its_dev_build() {
     assert!(other.join("debug/incremental").exists(), "{said}");
 }
 
-#[test]
-fn sweeps_xiqs_directories_by_the_same_rules() {
-    let mut m = Machine::new("sweep-xiq");
-    let other = m.worktree("other", "11/other");
-    let gone = m.at.join("gone");
-    let own = m.shell(&m.at.join("own"), "00/own");
-    let live = m.shell(&other, "11/other");
-    let orphan = m.build_of("xiq", "33/gone");
-    fill(&orphan, Some(gone.join("xiq")));
+const OTHERS: [&str; 3] = ["xiq", "files", "pulse"];
 
-    let none = [("XIC_BUILD_IDLE_HOURS", "0"), ("XIC_BUILD_CAP_GB", "0")];
-    let said = m.sweep(&[], &none);
-    assert!(!orphan.exists(), "{said}");
-    assert!(live.exists() && own.exists(), "{said}");
-    let named = fs::read_to_string(own.join("checkout")).unwrap();
-    assert_eq!(named.trim(), m.at.join("own/xiq").display().to_string());
+#[test]
+fn sweeps_the_other_programs_directories_by_the_same_rules() {
+    for of in OTHERS {
+        let mut m = Machine::new(&format!("sweep-{of}"));
+        let other = m.worktree("other", "11/other");
+        let gone = m.at.join("gone");
+        let own = m.beside(&m.at.join("own"), of, "00/own");
+        let live = m.beside(&other, of, "11/other");
+        let orphan = m.build_of(of, "33/gone");
+        fill(&orphan, Some(gone.join(of)));
+
+        let none = [("XIC_BUILD_IDLE_HOURS", "0"), ("XIC_BUILD_CAP_GB", "0")];
+        let said = m.sweep(&[], &none);
+        assert!(!orphan.exists(), "{said}");
+        assert!(live.exists() && own.exists(), "{said}");
+        let named = fs::read_to_string(own.join("checkout")).unwrap();
+        assert_eq!(
+            named.trim(),
+            m.at.join("own").join(of).display().to_string()
+        );
+    }
 }
 
-/// Copies of xiq must not run what another built.
+/// Copies of a program must not run what another built.
 #[test]
-fn every_checkout_of_xiq_builds_apart() {
-    let xiq = Path::new(env!("CARGO_MANIFEST_DIR"))
+fn every_checkout_of_the_other_programs_builds_apart() {
+    OTHERS.into_iter().for_each(builds_apart);
+}
+
+fn builds_apart(of: &str) {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
-        .join("xiq");
+        .join(of);
     let output = Command::new(env!("CARGO"))
         .args([
             "metadata",
@@ -256,18 +269,20 @@ fn every_checkout_of_xiq_builds_apart() {
             "--no-deps",
             "--offline",
         ])
-        .current_dir(&xiq)
+        .current_dir(&workspace)
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_BUILD_BUILD_DIR")
         .output()
         .unwrap();
     let said = String::from_utf8(output.stdout).unwrap();
-    let programs = format!("\"target_directory\":\"{}\"", xiq.join("target").display());
+    let target = workspace.join("target");
+    let programs = format!("\"target_directory\":\"{}\"", target.display());
     assert!(said.contains(&programs), "{said}");
     let rest = said.split("\"build_directory\":\"").nth(1).unwrap();
     let rest = rest.split('"').next().unwrap();
     let apart = Path::new(rest).parent().unwrap().parent().unwrap();
-    assert!(apart.ends_with(".cache/xiq/build"), "{rest}");
+    let place = Path::new(".cache").join(of).join("build");
+    assert!(apart.ends_with(place), "{rest}");
 }
 
 /// Kibibytes, as the stand-ins take them.
@@ -291,7 +306,7 @@ fn a_disk_low_on_room_costs_its_own_incremental_caches_and_no_more() {
     let other = m.worktree("other", "11/other");
     let theirs = m.built("11/other", Some(&other));
     let own = m.built("00/own", None);
-    let shell = m.shell(&m.at.join("own"), "00/own");
+    let shell = m.beside(&m.at.join("own"), "xiq", "00/own");
 
     let said = m.sweep(&[], &[("FAKE_FREE_KIB", &gib(31))]);
     assert!(own.join("debug/incremental").exists(), "{said}");

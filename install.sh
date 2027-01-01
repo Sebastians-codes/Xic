@@ -1,9 +1,10 @@
 #!/bin/sh
-# Installs xic and xiq for the user who runs it, or brings them up to date:
+# Installs xic, xiq, files and pulse for the user who runs it, or brings them
+# up to date:
 #   sh install.sh                    on Arch, or what is made from it
 #   sh install.sh --terminal NAME    with a terminal too: ghostty, foot or hyq
 #   sh install.sh --no-packages      without looking at what else is installed
-# It has pacman install what is missing of what the two need, builds what is not
+# It has pacman install what is missing of what they need, builds what is not
 # installed yet into ~/.local/bin, links the session's files (session/) into the
 # home, gives the lock screen its PAM service and puts xic on the login screen.
 # It asks nothing but sudo's password, for four things only: the packages, that
@@ -64,7 +65,7 @@ have_hyq() {
     [ -x "$HOME/.local/bin/hyq" ] || command -v hyq >/dev/null
 }
 
-# What xic and xiq need, as Arch's packages. README.md says what each is for: a
+# What they need, as Arch's packages. README.md says what each is for: a
 # new one goes into both. Other compositors are never among them, and a terminal
 # only if one was asked for.
 wanted() {
@@ -157,6 +158,7 @@ put xic-session.target .config/systemd/user
 put xic-shutdown.target .config/systemd/user
 put xic-portals.conf .config/xdg-desktop-portal
 put xic.portal .local/share/xdg-desktop-portal/portals
+put pulse-record.service .config/systemd/user
 
 if [ "$(cat "$repo/pam/xiq-lock")" != "$(cat "$pam" 2>/dev/null)" ]; then
     echo "$pam: installing"
@@ -178,6 +180,19 @@ case $repo in
     fi
     ;;
 esac
+
+# After all a login needs, so that none of it waits for them.
+for name in files pulse; do
+    if sh "$repo/scripts/install-built.sh" "$name" --check; then
+        echo "$name: up to date"
+    else
+        echo "$name: building"
+        if ! sh "$repo/scripts/install-built.sh" "$name"; then
+            echo "install.sh: xic and xiq are installed, $name is not; run this again to retry it" >&2
+            exit 1
+        fi
+    fi
+done
 echo "Installed. Log out and pick xic on the login screen; the next login has what is new."
 echo "Without a login screen: sh $repo/scripts/xic-session.sh --unlocked, on a text terminal"
 

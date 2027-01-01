@@ -6,4 +6,7 @@ check:	## the gate
 run:
 	cargo run --release --quiet
 
-.PHONY: check run
+install:	## into ~/.local/bin, with its launcher entry and icon
+	sh ../scripts/install-built.sh pulse
+
+.PHONY: check run install

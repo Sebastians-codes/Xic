@@ -12,12 +12,15 @@ mod script_home;
 use script_home::checkout::*;
 use script_home::*;
 
-const LINKS: [(&str, &str); 4] = [
+const LINKS: [(&str, &str); 5] = [
     ("xic-session.target", ".config/systemd/user"),
     ("xic-shutdown.target", ".config/systemd/user"),
     ("xic-portals.conf", ".config/xdg-desktop-portal"),
     ("xic.portal", ".local/share/xdg-desktop-portal/portals"),
+    ("pulse-record.service", ".config/systemd/user"),
 ];
+
+const ENTRIES: &str = ".local/share/applications";
 
 struct Machine {
     root: Scratch,
@@ -38,7 +41,7 @@ impl Machine {
         // What it "builds" says the version of the sources, as the real ones do.
         let cargo = format!(
             "[ \"$1\" = --version ] && exit 0\necho \"cargo $5\" >>{ran}\n\
-             [ ! -e {home}/broken ] || exit 101\nmkdir -p \"$7/bin\"\n\
+             ! grep -sqx \"$5\" {home}/broken || exit 101\nmkdir -p \"$7/bin\"\n\
              printf '#!/bin/sh\\necho \"%s %s\"\\n' \"$5\" \"$(sh \"{root}/scripts/source-version.sh\" \"$5\")\" >\"$7/bin/$5\"\n\
              chmod 755 \"$7/bin/$5\"",
             ran = home.join("ran").display(),
@@ -137,7 +140,9 @@ fn one_run_installs_everything_and_the_next_finds_nothing_to_do() {
             "cargo xic",
             "sudo setcap",
             "sudo install",
-            "sudo install"
+            "sudo install",
+            "cargo files",
+            "cargo pulse"
         ]
     );
     for link in LINKS {
@@ -193,6 +198,9 @@ fn only_what_changed_is_built_again() {
     write(&m.root.join("xiq/src/main.rs"), "two");
     assert!(m.install().1);
     assert_eq!(m.ran(), ["cargo xiq"]);
+    write(&m.root.join("pulse/src/main.rs"), "two");
+    assert!(m.install().1);
+    assert_eq!(m.ran(), ["cargo pulse"]);
 }
 
 #[test]
@@ -212,10 +220,58 @@ fn a_file_of_the_users_own_stays_and_a_link_that_leads_nowhere_does_not() {
 #[test]
 fn a_build_that_fails_ends_it_with_an_error() {
     let m = Machine::new("broken");
-    write(&m.home.join("broken"), "");
+    write(&m.home.join("broken"), "xiq");
     let (text, done) = m.install();
     assert!(!done && !text.contains("Installed"), "{text}");
     assert_eq!(m.ran(), ["cargo xiq"]);
+}
+
+/// A login needs neither files nor pulse: one that does not build leaves the
+/// session whole, and the next run goes on with it.
+#[test]
+fn a_program_that_does_not_build_takes_nothing_from_the_session() {
+    let m = Machine::new("broken-files");
+    write(&m.home.join("broken"), "files");
+    let (text, done) = m.install();
+    assert!(!done && !text.contains("Installed"), "{text}");
+    assert!(m.home.join("logins/xic.desktop").exists());
+    assert!(!m.home.join(ENTRIES).join("files.desktop").exists());
+    m.ran();
+    fs::remove_file(m.home.join("broken")).unwrap();
+    assert!(m.install().1);
+    assert_eq!(m.ran(), ["cargo files", "cargo pulse"]);
+}
+
+#[test]
+fn files_and_pulse_get_a_place_in_the_launcher_and_take_nobodys() {
+    let m = Machine::new("launcher");
+    let entry = |name: &str| m.home.join(ENTRIES).join(format!("{name}.desktop"));
+    write(
+        &entry("pulse"),
+        "[Desktop Entry]\nExec=/opt/pulse/bin/pulse\n",
+    );
+    assert!(m.install().1);
+    let bin = m.home.join(".local/bin/files").display().to_string();
+    let text = fs::read_to_string(entry("files")).unwrap();
+    assert!(text.contains(&format!("\nExec={bin} %f\n")), "{text}");
+    let icon = m
+        .home
+        .join(".local/share/icons/hicolor/scalable/apps/files.svg");
+    assert!(icon.exists());
+    let text = fs::read_to_string(entry("pulse")).unwrap();
+    assert!(text.contains("/opt/pulse"), "another program's: {text}");
+    m.ran();
+    let (text, done) = m.install();
+    assert!(done && m.ran().is_empty(), "{text}");
+    // One from an earlier version is ours to change.
+    write(
+        &entry("files"),
+        &format!("[Desktop Entry]\nExec={bin} %f\n"),
+    );
+    assert!(m.install().1);
+    assert_eq!(m.ran(), ["cargo files"]);
+    let text = fs::read_to_string(entry("files")).unwrap();
+    assert!(text.contains("Icon=files"), "{text}");
 }
 
 #[test]

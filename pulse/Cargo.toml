@@ -4,9 +4,10 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
+build = "../scripts/app-version.rs"
 
 [dependencies]
-qxtui = { path = "../QxTuiRust/crates/qxtui" }
+qxtui = { git = "https://github.com/Sebastians-codes/QxTuiRust", branch = "main" }
 rustix = { version = "1", features = ["process"] }
 
 [lints.rust]

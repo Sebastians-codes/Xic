@@ -1,0 +1,13 @@
+# Writes down what the machine does, a day of it, for pulse to look back at.
+# While a pulse that is open does, this one waits.
+[Unit]
+Description=What the machine does, for pulse
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionPathExists=%h/.local/bin/pulse
+
+[Service]
+ExecStart=%h/.local/bin/pulse --record
+Restart=on-failure
+RestartSec=10
+Nice=10

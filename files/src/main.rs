@@ -65,5 +65,10 @@ fn main() -> io::Result<()> {
         let address = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default();
         return desktop::launch::service(&dirs, &address, &std::env::current_exe()?);
     }
+    // which sources it was built from: the installer asks
+    if words.len() == 1 && words[0] == "--version" {
+        println!("files {}", env!("SOURCE_VERSION"));
+        return Ok(());
+    }
     app::run(start(&words)?)
 }

@@ -3,10 +3,10 @@
 # after its name: the last commit that touched what it is built from, and
 # while that differs from it, "-dirty." and a sum of how. "unknown" without
 # git or history.
-#   source-version.sh xic|xiq            the version
-#   source-version.sh xic|xiq --paths    what it is built from, a line each,
-#                                        from the repo: its build.rs watches
-#                                        these, so a build says what this does
+#   source-version.sh NAME            the version of xic, xiq, files or pulse
+#   source-version.sh NAME --paths    what it is built from, a line each,
+#                                     from the repo: its build script watches
+#                                     these, so a build says what this does
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
 wanted=${2-}
@@ -22,8 +22,11 @@ xiq)
     set -- xiq/build.rs xiq/Cargo.toml xiq/Cargo.lock xiq/.cargo xiq/src xic/protocols \
         xic/pipewire xic/shortcuts.txt xic/actions.txt
     ;;
+files | pulse)
+    set -- scripts/app-version.rs "$1/Cargo.toml" "$1/Cargo.lock" "$1/.cargo" "$1/src"
+    ;;
 *)
-    echo "usage: source-version.sh xic|xiq [--paths]" >&2
+    echo "usage: source-version.sh xic|xiq|files|pulse [--paths]" >&2
     exit 2
     ;;
 esac

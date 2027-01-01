@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=pulse
+GenericName=System Monitor
+Comment=What the computer does, as a heartbeat
+Exec=@BIN@
+Icon=pulse
+Terminal=true
+Categories=System;Monitor;
+Keywords=processes;task;manager;cpu;memory;gpu;resources;performance;fps;btop;htop;
+StartupNotify=false
+StartupWMClass=pulse
