@@ -41,6 +41,7 @@ Resize by its border | Left drag
 Launcher | Super | with super-launcher
 Launcher | Super+Backspace | launcher
 Terminal | Super+Enter | terminal
+Resource manager | Super+Shift+Esc | pulse
 Next wallpaper | Super+W | next-wallpaper
 Pick a wallpaper | Super+Shift+W | pick-wallpaper
 

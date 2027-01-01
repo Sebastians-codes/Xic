@@ -141,6 +141,7 @@ pub fn command(spawn: Spawn) -> &'static [&'static str] {
         ],
         Spawn::Launcher => xiq!("launcher toggle"),
         Spawn::PowerMenu => xiq!("launcher power"),
+        Spawn::Pulse => xiq!("terminal pulse"),
         Spawn::Lock => xiq!("lock"),
         Spawn::Wallpaper => xiq!("wallpaper next"),
         Spawn::WallpaperPicker => xiq!("wallpaper picker"),

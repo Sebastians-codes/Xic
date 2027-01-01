@@ -1,6 +1,6 @@
 # xic and xiq
 
-A Wayland desktop in two programs, written in Rust.
+A Wayland desktop in four programs, written in Rust.
 
 - **xic** is the compositor: windows in columns on a strip that scrolls
   sideways, ten fixed workspaces, rounded corners and blur. It is built with
@@ -8,6 +8,11 @@ A Wayland desktop in two programs, written in Rust.
   the last seconds of one as a clip, record the screen and share it.
 - **xiq** is the shell: bar, launcher, notifications, lock screen, wallpapers
   and settings. It runs on niri and Hyprland too.
+- **pulse** is the resource manager: the machine as a heartbeat, the frames of
+  the games that run, and the last day to look back at.
+- **files** is the file manager.
+
+pulse and files are programs for the terminal, and start in the one you choose.
 
 > **Early days for anyone but its author.** The keyboard starts as US and
 > Swedish with Caps Lock as Escape (Settings, Keyboard has the others),
@@ -34,7 +39,7 @@ beside this folder and built), name it:
 
     sh install.sh --terminal hyq
 
-Run it as yourself. It builds both programs into `~/.local/bin`, links the
+Run it as yourself. It builds all four into `~/.local/bin`, links the
 session's files into your home, and asks for sudo for four things: the
 packages, the lock screen's PAM service, xic's entry on the login screen
 (`/usr/share/wayland-sessions/xic.desktop`), and the right to raise xic's own
@@ -43,7 +48,7 @@ move it, run `sh install.sh` again.
 
 To update, run `git pull` and `sh install.sh` again; it builds only what
 changed. A session that is running is not touched, so log out and in for the new
-one. If that one is no good, this puts the pair you had before back:
+one. If that one is no good, this puts the xic and xiq you had before back:
 
     sh scripts/xic-back.sh
 
@@ -100,6 +105,7 @@ If xic fails you are back where you started it. Logs are in
 | Super+Space | next keyboard layout |
 | Print, Super+Shift+R | screenshot, record |
 | Super+Ctrl+L, Super+Escape | lock, power menu |
+| Super+Shift+Escape | pulse, the resource manager |
 | Ctrl+Alt+Backspace | leave xic at once |
 
 The settings show all of them: press `?` there. They are also in
@@ -109,8 +115,9 @@ The settings show all of them: press `?` there. They are also in
 
 | | |
 |---|---|
-| `xic/`, `xiq/` | the two programs, each built by itself, with its checks in `scripts/check.sh` |
-| `install.sh` | installs and updates both |
+| `xic/`, `xiq/` | the compositor and its shell, each built by itself, with its checks in `scripts/check.sh` |
+| `pulse/`, `files/` | the resource manager and the file manager, each built by itself, with its checks in `make check` |
+| `install.sh` | installs and updates all four |
 | `scripts/` | what it is made of, the login session, the way back |
 | `session/`, `pam/` | the login screen's entry, systemd units, desktop portals, the lock screen's PAM service |
 

@@ -524,6 +524,7 @@ they are changed; tests hold both against what the keys do.
 | Mod+Return | terminal (the one chosen in xiq's settings; hyq, ghostty, then foot, where it does not start) |
 | Mod+BackSpace | `xiq launcher toggle` |
 | Mod alone (`super-launcher`, on as shipped) | the same, once it is let go of within half a second with nothing else pressed |
+| Mod+Shift+Escape | `xiq terminal pulse`: pulse in the terminal chosen in xiq's settings |
 | Mod+W / Mod+Shift+W | `xiq wallpaper next` / `picker` |
 | Mod+Space | next keyboard layout |
 | Alt+Tab / Alt+Shift+Tab | to the window used last; with Alt held, further along all windows of every workspace and monitor, most recently used first / back |

@@ -352,7 +352,8 @@ nothing of xiq's own: `services/defaults.rs` reads and writes `mimeapps.list` an
 `xdg-terminal-exec` look too, and leaves the rest of them as it was. All that
 starts a terminal asks there (`Places::terminal`): the launcher, the dock, a key
 of the user's, the updates pill and `xiq terminal`, which is what xic's terminal
-key runs. With none chosen it is `$TERMINAL`, then hyq, ghostty, foot, then any
+key runs; `xiq terminal pulse` starts that in it, the one beside xiq if there is
+one there. With none chosen it is `$TERMINAL`, then hyq, ghostty, foot, then any
 that says it is one. What xiq starts gets it as `$TERMINAL`.
 `xic/scripts/defaults.sh` goes through it nested, by real presses.
 

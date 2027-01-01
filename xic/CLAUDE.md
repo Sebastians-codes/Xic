@@ -697,7 +697,8 @@ Keep the loop fast (details in PLAN.md → Development loop):
 
 ## Booting and updating
 
-xic and xiq are a repo of their own; what makes them the author's desktop is in
+xic and xiq are a repo of their own, with pulse and files, which are installed
+with them; what makes them the author's desktop is in
 another, fedup (`~/.config/fedup`): the login files named below, which hook
 installs when, and the links to `session/`. A change to `scripts/`, `session/`
 or `pam/` that moves or renames a file has to be made there too, after this one
@@ -727,7 +728,7 @@ SDDM takes an entry's `Exec` apart at every space, whatever the quotes, and
 hides one whose `TryExec` its own user cannot see, as in a home.
 
 `fedup sync` first brings this repo up to date (fast-forward only; what is here
-and not pushed stays), then builds and installs xic and xiq into `~/.local/bin`
+and not pushed stays), then builds and installs all four into `~/.local/bin`
 when the installed `--version` differs from `scripts/source-version.sh`, and gives xic
 `CAP_SYS_NICE`. That script lists what each is built from, and `build.rs`
 watches the same: a new input to the build goes into its list. Never try these
@@ -736,7 +737,7 @@ scripts or the session on the real home or login; `tests/session_sh.rs` and
 
 `install.sh` in the repo root does all of an install at once, for whoever has
 no fedup: the packages that are missing (Arch and what is made from it only),
-both programs, the links to `session/`, the login screen's entry and the PAM
+all four programs, the links to `session/`, the login screen's entry and the PAM
 file. A file added there for
 fedup to put in place goes into it too (`tests/install_sh.rs`), and so does the
 package of a program or library that xic or xiq newly uses, with a word on what
@@ -748,6 +749,7 @@ asked through `/proc/PID/exe`, not looked up in the session's log, where xic's
 and xiq's lines can mix; xic's binary has a capability and is not readable
 there, so for it the log is used (its version is written before any program
 that shares the log is started).
+pulse and files have no part in it: nobody is locked out by a bad one.
 `scripts/xic-back.sh` puts them back, and syncs then leave both until the
 sources of either change. xic and xiq are swapped one after the other under a
 running session, so each must work with the other's last version.

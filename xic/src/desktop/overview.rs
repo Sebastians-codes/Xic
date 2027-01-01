@@ -55,7 +55,7 @@ impl Desktop {
             Some(Command::Layout(Action::FocusWindow(to))) => Some(Action::OverviewFocus(to)),
             // What opens something closes the overview first: it takes the
             // keyboard, or a place on the strip.
-            Some(Command::Switch(_) | Command::Spawn(Spawn::Terminal))
+            Some(Command::Switch(_) | Command::Spawn(Spawn::Terminal | Spawn::Pulse))
             | Some(Command::Spawn(Spawn::Launcher | Spawn::PowerMenu))
             | Some(Command::Spawn(Spawn::WallpaperPicker)) => {
                 self.apply(Action::Overview(false));

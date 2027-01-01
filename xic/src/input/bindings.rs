@@ -157,6 +157,7 @@ fn terminal(code: u32) -> Option<u32> {
 pub enum Spawn {
     Terminal,
     Launcher,
+    Pulse,
     PowerMenu,
     Lock,
     Wallpaper,
@@ -205,6 +206,7 @@ fn launched(code: u32, shift: bool) -> Option<Spawn> {
         (key::ENTER, false) => Spawn::Terminal,
         (key::BACKSPACE, false) => Spawn::Launcher,
         (key::ESC, false) => Spawn::PowerMenu,
+        (key::ESC, true) => Spawn::Pulse,
         (key::W, false) => Spawn::Wallpaper,
         (key::W, true) => Spawn::WallpaperPicker,
         _ => return None,
@@ -293,6 +295,7 @@ pub fn while_locked(command: &Command) -> bool {
             spawn,
             Spawn::Terminal
                 | Spawn::Launcher
+                | Spawn::Pulse
                 | Spawn::PowerMenu
                 | Spawn::Wallpaper
                 | Spawn::WallpaperPicker

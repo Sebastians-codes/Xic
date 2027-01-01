@@ -49,9 +49,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     if args.first().map(String::as_str) == Some("lock") {
         std::process::exit(lock::run(&args[1..]));
     }
-    // `xiq terminal`: neither is this, it becomes the terminal.
-    if args == ["terminal"] {
-        std::process::exit(services::defaults::open_terminal());
+    // `xiq terminal [command]`: neither is this, it becomes the terminal.
+    if args.first().map(String::as_str) == Some("terminal") {
+        std::process::exit(services::defaults::open_terminal(&args[1..]));
     }
     if !args.is_empty() {
         std::process::exit(ipc::client(&args));

@@ -334,8 +334,22 @@ impl Places {
     }
 }
 
-/// `xiq terminal`: this process becomes the terminal that was chosen.
-pub fn open_terminal() -> i32 {
+/// A command as it is found beside this program, where `make install` puts it,
+/// which need not be on the PATH a session has.
+fn beside(command: &[String], folder: Option<&Path>) -> Vec<String> {
+    let mut argv = command.to_vec();
+    if let (Some(name), Some(folder)) = (argv.first_mut(), folder) {
+        let ours = folder.join(&*name);
+        if !name.contains('/') && ours.is_file() {
+            *name = ours.to_string_lossy().into_owned();
+        }
+    }
+    argv
+}
+
+/// `xiq terminal`: this process becomes the terminal that was chosen, with
+/// `command` in it if there is one.
+pub fn open_terminal(command: &[String]) -> i32 {
     use std::os::unix::process::CommandExt;
     let Some(terminal) = Places::here().terminal(&desktop::scan()) else {
         eprintln!("xiq: no terminal is installed");
@@ -344,7 +358,10 @@ pub fn open_terminal() -> i32 {
     // A ghostty that hands the window to one that runs already may hand it to
     // the desktop around a nested xic.
     let alone = |a: &String| if a.starts_with("--gtk-single-instance=") { "--gtk-single-instance=false".into() } else { a.clone() };
-    let argv: Vec<String> = terminal.argv.iter().map(alone).collect();
+    let terminal = Terminal { argv: terminal.argv.iter().map(alone).collect(), ..terminal };
+    let here = std::env::current_exe().ok();
+    let command = beside(command, here.as_deref().and_then(Path::parent));
+    let argv = if command.is_empty() { terminal.argv.clone() } else { terminal.running(command) };
     let why = std::process::Command::new(&argv[0]).args(&argv[1..]).env("TERMINAL", &argv[0]).exec();
     eprintln!("xiq: {}: {why}", argv[0]);
     1

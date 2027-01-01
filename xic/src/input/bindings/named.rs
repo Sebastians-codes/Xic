@@ -9,7 +9,7 @@ use super::{Command, Session, Spawn, Switch};
 
 /// What the user can have a key do. Going to a workspace and moving to one
 /// are [`GOING`] and [`MOVING`], and a key of the shell's is [`SHELL`].
-static NAMED: [(&str, Command); 44] = [
+static NAMED: [(&str, Command); 45] = [
     act("focus-left", Action::FocusColumn(Left)),
     act("focus-right", Action::FocusColumn(Right)),
     act("focus-up", Action::FocusWindow(Up)),
@@ -41,6 +41,7 @@ static NAMED: [(&str, Command); 44] = [
     ("direct-scanout", Command::ToggleDirectScanout),
     run("terminal", Spawn::Terminal),
     run("launcher", Spawn::Launcher),
+    run("pulse", Spawn::Pulse),
     run("power-menu", Spawn::PowerMenu),
     run("lock", Spawn::Lock),
     run("next-wallpaper", Spawn::Wallpaper),

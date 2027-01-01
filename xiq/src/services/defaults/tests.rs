@@ -114,6 +114,21 @@ fn a_command_follows_what_the_terminal_wants_before_it() {
 }
 
 #[test]
+fn a_command_is_looked_for_beside_xiq_first() {
+    let home = Home::new("beside");
+    home.put("bin/pulse", "");
+    let bin = home.0.join("bin");
+    let found = |command: &[&str]| {
+        let command: Vec<String> = command.iter().map(|s| s.to_string()).collect();
+        beside(&command, Some(&bin))
+    };
+    assert_eq!(found(&["pulse", "--record"]), [bin.join("pulse").to_str().unwrap(), "--record"]);
+    assert_eq!(found(&["top"]), ["top"]);
+    assert_eq!(found(&["/usr/bin/pulse"]), ["/usr/bin/pulse"]);
+    assert!(found(&[]).is_empty());
+}
+
+#[test]
 fn only_what_opens_a_window_by_itself_can_be_the_terminal() {
     let home = Home::new("which");
     home.terminal("foot", "");

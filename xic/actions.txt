@@ -33,6 +33,7 @@ move-to-workspace-1–10 | Move to workspace 1–10
 # Programs
 launcher | Launcher
 terminal | Terminal
+pulse | Resource manager
 next-wallpaper | Next wallpaper
 pick-wallpaper | Pick a wallpaper
 
