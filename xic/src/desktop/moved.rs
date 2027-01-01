@@ -60,6 +60,12 @@ impl Desktop {
         Some(&on.connector)
     }
 
+    /// What the shell calls this window by.
+    pub fn shell_number(&self, client: WindowRef) -> Option<u32> {
+        let number = self.number_of(self.clients.window(client)?);
+        (number > 0).then_some(number)
+    }
+
     /// What moved since this was last asked.
     pub fn take_moved(&mut self) -> Moved {
         std::mem::take(&mut self.moved)

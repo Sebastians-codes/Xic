@@ -13,6 +13,8 @@ pub struct Whereabouts<'a> {
     pub monitor: Option<&'a str>,
     /// Its program's process.
     pub process: Option<u32>,
+    /// What the shell calls it by.
+    pub number: Option<u32>,
 }
 
 impl Server {
@@ -30,12 +32,19 @@ impl Server {
                 }
                 let window = WindowRef { client: id, xdg };
                 let _ = write!(out, "app_id {:?}  title {:?}", t.app_id, t.title);
-                let Whereabouts { monitor, process } = of(window);
+                let Whereabouts {
+                    monitor,
+                    process,
+                    number,
+                } = of(window);
                 if let Some(connector) = monitor {
                     let _ = write!(out, "  on {connector}");
                 }
                 if let Some(process) = process {
                     let _ = write!(out, "  process {process}");
+                }
+                if let Some(number) = number {
+                    let _ = write!(out, "  window {number}");
                 }
                 for (is, word) in [(x11, "  x11"), (t.is_dialog(), "  dialog")] {
                     out.push_str(if is { word } else { "" });

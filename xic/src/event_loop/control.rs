@@ -79,6 +79,7 @@ impl EventLoop {
         self.server.list_windows(|window| Whereabouts {
             monitor: self.desktop.connector_of(window),
             process: self.process_of(window),
+            number: self.desktop.shell_number(window),
         })
     }
 

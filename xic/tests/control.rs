@@ -109,7 +109,7 @@ fn a_window_is_listed_with_its_monitor_and_its_program_s_process() {
     let process = std::process::id();
     let on = |name| {
         Ok(format!(
-            "app_id \"\"  title \"\"  on {name}  process {process}\n"
+            "app_id \"\"  title \"\"  on {name}  process {process}  window 1\n"
         ))
     };
     assert_eq!(listed(&mut server), on("nested"));
@@ -138,7 +138,10 @@ fn a_program_xic_started_itself_is_listed_without_a_process() {
     c.roundtrip(&mut server);
     c.open_window(&mut server, shell);
     let said = ask(&mut server, &socket, &Request::Windows);
-    assert_eq!(said, Ok("app_id \"\"  title \"\"  on nested\n".to_owned()));
+    assert_eq!(
+        said,
+        Ok("app_id \"\"  title \"\"  on nested  window 1\n".to_owned())
+    );
 }
 
 #[test]
