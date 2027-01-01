@@ -121,7 +121,7 @@ fn layout(c: &mut Ctx, v: &View, m: &Mon) {
         let x = c.x1 - w;
         c.beside(x - 22, y, ROW_H);
         if let Some(r) = c.vr(x, y, w, ROW_H) {
-            c.items.push(Item::Icon { rect: Rect::new(x - 22, r.y + (ROW_H - 15) / 2, 15, 15), icon: Icon::Star, color: N::accent() });
+            c.items.push(Item::Icon { rect: Rect::new(x - 22, r.y + (ROW_H - 15) / 2, 15, 15), icon: Icon::Star, color: N::mark() });
             c.text(r, "This is it", N::fg(), 13.0, 0.0, HAlign::Right);
         }
     } else {
@@ -243,7 +243,7 @@ fn screen(c: &mut Ctx, v: &View, i: usize, r: Rect) {
         c.text(Rect::new(inner.x + 6, mid, w, 18), &format!("{} \u{00d7} {}", one.px.0, one.px.1), quiet, 12.0, 0.0, HAlign::Center);
     }
     if one.primary && inner.h >= 80 {
-        c.items.push(Item::Icon { rect: Rect::new(inner.x + (inner.w - 16) / 2, mid - 42, 16, 16), icon: Icon::Star, color: if one.shot.is_some() { ink } else { N::accent() } });
+        c.items.push(Item::Icon { rect: Rect::new(inner.x + (inner.w - 16) / 2, mid - 42, 16, 16), icon: Icon::Star, color: if one.shot.is_some() { ink } else { N::mark() } });
     }
     c.hit(r, t);
 }

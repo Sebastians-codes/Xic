@@ -4,7 +4,7 @@
 
 use layout::{Action, MonitorId, MonitorName, Point, Rect, Tune, WorkspaceId};
 
-use super::screens::{self, Homes, Put};
+use super::screens::{self, Accents, Homes, Put};
 use super::{Desktop, Monitor, Monitors};
 use crate::config;
 use crate::modes::Wish;
@@ -17,6 +17,8 @@ pub(in crate::desktop) struct Screens {
     pub homes: Vec<Homes>,
     /// The sizes and rates wanted of them.
     pub wishes: Vec<Wish>,
+    /// What programs may mark things with on each. xic draws nothing in them.
+    pub accents: Vec<Accents>,
     /// Where `homes` last brought each workspace: one that a key takes
     /// elsewhere stays there.
     brought: [Option<MonitorName>; config::WORKSPACES.len()],
@@ -63,6 +65,10 @@ impl Desktop {
     pub fn given_place(&self, number: u32, name: &MonitorName) -> Option<Point> {
         let monitor = self.monitors.get(number).filter(|m| m.there())?;
         (monitor.name == *name).then_some(monitor.given.0)
+    }
+
+    pub fn set_accents(&mut self, accents: Vec<Accents>) {
+        self.monitors.screens.accents = accents;
     }
 
     /// Puts the monitors where these say, each at its scale; those not named

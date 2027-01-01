@@ -432,6 +432,7 @@ fn one_further_down_is_scrolled_to() {
 #[test]
 fn a_picture_of_it() {
     let Ok(to) = std::env::var("XIQ_BOARD") else { return };
+    crate::config::accents::of_preview();
     let (mut app, _shelf) = app("picture");
     let how = std::env::var("XIQ_BOARD_AS").unwrap_or_default();
     let names = ["Airhorn", "Bruh", "Vine boom", "Hello there", "Sad violin", "Wow", "Nope", "Windows XP", "Victory", "Among us role reveal", "Get over here", "Drum roll"];

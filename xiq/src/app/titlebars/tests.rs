@@ -96,6 +96,7 @@ fn marks_stay_in_the_middle_of_their_cells_at_any_scale() {
 fn titlebar_preview() {
     use crate::ui::render::fb::Framebuf;
     let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+    crate::config::accents::of_preview();
     let s = std::env::var("XIQ_SCALE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
     let fonts = crate::ui::scene::test_fonts();
     let bars = [(620, "xiq/src/app/titlebars.rs: a rather ordinary title", 1.0f32), (300, "A long title that has to be cut somewhere", 1.0), (120, "Narrow", 1.0), (620, "Without the focus", 0.55)];

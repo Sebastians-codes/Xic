@@ -1321,6 +1321,7 @@ mod tests {
     #[ignore]
     fn detach_preview() {
         let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+        crate::config::accents::of_preview();
         let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
         let fonts = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
         let g = crate::bar::calendar::geom(1920, 103).unwrap();

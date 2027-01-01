@@ -1,23 +1,22 @@
-//! Which monitor pulse is on. Nobody tells that to a program in a terminal, but xic lists its
+//! Which monitor a program is on. Nobody tells that to a program in a terminal, but xic lists its
 //! windows with the monitor each is on and the process it is of (`xic windows`): one of them is
 //! the terminal's.
 
 use std::path::Path;
 
-use crate::read;
 use crate::xic::quoted;
 
-/// What the window is called while pulse is open.
-const TITLE: &str = "pulse";
 /// More that started each other than that is a loop.
 const DEEPEST: usize = 32;
 
-/// By what pulse knows the window it is in.
+/// By what a program knows the window it is in.
 #[derive(Clone, Debug, Default)]
 pub struct Home {
+    /// What the window is called while the program is open.
+    pub title: &'static str,
     /// This process and those it was started by, the nearest first.
     pub line: Vec<u32>,
-    /// What hyq calls itself, if pulse runs in one: its window is of another process than the one
+    /// What hyq calls itself, if it runs in one: its window is of another process than the one
     /// that runs what is in it, and is titled with that name at the end, whatever is in front.
     pub session: Option<String>,
 }
@@ -74,7 +73,7 @@ pub fn windows(root: &Path, pids: &[i32], name: &str, said: &str) -> Vec<Open> {
             let all = set.split('\0').filter_map(|set| set.split_once('='));
             all.into_iter().find(|(key, _)| *key == name).map(|(_, value)| value.to_owned())
         };
-        let Home { line, session } = Home::of(root, first, variable);
+        let Home { line, session, .. } = Home::of(root, first, "", variable);
         let started = line.iter().skip(1).find_map(|process| open(true, &of(*process)));
         started.or_else(|| {
             let session = session?;
@@ -91,12 +90,17 @@ fn ends_with(title: &str, session: &str) -> bool {
 }
 
 impl Home {
-    /// That of the process `own`, by the `/proc` at `root` and what `variable` answers for the
+    /// That of the process `own`, whose window is called `title`, by the `/proc` at `root` and what `variable` answers for the
     /// environment.
-    pub fn of(root: &Path, own: u32, variable: impl Fn(&str) -> Option<String>) -> Self {
-        let parent = |process: &u32| read::parent(root, *process).filter(|parent| *parent > 1);
+    pub fn of(
+        root: &Path,
+        own: u32,
+        title: &'static str,
+        variable: impl Fn(&str) -> Option<String>,
+    ) -> Self {
+        let parent = |process: &u32| parent(root, *process).filter(|parent| *parent > 1);
         let line = std::iter::successors(Some(own), parent).take(DEEPEST).collect();
-        Self { line, session: variable("HYQ").filter(|name| !name.is_empty()) }
+        Self { title, line, session: variable("HYQ").filter(|name| !name.is_empty()) }
     }
 
     /// The monitor its window is on, by what xic `said` of them all. Where several may be it, it
@@ -108,7 +112,7 @@ impl Home {
             let stays = last.is_some() && found.contains(&last);
             if stays { Some(last) } else { found.first().copied() }
         };
-        let named = |window: &Window<'_>| is_pulse(&window.title);
+        let named = |window: &Window<'_>| is_called(&window.title, self.title);
         // a terminal may be one process with many windows
         let started = self.line.iter().find_map(|process| {
             let of = |window: &Window<'_>| window.process == Some(*process);
@@ -123,9 +127,17 @@ impl Home {
 }
 
 /// Whether a window is called so, perhaps with what its terminal adds.
-fn is_pulse(title: &str) -> bool {
-    let more = title.strip_prefix(TITLE).map(str::trim_start);
-    more.is_some_and(|more| !more.starts_with(char::is_alphanumeric))
+fn is_called(title: &str, name: &str) -> bool {
+    let more = title.strip_prefix(name).map(str::trim_start);
+    !name.is_empty() && more.is_some_and(|more| !more.starts_with(char::is_alphanumeric))
+}
+
+/// The process that started another, or that took it over since.
+fn parent(root: &Path, process: u32) -> Option<u32> {
+    let stat = std::fs::read(root.join(process.to_string()).join("stat")).ok()?;
+    // its name is in brackets and may have some of its own
+    let stat = String::from_utf8_lossy(&stat);
+    stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
 }
 
 /// `app_id "…"  title "…"`, then `on CONNECTOR`, `process N` and more, two spaces between them.
@@ -142,11 +154,33 @@ fn window(line: &str) -> Option<Window<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::read::tests::Folder;
+
+    /// A `/proc` of the test's own.
+    struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let at = std::env::temp_dir().join(format!("desk-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&at);
+            Self(at)
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            let at = self.0.join(name);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, text).unwrap();
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
     fn on(line: &[u32], session: Option<&str>, said: &str, last: Option<&str>) -> Option<String> {
         let session = session.map(str::to_owned);
-        Home { line: line.to_vec(), session }.monitor(said, last)
+        Home { title: "pulse", line: line.to_vec(), session }.monitor(said, last)
     }
 
     #[test]
@@ -184,10 +218,11 @@ mod tests {
     #[test]
     fn a_title_that_only_begins_like_it_is_another_s() {
         for title in ["pulse", "pulse · hyq2", "pulse - Konsole", "pulse — foot"] {
-            assert!(is_pulse(title), "{title}");
+            assert!(is_called(title, "pulse"), "{title}");
         }
+        assert!(!is_called("", ""), "one without a name is none");
         for title in ["pulseaudio", "pulse audio settings", "my pulse", ""] {
-            assert!(!is_pulse(title), "{title}");
+            assert!(!is_called(title, "pulse"), "{title}");
         }
     }
 
@@ -234,8 +269,9 @@ mod tests {
             );
             folder.write(&format!("{pid}/stat"), &stat);
         }
-        let home = Home::of(&folder.0, 9, |name| (name == "HYQ").then(|| "hyq2".to_owned()));
+        let home =
+            Home::of(&folder.0, 9, "pulse", |name| (name == "HYQ").then(|| "hyq2".to_owned()));
         assert_eq!((&home.line[..], home.session.as_deref()), (&[9, 7, 5][..], Some("hyq2")));
-        assert_eq!(Home::of(&folder.0, 4, |_| Some(String::new())).session, None);
+        assert_eq!(Home::of(&folder.0, 4, "pulse", |_| Some(String::new())).session, None);
     }
 }

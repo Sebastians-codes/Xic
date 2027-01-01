@@ -471,7 +471,7 @@ mod tests {
         use crate::ui::render::deco::{Cache, Deco};
         use crate::ui::render::fb::Buf;
         let fonts = crate::widgets::tests::fonts();
-        let deco = Deco { line: Some(Line { from: [255; 4], to: [255; 4], width: 2.0 }), ..Default::default() };
+        let deco = Deco { line: Some(Line { run: [[255; 4]; 3], width: 2.0 }), ..Default::default() };
         for (place, scale, more) in [Place::Bottom, Place::Right, Place::Full].into_iter().flat_map(|p| [1.0f32, 1.1, 1.25, 1.5, 1.75].map(|s| (p, s))).flat_map(|(p, s)| (0..4).map(move |m| (p, s, m))) {
             let s = Stand::new(place, 200 + more, 160 + more);
             let (w, h) = (up(s.surface().0, scale), up(s.surface().1, scale));

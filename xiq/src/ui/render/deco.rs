@@ -304,8 +304,8 @@ impl Cache {
             paint(b, &self.sheen, |_, _| white);
         }
         if let (Some(line), Some(bb)) = (deco.line, self.bounds) {
-            if line.from == line.to {
-                let one = premul(line.from);
+            if let Some(one) = line.plain() {
+                let one = premul(one);
                 paint(b, &self.edge, |_, _| one);
             } else {
                 let of = [bb.x0, bb.y0, bb.x1 - bb.x0 + 1, bb.y1 - bb.y0 + 1].map(|v| v as f32);
@@ -391,9 +391,10 @@ fn running(line: Line, [x0, y0, w, h]: [f32; 4]) -> impl Fn(u32, u32) -> u32 {
     let (cx, cy) = (x0 + w / 2.0, y0 + h / 2.0);
     let reach = (cos.abs() * w + sin.abs() * h).max(1.0);
     let colours: [u32; STEPS + 1] = std::array::from_fn(|k| {
-        let t = k as f32 / STEPS as f32;
-        let mixed = std::array::from_fn(|c| (f32::from(line.from[c]) * (1.0 - t) + f32::from(line.to[c]) * t).round() as u8);
-        premul(mixed)
+        let t = 2.0 * k as f32 / STEPS as f32;
+        let (first, t) = if t < 1.0 { (0, t) } else { (1, t - 1.0) };
+        let [from, to] = [line.run[first], line.run[first + 1]];
+        premul(std::array::from_fn(|c| (f32::from(from[c]) * (1.0 - t) + f32::from(to[c]) * t).round() as u8))
     });
     move |x, y| {
         let t = (cos * (x as f32 + 0.5 - cx) + sin * (y as f32 + 0.5 - cy)) / reach + 0.5;
@@ -889,7 +890,7 @@ mod tests {
     #[test]
     fn a_ring_lies_just_inside_a_rounded_rect_on_whatever_is_there() {
         let mut px = vec![0xff000000u32; 100 * 60];
-        let white = Line { from: [255; 4], to: [255; 4], width: 2.0 };
+        let white = Line { run: [[255; 4]; 3], width: 2.0 };
         ring(&mut Buf::new(&mut px, 100, 60, 100), Rect::new(10, 10, 80, 40), 16.0, white);
         let at = |x: usize, y: usize| px[y * 100 + x] & 255;
         assert_eq!([9, 10, 11, 12].map(|y| at(50, y)), [0, 255, 255, 0], "along the top");
@@ -902,12 +903,12 @@ mod tests {
     }
 
     #[test]
-    fn two_colours_run_from_the_top_right_to_the_bottom_left() {
-        let line = Line { from: [255, 0, 0, 255], to: [0, 0, 255, 255], width: 1.0 };
+    fn a_blend_runs_from_the_top_right_to_the_bottom_left() {
+        let line = Line { run: [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]], width: 1.0 };
         let colour = running(line, [10.0, 10.0, 100.0, 50.0]);
         assert_eq!((colour(109, 10), colour(10, 59)), (0xffff0000, 0xff0000ff));
-        let middle = colour(60, 35).to_be_bytes();
-        assert!(middle[1].abs_diff(middle[3]) < 12, "{middle:?}");
+        let [_, red, green, blue] = colour(60, 35).to_be_bytes();
+        assert!(green > 240 && red.max(blue) < 12, "{red} {green} {blue}");
     }
 
     #[test]
@@ -977,7 +978,7 @@ mod tests {
 
     #[test]
     fn redrawing_part_of_a_decorated_frame_gives_the_same_frame() {
-        let line = |width| Line { from: [255, 255, 255, 80], to: [255, 0, 0, 200], width };
+        let line = |width| Line { run: [[255, 255, 255, 80], [255, 100, 100, 140], [255, 0, 0, 200]], width };
         for (alpha, width) in [(179, 1.0), (80, 1.0), (179, 4.0), (80, 4.0)] {
             let deco = Deco { line: Some(line(width)), shadow: true, sheen: true };
             let (mut c, mut px) = (Cache::default(), vec![0u32; 200 * 110]);

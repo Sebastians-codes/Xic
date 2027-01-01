@@ -301,7 +301,7 @@ pub fn draw(page: &mut Page, p: &Panel, r: Rect) {
     if let Some((Hold::Title { moved: true, .. }, _)) = p.hold {
         // Where the middle is, once it is there.
         if let Some(text) = p.text() {
-            let line = |on: bool| if on { N::accent() } else { [255, 255, 255, 60] };
+            let line = |on: bool| if on { N::mark() } else { [255, 255, 255, 60] };
             page.panel(Rect::new(r.x + r.w / 2, r.y, 1, r.h), line(text.x == 0.5), 0.0);
             page.panel(Rect::new(r.x, r.y + r.h / 2, r.w, 1), line(text.y == 0.5), 0.0);
         }

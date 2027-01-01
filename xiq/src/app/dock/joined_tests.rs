@@ -23,7 +23,7 @@ fn fonts() -> FontSet {
 }
 
 fn deco(width: f32, shadow: bool) -> Deco {
-    Deco { line: (width > 0.0).then_some(Line { from: PINK, to: PINK, width }), shadow, sheen: false }
+    Deco { line: (width > 0.0).then_some(Line { run: [PINK; 3], width }), shadow, sheen: false }
 }
 
 /// A screen of so many pixels with a bar and a dock.

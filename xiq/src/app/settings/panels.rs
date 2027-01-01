@@ -124,8 +124,8 @@ type Shot = Arc<Vec<u32>>;
 #[derive(Default)]
 struct Shots {
     ways: Vec<Field>,
-    /// The two pictures one turns into the other, and the colour they are of.
-    ends: Option<([u8; 4], Shot, Shot)>,
+    /// The two pictures one turns into the other, and the colours they are of.
+    ends: Option<([[u8; 4]; 2], Shot, Shot)>,
     drawn: HashMap<(usize, u8), Arc<Vec<u32>>>,
 }
 
@@ -137,9 +137,9 @@ fn shot(k: usize, t: f32) -> Arc<Vec<u32>> {
         if s.ways.is_empty() {
             s.ways = Arrival::ALL.iter().map(|a| Field::new(*a, SHOT, (0.5, 0.6), 7)).collect();
         }
-        let accent = N::accent();
-        if s.ends.as_ref().is_none_or(|(of, ..)| *of != accent) {
-            // Dusk over hills, and the accent's day.
+        let (accent, other) = (N::accent(), N::level());
+        if s.ends.as_ref().is_none_or(|(of, ..)| *of != [accent, other]) {
+            // Dusk over hills, in the one if there are two, and the accent's day.
             let sky = |top: [u8; 4], foot: [u8; 4]| {
                 let at = |i: u32| {
                     let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
@@ -150,7 +150,8 @@ fn shot(k: usize, t: f32) -> Arc<Vec<u32>> {
                 Arc::new((0..w * h).map(at).collect::<Vec<u32>>())
             };
             let (dark, white) = ([18, 20, 30, 255], [255, 255, 255, 255]);
-            s.ends = Some((accent, sky(dark, mix(dark, white, 0.35)), sky(mix(accent, dark, 0.35), mix(accent, white, 0.55))));
+            let dusk = if N::accents::several() { mix(dark, other, 0.55) } else { mix(dark, white, 0.35) };
+            s.ends = Some(([accent, other], sky(dark, dusk), sky(mix(accent, dark, 0.35), mix(accent, white, 0.55))));
             s.drawn.clear();
         }
         let Shots { ways, ends: Some((_, old, new)), drawn } = s else { return Arc::default() };

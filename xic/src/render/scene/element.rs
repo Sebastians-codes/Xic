@@ -12,10 +12,11 @@ pub enum Content {
     Fill,
     /// A frame of this width inside the rectangle.
     Border(i32),
-    /// The same in two colours: the element's, running to `end` along `angle`
-    /// degrees.
+    /// The same in more colours: the element's, running to `end` along `angle`
+    /// degrees, over `middle` if it has one.
     Gradient {
         width: i32,
+        middle: Option<u32>,
         end: u32,
         angle: i32,
     },

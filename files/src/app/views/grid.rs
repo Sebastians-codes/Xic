@@ -11,7 +11,7 @@ use qxtui::render::{Style, TextStyle, width};
 use qxtui::terminal::pictures::{Colors, Format, Still};
 use qxtui::{Color, Rect, Size};
 
-use super::super::folder_art::{self, Pose, Tones};
+use super::super::folder_art::{self, Pose};
 use super::super::kind::Kind;
 use super::super::paint::{calm_colors, ink, paler, row_colors, solid, target_colors};
 use super::super::peek::{Look, Wish};
@@ -240,7 +240,12 @@ pub fn draw_folders(
         let own = app.peeks.held.get(&path).is_some_and(|held| !held.photos.is_empty());
         // for a folder with something to show it stands in until that has been painted
         let plain = match own {
-            true => Look { tones: Tones::of(ui.theme(), 0.0), open: 0, pale: false, ..plain },
+            true => Look {
+                tones: app.tones(ui.theme(), plain.known, 0.0),
+                open: 0,
+                pale: false,
+                ..plain
+            },
             false => plain,
         };
         app.peeks.plain.entry(plain).or_insert_with(|| {
@@ -260,8 +265,8 @@ pub fn draw_folders(
 /// How a folder with nothing inside would look now.
 fn look(app: &Files, theme: &Theme, path: &Path, size: Size) -> Look {
     let open = (app.openness(path) * STEPS).round();
-    let tones = Tones::of(theme, open / STEPS);
     let known = app.known.get(path).copied();
+    let tones = app.tones(theme, known, open / STEPS);
     Look { known, size, tones, step: 0, open: open as u8, pale: app.is_pale(path) }
 }
 

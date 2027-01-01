@@ -91,6 +91,20 @@ struct Sheet {
     mods: PageMod,
 }
 
+impl Sheet {
+    /// Its icon's colour: that of what it is about.
+    fn ink(&self) -> crate::config::Rgba {
+        let [first, second, third] = N::accents::accents();
+        match self.topic {
+            "Look" => first,
+            "Screens" => second,
+            "Windows" => third,
+            _ if N::accents::several() => N::fg(),
+            _ => first,
+        }
+    }
+}
+
 const PAGE_THEME: u8 = 0;
 const PAGE_BAR: u8 = 1;
 const PAGE_DOCK: u8 = 2;

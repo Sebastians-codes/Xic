@@ -60,13 +60,20 @@ float shade() {
     return spread * (1.0 - covered(box, r));
 }
 
-// The colour of a gradient here: from the paint's to its second one.
+// The colour of a gradient here: from the paint's to its second one, over the
+// one in the middle if it has that.
 vec3 gradient() {
     vec2 along = unpackSnorm2x16(from.y);
     vec4 box = vec4(outline);
     float reach = max(dot(abs(along), box.zw), 1.0);
     float t = dot(along, on_monitor() - (box.xy + box.zw * 0.5)) / reach;
-    return mix(paint.rgb, unpackUnorm4x8(from.x).rgb, clamp(t + 0.5, 0.0, 1.0));
+    t = clamp(t + 0.5, 0.0, 1.0);
+    vec3 end = unpackUnorm4x8(from.x).rgb;
+    vec4 middle = unpackUnorm4x8(from.z);
+    if (middle.a == 0.0) {
+        return mix(paint.rgb, end, t);
+    }
+    return t < 0.5 ? mix(paint.rgb, middle.rgb, 2.0 * t) : mix(middle.rgb, end, 2.0 * t - 1.0);
 }
 
 // What of this pixel the shape covers, less what the one inside a border does.

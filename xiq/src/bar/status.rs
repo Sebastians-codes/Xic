@@ -71,7 +71,8 @@ pub struct Place {
 /// xic's mark, which the launcher has for an icon: two columns that lean over
 /// each other, the one in front in the accent.
 pub fn mark(rect: Rect, alpha: f32) -> [Item; 2] {
-    [(Icon::MarkBehind, N::fg()), (Icon::Mark, N::accent())].map(|(icon, color)| Item::Icon { rect, icon, color: fade(color, alpha) })
+    let behind = if N::accents::several() { N::level() } else { N::fg() };
+    [(Icon::MarkBehind, behind), (Icon::Mark, N::accent())].map(|(icon, color)| Item::Icon { rect, icon, color: fade(color, alpha) })
 }
 
 /// The parts there is room for, how long the title among them may be, and how
@@ -181,12 +182,12 @@ impl Show<'_> {
             Part::Tray => self.tray(out, x, at),
             Part::Volume => {
                 // Muted: the level stays, red (so "muted" and "0%" differ).
-                self.level(out, x, at, self.look.vol, mix(N::accent(), N::ERROR, self.look.mute), Target::Volume)
+                self.level(out, x, at, self.look.vol, mix(N::level(), N::ERROR, self.look.mute), Target::Volume)
             }
             Part::Brightness if self.model.has_backlight => {
                 let icon = self.icon(out, x, at, Icon::Sun, N::fg()) + self.size.px(NEAR);
                 // Night light on tints the level warm.
-                let tint = mix(N::accent(), N::NIGHT_TINT, self.look.night);
+                let tint = mix(N::mark(), N::NIGHT_TINT, self.look.night);
                 icon + self.level(out, x + icon, at, self.look.bright, tint, Target::Brightness)
             }
             Part::Brightness => 0,
@@ -262,7 +263,7 @@ impl Show<'_> {
     /// What windows are on the workspace that shows, where that can be chosen.
     fn new_windows(&self, out: &mut Vec<Item>, x: u32, at: Place, text: bool) -> u32 {
         let Some(floats) = self.model.comp.floats_on(self.output) else { return 0 };
-        let (icon, color, says) = if floats { (Icon::Floating, N::accent(), "floating") } else { (Icon::Columns, N::fg(), "tiling") };
+        let (icon, color, says) = if floats { (Icon::Floating, N::mark(), "floating") } else { (Icon::Columns, N::fg(), "tiling") };
         let w = self.told(out, x, at, icon, color, text.then(|| says.into()));
         out.push(panel(Rect::new(x, at.y + at.h / 2 - 3, w, 6), None, 0.0, Some(Target::NewWindows)));
         w
@@ -384,7 +385,7 @@ impl Show<'_> {
         let mut w = 0;
         if charging {
             let s = px(12);
-            out.push(Item::Icon { rect: Rect::new(x, cy - s / 2, s, s), icon: Icon::Bolt, color: fade(N::accent(), a) });
+            out.push(Item::Icon { rect: Rect::new(x, cy - s / 2, s, s), icon: Icon::Bolt, color: fade(N::mark(), a) });
             w += s + px(4);
         }
         // The body, the charge in it, and the nub.

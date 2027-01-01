@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use qxtui::anim::Clock;
 use qxtui::terminal::{MouseEvent, MouseKind};
 
+use desk::accent::Accent;
+
 use super::*;
 use crate::body::{Pace, Traffic};
 use crate::diagnosis::Kind;
@@ -320,8 +322,10 @@ fn the_accent_glides_from_what_is_seen_to_whatever_it_is_handed() {
     let mut desk = Desk::new(104, 40);
     let accent = |desk: &Desk| desk.ui.theme().accent;
     let hand = |desk: &mut Desk, [r, g, b]: [u8; 3], ms| {
-        let accent = Accent { color: Color::rgb(r, g, b), fade: Duration::from_millis(ms) };
-        desk.app.update(&mut desk.ui, Msg::Accent(accent));
+        let color = Color::rgb(r, g, b);
+        let others = Some([color.mix(Color::rgb(0, 0, 200), 0.5); 2]);
+        let accent = Accent { color, others, fade: Duration::from_millis(ms) };
+        desk.app.update(&mut desk.ui, Msg::Desk(News::Accent(accent)));
     };
     hand(&mut desk, [0, 0, 0], 0);
     assert_eq!(accent(&desk), Color::rgb(0, 0, 0), "the first is there at once");
@@ -339,8 +343,11 @@ fn the_accent_glides_from_what_is_seen_to_whatever_it_is_handed() {
     let before = accent(&desk).r();
     desk.frame();
     assert!(before.abs_diff(accent(&desk).r()) < 20, "{before} {:?}", accent(&desk));
+    let pair = |desk: &Desk| desk::shade::of(desk.ui.theme()).1.unwrap()[0];
+    let (way, there) = (pair(&desk), Color::rgb(0, 120, 100));
+    assert!(way != there, "the two that go with it are on their way as well");
     (0..12).for_each(|_| desk.frame());
-    assert_eq!(accent(&desk), Color::rgb(0, 240, 0));
+    assert_eq!((accent(&desk), pair(&desk)), (Color::rgb(0, 240, 0), there));
 }
 
 #[test]

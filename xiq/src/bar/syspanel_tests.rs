@@ -308,6 +308,7 @@ fn slider_maps_to_temperature() {
 #[ignore]
 fn popups_preview() {
     let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+    crate::config::accents::of_preview();
     let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
     let f = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
     let (stats, snap, night) = full();
@@ -444,6 +445,7 @@ mod equalizer {
     #[ignore]
     fn equalizer_preview() {
         let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+        crate::config::accents::of_preview();
         let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
         let f = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
         let (stats, mut snap, night) = full();
@@ -456,18 +458,18 @@ mod equalizer {
         let mut fb = crate::ui::render::fb::Framebuf::new(4 * w, 660);
         fb.view().fill(0xFF_30_30_30);
         let mine = {
-            let mut b = kept.curve(5).unwrap().bands;
+            let mut b = kept.curve(15).unwrap().bands;
             (b[2].db, b[2].q, b[6].hz) = (-6.5, 3.0, 7000.0);
             b
         };
-        for (i, (id, on, editing)) in [(1, true, false), (3, false, false), (6, true, true), (5, true, true)].into_iter().enumerate() {
+        for (i, (id, on, editing)) in [(11, true, false), (13, false, false), (16, true, true), (15, true, true)].into_iter().enumerate() {
             let curve = kept.curve(id).unwrap();
             let bands = if i == 3 { mine } else { curve.bands };
             let (line, picked) = (Arc::new(eq::curve(&bands, 172)), if i == 3 { 2 } else { 5 });
             let alone = Arc::new(eq::band_curve(picked, bands[picked], 172));
             let edit = Edit { bands: &bands, picked, alone: &alone, over: (i == 3).then_some(6), naming: (i == 3).then_some("Late night"), whole: i == 3, quieter: eq::quieter(&bands), sure: i == 3 };
             let shown = Shown { lit: on as u8 as f32, on, chosen: id, name: &curve.name, curve: &line, cards: &cards, page: 0, edit: editing.then_some(edit) };
-            let hover = Some(Target::Eq(EqAct::Pick(4)));
+            let hover = Some(Target::Eq(EqAct::Pick(14)));
             let lay = layout(BODY_W as u32, &View { hover, eq: Some(shown), ..view(Popup::Sound, &stats, &snap, &night) }, &f);
             let h = panel_h(lay.content_h);
             let mut all = items(&Geom { margin_left: 0, top: 0, past: 0, w, h, body_w: BODY_W as u32 }, &lay, h);

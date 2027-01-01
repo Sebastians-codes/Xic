@@ -124,7 +124,7 @@ fn the_place_a_drop_would_go_into_looks_the_same_in_the_list_and_the_sidebar() {
 #[test]
 fn a_folder_that_is_taken_shows_as_one_in_cells_too() {
     let (mut ui, mut app, _) = carrying("app-taken-folder");
-    let front = Tones::of(ui.theme(), 0.0).front;
+    let front = Tones::of(ui.theme().accent, ui.theme(), 0.0).front;
     let fronts = |ui: &Ui<Files>| {
         let near = (10..FREE.1).flat_map(|y| (FREE.0..FREE.0 + 9).map(move |x| (x, y)));
         near.filter_map(|(x, y)| ui.screen().get(x, y)).filter(|cell| cell.bg == front).count()

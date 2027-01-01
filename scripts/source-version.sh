@@ -23,7 +23,9 @@ xiq)
         xic/pipewire xic/shortcuts.txt xic/actions.txt
     ;;
 files | pulse)
-    set -- scripts/app-version.rs "$1/Cargo.toml" "$1/Cargo.lock" "$1/.cargo" "$1/src"
+    # both are built with desk
+    set -- scripts/app-version.rs "$1/Cargo.toml" "$1/Cargo.lock" "$1/.cargo" "$1/src" \
+        desk/Cargo.toml desk/src
     ;;
 *)
     echo "usage: source-version.sh xic|xiq|files|pulse [--paths]" >&2

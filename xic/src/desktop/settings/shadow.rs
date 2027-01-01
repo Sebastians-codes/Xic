@@ -1,4 +1,5 @@
-//! The settings of shadows and of the focus ring's colours and fade.
+//! The settings of shadows, of the focus ring's colours and fade, and of the
+//! accents that are only handed on.
 
 use super::{
     COLOUR, Change, Key, MOST_FADE_MS, MOST_RADIUS, colour, on_off, opacity, switch, whole,
@@ -34,7 +35,7 @@ fn fade_ms(value: &str) -> Option<u64> {
     value.parse().ok().filter(|&ms| ms <= MOST_FADE_MS)
 }
 
-pub(super) const KEYS: [Key; 13] = [
+pub(super) const KEYS: [Key; 14] = [
     Key {
         name: "focus-ring-end",
         shape: "colour",
@@ -69,9 +70,16 @@ pub(super) const KEYS: [Key; 13] = [
     Key {
         name: "ring-colours",
         shape: "text",
-        takes: "auto (the focus ring's), or CONNECTOR@RRGGBB,RRGGBB of each monitor, parted by ;",
+        takes: "auto (the focus ring's), or CONNECTOR@RRGGBB,RRGGBB of each monitor, parted by ;, with a third between the two that it passes half way",
         read: |v| screens::read_rings(v).map(Change::Rings),
         show: |now| screens::show_rings(now.fades.rings()),
+    },
+    Key {
+        name: "accents",
+        shape: "text",
+        takes: "auto (none), or CONNECTOR@RRGGBB,RRGGBB,RRGGBB of each monitor, parted by ;",
+        read: |v| screens::read_accents(v).map(Change::Accents),
+        show: |now| screens::show_accents(&now.screens.accents),
     },
     Key {
         name: "focus-fade-ms",

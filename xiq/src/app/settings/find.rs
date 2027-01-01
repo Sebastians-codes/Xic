@@ -100,7 +100,7 @@ pub(super) fn layout(c: &mut Ctx, v: &View) {
             c.hit(r, t);
         }
         if let Some(rect) = c.vr(c.x0, y + (ROW_I - 18) / 2, 18, 18) {
-            c.items.push(Item::Icon { rect, icon: PAGES[n.page as usize].icon, color: N::accent() });
+            c.items.push(Item::Icon { rect, icon: PAGES[n.page as usize].icon, color: PAGES[n.page as usize].ink() });
         }
         if let Some(r) = c.vr(c.x0 + 32, y, 290, ROW_H) {
             c.text(r, &n.name, N::fg(), 14.0, 0.0, HAlign::Left);

@@ -88,6 +88,7 @@ fn previews_preview() {
     use crate::ui::render::fb::Framebuf;
     use crate::ui::scene::CpuRenderer;
     let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+    crate::config::accents::of_preview();
     let number = |name: &str, or: f32| std::env::var(name).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(or);
     let (n, s, fonts) = (number("XIQ_WINDOWS", 4.0) as usize, number("XIQ_SCALE", 1.0), test_fonts());
     let column = number("XIQ_COLUMN", 0.0) > 0.0;

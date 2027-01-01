@@ -14,7 +14,7 @@ use qxtui::terminal::{MouseEvent, PointerShape};
 use qxtui::{Color, Point, Rect};
 
 use super::glide::{go, part};
-use super::ink::heat;
+use super::ink::{heat, memory};
 use super::sketch::{At, Sketch};
 use super::{BEAT, BESIDE, Pulse, endless, vitals};
 use crate::body::{REST, Zone};
@@ -328,7 +328,7 @@ impl Widget<Pulse> for MemoryView {
         for &(ref name, size, light) in &self.pieces {
             let part = size / total * long;
             let chosen = app.chosen.as_ref() == Some(name);
-            let color = if chosen { theme.accent } else { theme.text };
+            let color = if chosen { theme.accent } else { memory(theme) };
             if light > 0.0 && part > 1.6 {
                 // a piece of dots ends a whole character before the next, which has another colour
                 let gap = if self.sketch.dots() { 2.0 } else { 1.0 };

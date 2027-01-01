@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use qxtui::Color;
 use qxtui::core::theme::Theme;
+use qxtui::render::width;
 
 use super::super::errand::much;
-use super::super::ink::{heat, warmth};
+use super::super::ink::{self, flows, heat, warmth};
 use super::super::vivid::{SPAN, Trail, Vivid};
 use super::super::{Pulse, curve};
 use super::{Act, Bit, Curve, Line, List, Sheet, Tile, Visit};
@@ -172,7 +173,7 @@ pub fn sheet<'a>(app: &'a Pulse, theme: &'a Theme, tall: bool) -> Sheet<'a> {
 /// in the minute before.
 fn live<'a>(say: &Say<'a>, vivid: &'a Vivid, about: Option<&About>) -> Vec<Tile<'a>> {
     let (app, theme) = (say.app, say.theme);
-    let (dim, text) = (theme.dim, theme.text);
+    let dim = theme.dim;
     let past = app.then().is_some();
     let to = app.pages.until.seen();
     let times = [to - SPAN, to];
@@ -205,6 +206,7 @@ fn live<'a>(say: &Say<'a>, vivid: &'a Vivid, about: Option<&About>) -> Vec<Tile<
         seen,
     };
 
+    let held = ink::memory(theme);
     let high = vivid.held.high();
     let more = vivid.held.more();
     let holds = vivid.held.seen >= 1.0;
@@ -217,7 +219,7 @@ fn live<'a>(say: &Say<'a>, vivid: &'a Vivid, about: Option<&About>) -> Vec<Tile<
     let memory = Tile {
         name: "memory",
         said: vec![if holds {
-            (bytes(vivid.held.seen as u64), text, true)
+            (bytes(vivid.held.seen as u64), held, true)
         } else {
             say.dim("none")
         }],
@@ -225,35 +227,41 @@ fn live<'a>(say: &Say<'a>, vivid: &'a Vivid, about: Option<&About>) -> Vec<Tile<
         times,
         curves: vec![Curve {
             points: vivid.held.points(|held| held / high),
-            color: Box::new(move |_| dim.mix(text, 0.6)),
+            color: Box::new(move |_| dim.mix(held, 0.8)),
             fills: true,
         }],
         at: Box::new(move |at| {
-            let told = vivid.held.at(at).map(|held| (bytes(held as u64), text, true));
+            let told = vivid.held.at(at).map(|much| (bytes(much as u64), held, true));
             told.into_iter().chain([when(at)]).collect()
         }),
         visit: Visit::Nowhere,
         seen,
     };
 
-    let two = |trails: &'a [Trail; 2], [into, out]: [&'static str; 2]| {
-        let told = move |sign: &str, by: f32| {
-            let color = dim.mix(text, (by / 2000.0).clamp(0.0, 1.0));
+    let inks = flows(theme);
+    let two = |trails: &'a [Trail; 2], signs: [&'static str; 2]| {
+        let told = move |nth: usize, by: f32| {
+            let some = (by / 2000.0).clamp(0.0, 1.0);
+            let ink = dim.mix(inks[nth], some);
+            let sign = (signs[nth].to_owned(), ink, by >= 1e6);
             // the second one stays where it is, whatever the first one is
-            (format!("{:11}", format!("{sign} {}", pace(by))), color, by >= 1e6)
+            let long = 11 - width::of_text(signs[nth]) as usize;
+            [sign, (format!("{:long$}", format!(" {}", pace(by))), ink, by >= 1e6)]
         };
-        let space = move || (" ".to_owned(), dim, false);
-        let said = vec![told(into, trails[0].seen), space(), told(out, trails[1].seen)];
-        let color = move |part: f32| dim.mix(text, 0.35 + part * 0.65);
+        let both = move |a: f32, b: f32| {
+            let space = (" ".to_owned(), dim, false);
+            told(0, a).into_iter().chain([space]).chain(told(1, b))
+        };
+        let said = both(trails[0].seen, trails[1].seen).collect();
         let curve = |nth: usize| Curve {
             points: trails[nth].points(flow),
-            color: Box::new(color),
+            color: Box::new(move |part| dim.mix(inks[nth], 0.45 + part * 0.55)),
             fills: nth == 0,
         };
         let at = move |at: f64| {
             let pair = trails[0].at(at).zip(trails[1].at(at));
-            let told = pair.map(|(a, b)| [told(into, a), space(), told(out, b)]);
-            told.into_iter().flatten().chain([when(at)]).collect()
+            let told = pair.into_iter().flat_map(|(a, b)| both(a, b));
+            told.chain([when(at)]).collect()
         };
         (said, vec![curve(0), curve(1)], Box::new(at) as Box<dyn Fn(f64) -> Vec<Bit> + 'a>)
     };
@@ -402,7 +410,8 @@ fn talks(say: &Say<'_>, vivid: &Vivid) -> List {
         return List::default();
     }
     let head = vec![say.dim("talks to")];
-    let ends = vec![(0, say.dim("sent")), (12, say.dim("received"))];
+    let [into, out] = flows(say.theme).map(|color| say.theme.dim.mix(color, 0.7));
+    let ends = vec![(0, ("sent".into(), out, false)), (12, ("received".into(), into, false))];
     let mut lines = vec![Line { ends, ..Line::of("", head) }];
     lines.extend(vivid.peers.iter().map(|peer| {
         let [into, out] = peer.pace;
@@ -444,7 +453,8 @@ fn members(say: &Say<'_>, vivid: &Vivid, about: Option<&About>, name: &Arc<str>)
             share => (format!("{share:.0}%"), hot, false),
         };
         let pid = say.dim(format!("{:<9}", member.pid));
-        let held = (bytes(member.held as u64), say.theme.dim.mix(say.theme.text, 0.6), false);
+        let held = ink::memory(say.theme);
+        let held = (bytes(member.held as u64), say.theme.dim.mix(held, 0.7), false);
         Line {
             ends: vec![(0, told), (12, held)],
             act: Some(Act::Process(name.clone(), member.pid)),

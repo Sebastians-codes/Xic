@@ -46,14 +46,14 @@ pub fn draw(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
     if let Some(x) = there(p.place()) {
         page.panel(Rect::new(x.max(1) - 1, shape.ruler.y + 4, 2, bottom - shape.ruler.y - 4), WHITE, 1.0);
         // It can be taken hold of, among the times.
-        page.items.push(Item::Pill { x: x as f32 - 5.0, y: shape.ruler.y as f32 + 2.0, w: 10.0, h: 10.0, color: N::accent() });
+        page.items.push(Item::Pill { x: x as f32 - 5.0, y: shape.ruler.y as f32 + 2.0, w: 10.0, h: 10.0, color: N::mark() });
     }
     if let Some((at, x)) = p.skim.at().and_then(|at| Some((at, there(at)?))).filter(|_| p.hold.is_none()) {
         skimmed(page, at, x, shape, bottom);
     }
     if let Some(x) = p.snap.and_then(there) {
         // What the pointer keeps to.
-        page.panel(Rect::new(x.max(1) - 1, shape.ruler.y, 2, bottom - shape.ruler.y), N::accent(), 0.0);
+        page.panel(Rect::new(x.max(1) - 1, shape.ruler.y, 2, bottom - shape.ruler.y), N::mark(), 0.0);
     }
 }
 
@@ -126,7 +126,7 @@ pub fn strip(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
     page.panel(part(edit.end, of.length), OUT, 0.0);
     for pace in &edit.paces {
         let at = Rect::intersect(part(pace.from, pace.to), part(edit.start, edit.end));
-        page.panel(Rect::new(at.x, r.bottom() - 4, at.w, 4), N::accent(), 0.0);
+        page.panel(Rect::new(at.x, r.bottom() - 4, at.w, 4), N::mark(), 0.0);
         if at.w > 44 && r.h > 50 {
             let tag = Rect::new(at.x + 6, r.bottom() - 23, 38, 16);
             page.panel(tag, [0, 0, 0, 170], 8.0);
@@ -226,7 +226,7 @@ fn corners(page: &mut Page, edit: &Edit, of: &Source, shape: &Shape) {
         let x = if start { to.max(from + 14) } else { to.min(from.saturating_sub(14)) };
         let act = Act::Opening(start);
         let d = if page.over(act) { 12 } else { 8 };
-        page.panel(Rect::new(x - d / 2, top + 4 - d / 2, d, d), if tenths > 0 { N::accent() } else { WHITE }, d as f32 / 2.0);
+        page.panel(Rect::new(x - d / 2, top + 4 - d / 2, d, d), if tenths > 0 { N::mark() } else { WHITE }, d as f32 / 2.0);
         page.hit(Rect::new(x - 7, top - 4, 14, 16), r, act);
     }
 }
@@ -247,7 +247,7 @@ fn meets(page: &mut Page, p: &Panel, (edit, k, (before, after)): (&Edit, u8, (f6
     let picked = p.cut() == Some(k as usize);
     let (first, last) = (x(cut.from - before), x(cut.to + after));
     let set = cut.way != Way::Cut;
-    let mut tint = N::accent();
+    let mut tint = N::mark();
     tint[3] = 95;
     page.panel(Rect::new(first, r.y, from - first, r.h), tint, 0.0);
     page.panel(Rect::new(to, r.y, last - to, r.h), tint, 0.0);
@@ -301,9 +301,10 @@ fn meets(page: &mut Page, p: &Panel, (edit, k, (before, after)): (&Edit, u8, (f6
         page.panel(ring(4), N::accent(), 13.0);
     }
     page.panel(ring(if picked { 2 } else { 1 }), [0, 0, 0, if picked { 255 } else { 200 }], 11.0);
-    page.panel(knob, if set || picked || over { N::accent() } else { WHITE }, 9.0);
+    let (fill, ink) = if picked { (N::accent(), N::on_accent()) } else if set || over { (N::mark(), N::on_mark()) } else { (WHITE, N::bg()) };
+    page.panel(knob, fill, 9.0);
     if d.0 > 18 {
-        page.text(knob, &said, N::on_accent(), 11.0, HAlign::Center);
+        page.text(knob, &said, ink, 11.0, HAlign::Center);
     }
 
     if span.holds((cut.from + cut.to) / 2.0) {
@@ -377,7 +378,7 @@ fn roll(page: &mut Page, of: &Source, shape: &Shape, now: f64) {
     let wide = (far(span.1) - far(span.0)).max(24);
     let part = Rect::new(far(span.0).min(r.right() - wide), r.y, wide, r.h);
     let over = [Act::Roll, Act::RollEnd(true), Act::RollEnd(false)].into_iter().any(|a| page.over(a));
-    let fill = if shape.span.is_some() || over { N::accent() } else { N::dot() };
+    let fill = if shape.span.is_some() || over { N::level() } else { N::dot() };
     page.panel(part, fill, r.h as f32 / 2.0);
     for (start, x) in [(true, part.x), (false, part.right() - 8)] {
         let act = Act::RollEnd(start);

@@ -65,6 +65,8 @@ pub enum Act {
     Snap,
     /// Frosting everywhere: off / accents / everything (contents).
     Frost(u8),
+    /// How many accents are in use.
+    Accents(u8),
     /// Monitors page (kinds 30–39): drag monitor k on the canvas.
     MonDrag(u8),
     /// Resolution/refresh: 0 = auto, else mode index + 1.
@@ -303,6 +305,7 @@ impl Act {
             Act::NightHours(a, b) => (28, a, b),
             Act::NightHere(k) => (29, k, 0),
             Act::Frost(k) => (22, k, 0),
+            Act::Accents(n) => (154, n, 0),
             Act::MonDrag(k) => (30, k, 0),
             Act::MonMode(c) => (32, c, 0),
             Act::MonScale(k) => (33, k, 0),
@@ -435,6 +438,7 @@ impl Act {
             28 => Act::NightHours(a, b),
             29 => Act::NightHere(a),
             22 => Act::Frost(a),
+            154 => Act::Accents(a),
             30 => Act::MonDrag(a),
             32 => Act::MonMode(a),
             33 => Act::MonScale(a),

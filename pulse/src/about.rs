@@ -8,9 +8,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::end::Target;
-use crate::home::{self, Open};
 use crate::read::vitals::Flow;
 use crate::{live, read};
+use desk::home::{self, Open};
 
 /// The kernel tells programs of time in hundredths of a second.
 const TICKS: f64 = 100.0;

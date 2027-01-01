@@ -15,6 +15,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b5a669bcc736fea33ebf6dd91582933f8a3a409fec6b08e0a36d401736a86a6"
 
 [[package]]
+name = "desk"
+version = "0.1.0"
+dependencies = [
+ "qxtui",
+]
+
+[[package]]
 name = "errno"
 version = "0.3.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -28,6 +35,7 @@ dependencies = [
 name = "files"
 version = "0.1.0"
 dependencies = [
+ "desk",
  "libc",
  "miniz_oxide",
  "qxtui",

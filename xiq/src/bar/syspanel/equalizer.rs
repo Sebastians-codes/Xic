@@ -142,7 +142,7 @@ fn shown_db(values: &[f32]) -> f32 {
 impl B<'_> {
     /// `values` in `r`, with a glow under the line where it is `lit`.
     fn contour(&mut self, rect: Rect, values: &Arc<Vec<f32>>, most: f32, width: f32, lit: f32) {
-        let color = mix(N::solid(N::dim()), N::accent(), lit);
+        let color = mix(N::solid(N::dim()), N::level(), lit);
         let mut stroke = |width, line, fill| self.out.push(Item::Contour { rect, values: values.clone(), most, width, line, fill });
         if lit > 0.0 && width > 1.5 {
             stroke(width * 3.5, with_alpha(color, 0.16 * lit), [0; 4]);
@@ -229,7 +229,7 @@ impl B<'_> {
         self.text(Rect::new(x, y, 78, ROW), &tone(band.hz), N::fg(), TEXT, Family::Mono, 0.0, HAlign::Left);
         self.text(Rect::new(x + 78, y, 66, ROW), &level(band.db), N::fg(), TEXT, Family::Mono, 0.0, HAlign::Right);
         let track = Rect::new(x + 166, y + 9, (w - 166).saturating_sub(8 + 58), 6);
-        self.slider(track, width_frac(band.q), (N::track(), N::accent()), y, EqAct::Width.into());
+        self.slider(track, width_frac(band.q), (N::track(), N::level()), y, EqAct::Width.into());
         self.text(Rect::new(x + w - 58, y, 58, ROW), &octaves(band.q), N::dim(), TEXT, Family::Mono, 0.0, HAlign::Right);
 
         let y = self.next(ROW);

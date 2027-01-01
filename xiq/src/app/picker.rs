@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use super::*;
-use crate::config::{border::Line, Role};
+use crate::config::{accents::Colours, border::Line, Role};
 use crate::services::compositor::Theme;
 use crate::ui::scene::{Align, HAlign, Item, Style};
 
@@ -282,6 +282,7 @@ pub fn load_theme() {
     N::set_shadows(v["shadow"].as_bool().unwrap_or(false));
     N::set_frost_accents(v["frost_accents"].as_bool().unwrap_or(false));
     N::set_frost_contents(v["frost_contents"].as_bool().unwrap_or(false));
+    N::accents::set_count(v["accents"].as_u64().map_or(1, |n| n.min(3) as u8));
     N::set_fps_cap(v["fps"].as_u64().map_or(0, |f| f.min(1000) as u16));
     N::set_snap(v["snap"].as_bool().unwrap_or(true));
     N::set_frost_on_blur(v["frost_on_blur"].as_bool().unwrap_or(true));
@@ -300,6 +301,7 @@ pub fn save_theme() {
     m.insert("shadow".into(), N::shadows().into());
     m.insert("frost_accents".into(), N::frost_accents().into());
     m.insert("frost_contents".into(), N::frost_contents().into());
+    m.insert("accents".into(), N::accents::count().into());
     m.insert("fps".into(), N::fps_cap().into());
     m.insert("snap".into(), N::snap_on().into());
     m.insert("frost_on_blur".into(), N::frost_on_blur().into());
@@ -318,7 +320,8 @@ pub fn save_theme() {
 /// as it lies outside them on the wallpaper, where the same colour stands out
 /// more than inside xiq's dark cards.
 fn round_windows(line: Line) -> [String; 2] {
-    [line.from, line.to].map(|[r, g, b, a]| format!("{r:02x}{g:02x}{b:02x}{:02x}", (f32::from(a) * 0.89) as u8))
+    let [from, _, to] = line.run;
+    [from, to].map(|[r, g, b, a]| format!("{r:02x}{g:02x}{b:02x}{:02x}", (f32::from(a) * 0.89) as u8))
 }
 
 /// niri: the windows' border is the theme's, their shadows go by its shadow
@@ -378,7 +381,8 @@ impl AppState {
         if cfg!(test) {
             return;
         }
-        let line = N::border::line_in(self.theme_accent());
+        // (Neither can draw a third.)
+        let line = N::border::line_in(N::border::two(self.theme_accents()));
         let hdir = home.join(".config/hypr");
         if hdir.is_dir() && write_if_changed(&hdir.join("xiq.lua"), &hypr_theme(line, N::shadows())) && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
             let _ = std::process::Command::new("hyprctl").arg("reload").stdout(std::process::Stdio::null()).status();
@@ -391,11 +395,11 @@ impl AppState {
         }
     }
 
-    /// The accent the theme goes by: with the wallpaper's colours matched,
-    /// the focused monitor's.
-    fn theme_accent(&self) -> Rgba {
+    /// The accents in use that the theme goes by: with the wallpaper's
+    /// colours matched, the focused monitor's.
+    fn theme_accents(&self) -> [Rgba; 3] {
         let wall = if self.wall.match_colours { self.outs.get(self.focused_out()).and_then(|o| o.wall.col_shown) } else { None };
-        wall.map_or(N::accent_solid(), |(a, _)| a)
+        wall.unwrap_or_else(Colours::of_theme).in_use()
     }
 
     /// The same for a compositor that is told its colours (xic); nothing
@@ -403,17 +407,18 @@ impl AppState {
     /// not a step of the way there: it fades to each colour it is sent.
     pub(super) fn theme_backend(&self) {
         let Some(backend) = &self.backend else { return };
-        let accent = |i| self.wall_colours(i).map_or(N::accent_solid(), |(a, _)| a);
+        let accents = |i| self.wall_colours(i).unwrap_or_else(Colours::of_theme).in_use();
         if !backend.rings_apart() {
             let on = self.focused_out();
-            return backend.theme(Theme::of(accent(on)), self.colours_take(on));
+            return backend.theme(Theme::of(accents(on)), self.colours_take(on));
         }
         // All of them, whichever has the focus: going from one to another
         // is to change no colour.
         let there = || self.outs.iter().enumerate().filter(|(_, o)| !o.gone && !o.name.is_empty());
-        let each = there().map(|(i, o)| (o.name.clone(), N::border::marks_in(accent(i)))).collect();
+        let each = there().map(|(i, o)| (o.name.clone(), N::border::marks_in(accents(i)))).collect();
+        let all = there().map(|(i, o)| (o.name.clone(), accents(i).map(N::accents::told))).collect();
         let over = there().map(|(i, _)| self.colours_take(i)).max().unwrap_or_default();
-        backend.theme(Theme { each, ..Theme::of(accent(0)) }, over);
+        backend.theme(Theme { each, accents: all, ..Theme::of(accents(0)) }, over);
     }
 
     /// For an accent picked by hand: sent even if it was sent before, over
@@ -533,10 +538,10 @@ mod tests {
     #[test]
     fn the_windows_of_niri_and_hyprland_have_the_themes_border() {
         let (rose, sand) = ([0xd8, 0x64, 0x7e, 0xff], [0xd8, 0xa6, 0x64, 0xff]);
-        let one = Line { from: rose, to: rose, width: 3.0 };
+        let one = Line { run: [rose; 3], width: 3.0 };
         let niri = niri_theme(Some(one), false);
         assert!(niri.contains("width 3\n") && niri.contains("active-color \"#d8647ee2\"") && !niri.contains("gradient"), "{niri}");
-        let two = niri_theme(Some(Line { to: sand, ..one }), false);
+        let two = niri_theme(Some(Line { run: [rose, rose, sand], ..one }), false);
         for which in ["active", "inactive"] {
             let line = format!("{which}-gradient from=\"#d8647ee2\" to=\"#d8a664e2\" angle=225\n");
             assert!(two.contains(&line), "{two}");
@@ -552,7 +557,8 @@ mod tests {
     #[ignore]
     fn niri_reads_the_theme() {
         let Ok(path) = std::env::var("XIQ_NIRI_THEME") else { return };
-        let line = Line { from: [0xd8, 0x64, 0x7e, 0xff], to: [0xd8, 0xa6, 0x64, 0xff], width: 3.0 };
+        let (rose, sand) = ([0xd8, 0x64, 0x7e, 0xff], [0xd8, 0xa6, 0x64, 0xff]);
+        let line = Line { run: [rose, rose, sand], width: 3.0 };
         std::fs::write(path, niri_theme(Some(line), true)).unwrap();
     }
 
@@ -575,6 +581,7 @@ mod tests {
     #[ignore]
     fn picker_preview() {
         let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+        crate::config::accents::of_preview();
         let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
         let fonts = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
         let p = Pick::of(Role::Primary);
@@ -602,9 +609,9 @@ mod tests {
 
         /// What the compositor was told to mark things with and how long to
         /// take over it, or `None` for "again".
-        type Told = Arc<Mutex<Vec<Option<([Rgba; 2], u128)>>>>;
+        type Told = Arc<Mutex<Vec<Option<([Rgba; 3], u128)>>>>;
         /// Each monitor's, as often as they were sent.
-        type Rings = std::sync::Arc<std::sync::Mutex<Vec<Vec<(String, [Rgba; 2])>>>>;
+        type Rings = std::sync::Arc<std::sync::Mutex<Vec<Vec<(String, [Rgba; 3])>>>>;
 
         #[derive(Default)]
         struct Recorder(Told, CompState, Option<Rings>);
@@ -647,7 +654,7 @@ mod tests {
             let conn = wayland_client::backend::Backend::connect(sock).unwrap();
             let mut out = Out::new(<WlOutput as wayland_client::Proxy>::inert(conn.downgrade()));
             let hue = |h| HueChroma { h, c: 0.1 };
-            out.wall.colours = Some(Palette { accents: vec![hue(30.0), hue(200.0)], secondary: hue(90.0) });
+            out.wall.colours = Some(Palette { accents: vec![hue(30.0), hue(200.0)], secondary: hue(90.0), hues: [0.0; 36] });
             app.outs.push(out);
             app.wall.match_colours = true;
             let told = Told::default();
@@ -658,8 +665,8 @@ mod tests {
         #[test]
         fn a_new_wallpaper_colour_is_sent_once_at_the_start_of_its_fade() {
             let (mut app, told) = matched();
-            let end = N::border::marks_in(app.wall_colours(0).unwrap().0);
-            app.outs[0].wall.col_shown = Some(([1, 2, 3, 255], [1, 2, 3, 255]));
+            let end = N::border::marks_in(app.wall_colours(0).unwrap().in_use());
+            app.outs[0].wall.col_shown = Some(Colours::with([1, 2, 3, 255], [1, 2, 3, 255]));
             app.step_colours(0.01);
             app.theme_backend();
             app.step_colours(10.0);
@@ -688,7 +695,7 @@ mod tests {
                 app.theme_backend();
             }
             let sent = rings.lock().unwrap().clone();
-            let of = |i: usize| N::border::marks_in(app.wall_colours(i).unwrap().0);
+            let of = |i: usize| N::border::marks_in(app.wall_colours(i).unwrap().in_use());
             assert_ne!(of(0), of(1));
             assert_eq!(sent, vec![vec![("A".to_string(), of(0)), ("B".to_string(), of(1))]; 3]);
         }
@@ -697,7 +704,7 @@ mod tests {
         fn picking_an_accent_by_hand_sends_it_again() {
             let (mut app, told) = matched();
             app.pick_wall_accent(0, 1);
-            let second = N::border::marks_in(app.wall_colours(0).unwrap().0);
+            let second = N::border::marks_in(app.wall_colours(0).unwrap().in_use());
             assert_eq!(*told.lock().unwrap(), [None, Some((second, 150))]);
             told.lock().unwrap().clear();
             app.apply_color(Role::Primary, Role::Primary.get());

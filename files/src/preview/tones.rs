@@ -1,5 +1,6 @@
 //! The colours of the viewer and of what floats on a picture, made from the theme's.
 
+use desk::shade;
 use qxtui::core::theme::Theme;
 use qxtui::{Color, Size};
 
@@ -14,6 +15,8 @@ pub struct Tones {
     /// What is still to come of a line.
     pub track: Color,
     pub accent: Color,
+    /// How much there is of something, or how far it has come.
+    pub level: Color,
     /// On the accent.
     pub on_accent: Color,
 }
@@ -45,6 +48,7 @@ impl Tones {
             dim: theme.dim.to_rgb().mix(text, 0.25),
             track: over.mix(text, 0.2),
             accent,
+            level: shade::level(theme).to_rgb(),
             on_accent: match () {
                 () if accent.luma() < 120 => Color::rgb(255, 255, 255),
                 () if dark => over.mix(black, 0.5),
@@ -61,6 +65,7 @@ impl Tones {
             dim: near(self.dim),
             track: near(self.track),
             accent: near(self.accent),
+            level: near(self.level),
             on_accent: near(self.on_accent),
             ..self
         }

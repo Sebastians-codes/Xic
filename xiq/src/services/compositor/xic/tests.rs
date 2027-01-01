@@ -369,7 +369,7 @@ const THEMED: [(u16, Option<u32>); 9] = [(9, Some(15)), (9, Some(11)), (9, Some(
 const TURNS: Duration = Duration::from_millis(350);
 
 fn with_accent(accent: [u8; 4]) -> Theme {
-    Theme { border: None, marks: [accent; 2], each: Vec::new(), background: [0x1c, 0x1c, 0x24, 0xff] }
+    Theme { border: None, marks: [accent; 3], each: Vec::new(), accents: Vec::new(), background: [0x1c, 0x1c, 0x24, 0xff] }
 }
 
 #[test]

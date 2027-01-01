@@ -910,7 +910,7 @@ fn row(c: &Carousel, wall: &WallSettings, area: Rect, hover: Option<Target>, ite
         }
         if Some(&c.paths[i]) == wall.current.as_ref() {
             // The one in use: a dot under its card.
-            items.push(Item::Pill { x: (rect.x + rect.w / 2) as f32 - 3.0, y: (rect.bottom() + 5) as f32, w: 6.0, h: 6.0, color: N::accent() });
+            items.push(Item::Pill { x: (rect.x + rect.w / 2) as f32 - 3.0, y: (rect.bottom() + 5) as f32, w: 6.0, h: 6.0, color: N::mark() });
         }
         let area = Rect::intersect(rect, area);
         if area.w > 0 {
@@ -1046,6 +1046,7 @@ mod tests {
     #[ignore]
     fn carousel_preview() {
         let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+        crate::config::accents::of_preview();
         let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
         let fonts = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
         let wall = WallSettings::load();
