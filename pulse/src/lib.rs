@@ -8,6 +8,7 @@ pub mod diagnosis;
 pub mod end;
 pub mod game;
 pub mod heart;
+pub mod home;
 pub mod read;
 pub mod record;
 pub mod xic;

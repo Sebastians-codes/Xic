@@ -269,6 +269,12 @@ pub fn started(root: &Path, pid: i32) -> Option<u64> {
     Some(stat_of(&String::from_utf8_lossy(&stat))?.started)
 }
 
+/// The process that started it, or that took it over since.
+pub fn parent(root: &Path, pid: u32) -> Option<u32> {
+    let stat = fs::read(root.join(pid.to_string()).join("stat")).ok()?;
+    stat_of(&String::from_utf8_lossy(&stat))?.parent.try_into().ok()
+}
+
 fn owner(folder: &Path) -> Option<u32> {
     use std::os::unix::fs::MetadataExt;
     Some(fs::metadata(folder).ok()?.uid())

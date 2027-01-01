@@ -197,9 +197,9 @@ fn accepts_the_windows_listed_with_the_rules_that_matched() {
     named(&mut server, &mut c, s, "secret");
     named(&mut server, &mut c, s, "plain");
     assert_eq!(
-        server.server().list_windows(),
-        "app_id \"secret\"  title \"secret\"  rules 3\n\
-         app_id \"plain\"  title \"plain\"\n"
+        server.list_windows(),
+        "app_id \"secret\"  title \"secret\"  on nested  rules 3\n\
+         app_id \"plain\"  title \"plain\"  on nested\n"
     );
 }
 

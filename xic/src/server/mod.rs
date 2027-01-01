@@ -88,6 +88,7 @@ pub use ipc::{
 pub use layers::pictures::Picture;
 pub use layers::{LayerSurface, Layers, Wanted};
 pub use lent::Lent;
+pub use listing::Whereabouts;
 pub use lock::{Lock, LockRef, LockSurface};
 pub use management::{Choice, Configured, Draft, Told};
 pub use objects::{DISPLAY, MAX_SERVER_OBJECTS, NewIdError, Object, Objects, SERVER_ID};

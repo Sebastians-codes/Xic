@@ -9,8 +9,8 @@ usage: pulse [--accent COLOUR]
        pulse --record
 
   --accent COLOUR   mark things in this colour, as #rrggbb. Without it pulse
-                    takes the accent of xic and xiq and changes with it; where
-                    there is none, its theme's own
+                    takes the accent xic and xiq have on the monitor it is on,
+                    and changes with it; where there is none, its theme's own
   --record          show nothing and write down what the machine does, for
                     pulse to look back at: every five seconds, for a day
   --version         say which version it is";

@@ -12,9 +12,12 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use client::{LIMIT, Scratch, TestClient, scratch, screen};
+use layout::{MonitorId, Point, Size};
 use wire::proto::{Iface, wl_compositor};
+use xic::backend::Event;
 use xic::control::{self, Request};
-use xic::event_loop::EventLoop;
+use xic::desktop::Plug;
+use xic::event_loop::{EventLoop, Input};
 use xic::record;
 use xic::server::Settings;
 
@@ -79,6 +82,63 @@ fn the_dump_comes_over_the_socket() {
     c.roundtrip(&mut server);
     let said = ask(&mut server, &socket, &Request::Dump);
     assert_eq!(said, Ok(dumped(&server)));
+}
+
+/// pulse takes the accent of the monitor it is on by this.
+#[test]
+fn a_window_is_listed_with_its_monitor_and_its_program_s_process() {
+    let (mut server, socket, _dir) = listening();
+    server.plug_monitor(Plug {
+        number: 1,
+        connector: "DP-1".to_owned(),
+        id: MonitorId::new("a", "second", "one"),
+        window: Size { w: 600, h: 300 },
+        origin: Point { x: 9000, y: 0 },
+        scale: 120,
+        refresh: 60_000,
+    });
+    // The test's own process is not xic's then, but another program's.
+    server.be_process(1);
+    let mut c = TestClient::connect(&mut server);
+    c.get_registry();
+    c.roundtrip(&mut server);
+    let shell = c.shell();
+    c.roundtrip(&mut server);
+    c.open_window(&mut server, shell);
+    let listed = |server: &mut EventLoop| ask(server, &socket, &Request::Windows);
+    let process = std::process::id();
+    let on = |name| {
+        Ok(format!(
+            "app_id \"\"  title \"\"  on {name}  process {process}\n"
+        ))
+    };
+    assert_eq!(listed(&mut server), on("nested"));
+    // Dragged over to the other one.
+    server.input(Input::Backend(Event::Modifiers(0x40)));
+    server.input(Input::Backend(Event::Pointer { x: 50, y: 50 }));
+    let button = |pressed| Event::Button {
+        code: 0x110,
+        pressed,
+    };
+    server.input(Input::Backend(button(true)));
+    server.input(Input::Monitor(1, Event::Pointer { x: 300, y: 150 }));
+    server.input(Input::Backend(button(false)));
+    server.input(Input::Backend(Event::Modifiers(0)));
+    assert_eq!(listed(&mut server), on("DP-1"));
+}
+
+#[test]
+fn a_program_xic_started_itself_is_listed_without_a_process() {
+    let (mut server, socket, _dir) = listening();
+    // Its connection is a pair of sockets xic made: the kernel names xic.
+    let mut c = TestClient::connect_trusted(&mut server);
+    c.get_registry();
+    c.roundtrip(&mut server);
+    let shell = c.shell();
+    c.roundtrip(&mut server);
+    c.open_window(&mut server, shell);
+    let said = ask(&mut server, &socket, &Request::Windows);
+    assert_eq!(said, Ok("app_id \"\"  title \"\"  on nested\n".to_owned()));
 }
 
 #[test]

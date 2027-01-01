@@ -52,6 +52,14 @@ impl Desktop {
         self.clients.of(window)
     }
 
+    /// The connector of the monitor a client's window is on, whether its
+    /// workspace is shown there or not.
+    pub fn connector_of(&self, client: WindowRef) -> Option<&str> {
+        let placement = self.layout.placement(self.clients.window(client)?)?;
+        let on = self.layout.monitor_info(placement.monitor)?;
+        Some(&on.connector)
+    }
+
     /// What moved since this was last asked.
     pub fn take_moved(&mut self) -> Moved {
         std::mem::take(&mut self.moved)

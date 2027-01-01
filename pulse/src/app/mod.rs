@@ -32,12 +32,13 @@ use qxtui::render::{TextStyle, width};
 use qxtui::terminal::{Key, KeyEvent, PosixTerminal};
 use qxtui::widgets::{Container, Modal, ModalEvent, TextEvent, TextField};
 
-use crate::accent::{self, Accent};
+use crate::accent::{self, Accent, Eye};
 use crate::body::{Body, KERNEL, LOOK, Load};
 use crate::clock::Zone;
 use crate::diagnosis::{Finding, Watch};
 use crate::end::{How, end};
 use crate::heart::Heart;
+use crate::home::Home;
 use crate::read::{Glance, Reader, Sample};
 use crate::record::{self, Reading, Recorder, Shared};
 use crate::xic;
@@ -588,8 +589,10 @@ pub fn run(accent: Option<Color>) -> io::Result<()> {
         sender.post(Msg::Shade(accent));
     } else if let Some(socket) = xic::socket(|name| std::env::var(name).ok()) {
         let sender = ui.sender();
+        let own = std::process::id();
+        let home = Home::of(Path::new("/proc"), own, |name| std::env::var(name).ok());
         std::thread::Builder::new().name("pulse-accent".into()).spawn(move || {
-            accent::follow(&socket, |accent| {
+            accent::follow(&socket, Eye::new(home), |accent| {
                 sender.post(Msg::Accent(accent));
                 true
             });

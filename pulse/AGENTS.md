@@ -25,7 +25,10 @@ then with no games and the accent of its theme.
     diagnosis  frames in, what is not as it should be out. Pure
     clock   the time on the wall, by the system's time zone file
     xic     one question to xic's control socket, and its answer
-    accent  the colour given with --accent, else xic's
+    accent  the colour given with --accent, else xic's on the monitor pulse is on
+    home    which of the windows in `xic windows` pulse is in, and so on which monitor: by the
+            processes it was started by, in hyq by that one's name, else by its title. Pure but for
+            `Home::of`
     game    when each frame of each game was shown, as `xic frames` says it, in; how it runs out. Pure
             but for the asking
     app     the only part that draws or knows QxTui

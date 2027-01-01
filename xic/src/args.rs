@@ -32,8 +32,9 @@ pub const USAGE: &str =
                                       run a recording again, headless
        xic --version                  the version of the sources it was built from
        xic dump                       print a running xic's state
-       xic windows                    list its windows' app ids and titles,
-                                      and the rules that matched them
+       xic windows                    list its windows' app ids and titles, the
+                                      monitor and process of each, and the
+                                      rules that matched them
        xic frames                     list its games and when their newest
                                       frames were shown, in microseconds:
                                       each one's wait for it, and xN if the
