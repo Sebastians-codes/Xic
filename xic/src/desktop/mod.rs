@@ -401,7 +401,7 @@ impl Desktop {
                 if moving || self.picking.animating() {
                     self.picking.settle(now);
                     self.apply(Action::Tick);
-                    self.hold_frame();
+                    self.hold_frame(number);
                 }
             }
             Event::Presented { refresh, .. } => self.measured(number, refresh),
