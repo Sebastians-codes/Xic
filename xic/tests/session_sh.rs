@@ -136,6 +136,35 @@ fn installing_xic_gives_it_its_capability_in_the_same_step() {
     assert!(run(&["xiq"]));
 }
 
+/// As `files` was, which its own repo had copied there.
+#[test]
+fn a_program_that_cargo_did_not_install_is_replaced_and_kept_beside() {
+    let root = checkout("unknown");
+    let home = fresh("unknown-home");
+    let bin = home.join(".local/bin");
+    let (installed, before) = (bin.join("files"), bin.join("files.before"));
+    // It refuses as the real one does, and keeps the same list.
+    let cargo = format!(
+        "[ \"$1\" = install ] || exit 0\nlist={home}/.local/.crates.toml\n\
+         grep -qs \"^\\\"$5 \" $list || [ ! -e {bin}/$5 ] || [ \"$9\" = --force ] || exit 101\n\
+         echo \"\\\"$5 0.1.0 (path)\\\" = [\\\"$5\\\"]\" >>$list\ncp {home}/next {bin}/$5",
+        home = home.display(),
+        bin = bin.display(),
+    );
+    program(&home.join(".cargo/bin/cargo"), &cargo);
+    program(&installed, "echo old");
+    let text = |path: &std::path::Path| fs::read_to_string(path).unwrap();
+    let old = text(&installed);
+    write(&home.join("next"), "one");
+    assert!(install(&root, &home, &["files"]));
+    assert_eq!((text(&installed), text(&before)), ("one".into(), old));
+    // From then on cargo knows it: nothing more is kept.
+    fs::remove_file(&before).unwrap();
+    write(&home.join("next"), "two");
+    assert!(install(&root, &home, &["files"]));
+    assert!(text(&installed) == "two" && !before.exists());
+}
+
 #[test]
 fn a_login_starts_xic_locked() {
     let login = Login::new("login", "exit 0");

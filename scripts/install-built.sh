@@ -10,7 +10,8 @@
 #       with it), or cargo does not work yet (a fresh rustup has no
 #       toolchain): then it is skipped, not failed. Nor is there anything to
 #       do for sources of xic and xiq the user went back from (xic-back.sh)
-# The xic and xiq in use until now are kept beside them, for xic-back.sh.
+# The xic and xiq in use until now are kept beside them, for xic-back.sh, and so
+# is a files or pulse that came there some other way (NAME.before).
 # Nothing running is touched: the new ones start with the next login.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
@@ -75,9 +76,21 @@ fi
 case $name in
 xic | xiq) sh "$repo/scripts/xic-back.sh" --keep ;;
 esac
+# cargo replaces what it did not put there itself only when it is told to:
+# files was copied there by a repo of its own before it came into this one.
+force=
+if [ -e "$installed" ] && ! grep -qs "^\"$name " "$HOME/.local/.crates.toml"; then
+    force=--force
+    case $name in
+    files | pulse)
+        cp -pf "$installed" "$installed.before"
+        echo "$name: what was there is kept as $installed.before"
+        ;;
+    esac
+fi
 # From its own directory, where its .cargo/config.toml says where to build.
 cd "$repo/$name"
-cargo install --path . --bin "$name" --root "$HOME/.local" --locked
+cargo install --path . --bin "$name" --root "$HOME/.local" --locked $force
 case $name in
 xic) sh "$repo/scripts/xic-cap.sh" ;;
 files | pulse) show ;;
