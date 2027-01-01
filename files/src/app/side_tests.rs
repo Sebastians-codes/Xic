@@ -145,7 +145,7 @@ fn a_menu_a_dialog_or_a_drag_holds_them_and_a_toast_does_not() {
     held(&mut ui, &mut app, "menu");
     key(&mut ui, &mut app, Key::Escape);
 
-    press(&mut ui, &mut app, 'l', true);
+    press(&mut ui, &mut app, 'f', true);
     frames(&mut ui, &mut app);
     assert!(ui.overlay_count() > 0);
     held(&mut ui, &mut app, "dialog");

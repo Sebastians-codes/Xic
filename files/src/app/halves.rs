@@ -9,6 +9,7 @@ use qxtui::core::{Id, Ui, WidgetId};
 use qxtui::widgets::Split;
 
 use super::commands::Do;
+use super::pathbar::PathBar;
 use super::places::ShelfKind;
 use super::views::{Mode, Pane};
 use super::{Files, LEAST_BESIDE, Msg, Spot, Tab};
@@ -179,10 +180,23 @@ impl Files {
         Rect { w, ..rect(now.right) }
     }
 
+    /// Whether both halves show, side by side.
+    fn both_show(&self, ui: &Ui<Self>) -> bool {
+        self.sides().two && self.both_fit(ui.rect(self.panes.halves).w)
+    }
+
+    /// The path bar over the folder in use.
+    pub(super) fn path_bar(&self, ui: &Ui<Self>) -> Id<PathBar> {
+        match self.both_show(ui) {
+            true => self.panes.path[usize::from(self.sides().right)],
+            false => self.panes.page_path,
+        }
+    }
+
     /// Shows the sides that are to show and there is room for.
     pub(super) fn fit_halves(&self, ui: &mut Ui<Self>) {
         let sides = self.sides();
-        let both = sides.two && self.both_fit(ui.rect(self.panes.halves).w);
+        let both = self.both_show(ui);
         for right in [false, true] {
             let at = usize::from(right);
             ui.set_collapsed(self.panes.column[at], !both && sides.right != right);

@@ -270,7 +270,7 @@ impl Files {
                 let home = self.home().to_owned();
                 self.open(ui, home);
             }
-            Do::GoTo => self.ask_path(ui),
+            Do::GoTo => self.write_path(ui),
             Do::Escape if disk => self.close_usage(ui),
             Do::Escape => self.escape(ui),
             Do::Up => self.step_line(false, extend),

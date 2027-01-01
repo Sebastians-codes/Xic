@@ -71,10 +71,10 @@ fn each_press_closes_one_thing_and_then_goes_back() {
     until(&mut ui, &mut app, |app| app.listing().len() == 2);
     press(&mut ui, &mut app, 'm', false);
     press(&mut ui, &mut app, 'l', true);
-    assert!(shows(&mut ui, &mut app, "Go to"));
+    assert!(shows(&mut ui, &mut app, "home/box") && app.writing.is_some());
 
     escape(&mut ui, &mut app);
-    assert!(!shows(&mut ui, &mut app, "Go to"));
+    assert!(!shows(&mut ui, &mut app, "home/box") && app.writing.is_none());
     assert_eq!((filtered(&app), app.listing().marked()), ("a", true));
 
     escape(&mut ui, &mut app);

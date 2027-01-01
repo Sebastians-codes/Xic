@@ -16,9 +16,13 @@ impl Files {
         if let Some(carried) = drag.payload().downcast_ref::<Carried>() {
             return self.carried_effect(carried, drag, into);
         }
-        // among search results a paste is meant for the words
-        let files =
-            drag.offer().filter(|offer| offer.has_files() && offer.allows(DropEffect::Copy));
+        // among search results a paste is meant for the words, and while the path is written in
+        // it is meant for that
+        let files = drag.offer().filter(|offer| {
+            offer.has_files()
+                && offer.allows(DropEffect::Copy)
+                && !(offer.is_pasted() && self.writing.is_some())
+        });
         let Some(offer) = files.filter(|_| self.tab().find.is_none()) else {
             return DropEffect::None;
         };

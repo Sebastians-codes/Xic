@@ -30,6 +30,7 @@ mod open;
 mod paint;
 mod pale;
 mod pathbar;
+mod pathfield;
 mod peek;
 mod places;
 mod prints;
@@ -83,6 +84,7 @@ use commands::Do;
 use jobs::Job;
 use model::Listing;
 use pathbar::PathBar;
+use pathfield::Writing;
 use peek::{News, Peeks};
 use sidebar::{Item, Role, Sidebar};
 use start::Begin;
@@ -276,10 +278,12 @@ pub enum Msg {
     CutOff(Vec<ops::Unfinished>),
     Offered(Id<Modal<Files>>, Option<usize>),
     Quit,
-    Go(String),
+    /// The path's field says this now.
+    PathText(String),
+    PathEnter,
     /// Where the link in this folder leads, and whether that is for a tab of its own.
     Led(PathBuf, PathBuf, bool),
-    /// A path typed, and what turned out to be there.
+    /// A path typed or pasted, and what turned out to be there.
     Went(PathBuf, io::Result<(PathBuf, bool)>),
     Preview(PreviewEvent),
     /// The viewer, on these files.
@@ -410,6 +414,8 @@ pub struct Files {
     /// What still shows, where the current tab or a half of it isn't ready to.
     before: Option<Before>,
     bar: find::Bar,
+    /// The path as text, while it is written in.
+    writing: Option<Writing>,
     /// Counts the searches.
     searches: u64,
     strip: Id<TabStrip>,
@@ -1019,38 +1025,6 @@ impl Files {
         });
     }
 
-    fn ask_path(&mut self, ui: &mut Ui<Self>) {
-        let here = self.tab().folder.path().to_string_lossy().into_owned();
-        let prompt = ui.open(Prompt::new("Go to", "a folder or file").text(&here));
-        ui.on(prompt, move |event| match event {
-            PromptEvent::Submitted(path) if *path != here => Some(Msg::Go(path.clone())),
-            _ => None,
-        });
-    }
-
-    /// Looks at `typed` off the window's thread: it may be on a mount that does not answer.
-    fn go(&mut self, ui: &mut Ui<Self>, typed: &str) {
-        let path = start::spelled(typed, self.home(), self.tab().folder.path());
-        let sender = ui.sender();
-        std::thread::spawn(move || {
-            let found = resolve(&path)
-                .and_then(|path| std::fs::metadata(&path).map(|found| (path, found.is_dir())));
-            sender.post(Msg::Went(path, found));
-        });
-    }
-
-    fn went(&mut self, ui: &mut Ui<Self>, typed: PathBuf, found: io::Result<(PathBuf, bool)>) {
-        match found {
-            Ok((path, true)) => self.open(ui, path),
-            Ok((path, false)) => {
-                let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else { return };
-                self.open(ui, folder.to_owned());
-                self.listing_mut().seek(vec![name.to_owned()]);
-            }
-            Err(error) => ui.toast(format!("{}: {error}", typed.to_string_lossy())),
-        }
-    }
-
     fn terminal_here(&mut self, ui: &mut Ui<Self>) {
         if self.only_looked_into(ui) {
             return;
@@ -1459,6 +1433,7 @@ impl Files {
     fn changed(&mut self, ui: &mut Ui<Self>) {
         self.settle(ui);
         self.fit_halves(ui);
+        self.sync_writing(ui);
         self.sync_usage(ui);
         // a card stays with the graph it is of
         for (at, tab) in self.tabs.iter_mut().enumerate() {
@@ -1569,6 +1544,9 @@ impl Files {
 
     /// The keys of QxFiles, with the arrows and the usual chords beside them.
     fn key(&mut self, ui: &mut Ui<Self>, key: &KeyEvent) -> bool {
+        if self.path_escape(ui, key) {
+            return true;
+        }
         // the arrow down leaves the words for what they found
         if key.key == Key::Down && ui.focused() == Some(self.bar.field.raw()) {
             self.pending = None;
@@ -1722,7 +1700,8 @@ impl App for Files {
             }
             Msg::Offered(modal, chip) => self.offered(ui, modal, chip),
             Msg::Quit => ui.quit(),
-            Msg::Go(typed) => self.go(ui, &typed),
+            Msg::PathText(text) => self.path_text(ui, text),
+            Msg::PathEnter => self.path_enter(ui),
             Msg::Led(from, path, in_tab) => {
                 // unless another folder was opened meanwhile
                 match self.tab().folder.path() == from {
@@ -1731,7 +1710,7 @@ impl App for Files {
                     false => {}
                 }
             }
-            Msg::Went(path, found) => self.went(ui, path, found),
+            Msg::Went(path, found) => self.went(ui, &path, found),
             Msg::Say(said) => ui.toast(said),
             Msg::OpenSettings => self.open_settings(ui),
             Msg::Commands(changing) => self.open_commands(ui, changing),
@@ -1864,6 +1843,7 @@ impl App for Files {
         if event.kind != MouseKind::Press {
             return false;
         }
+        self.path_pressed(ui, event);
         self.pressed_at(ui, event.x, event.y);
         self.pressed_large(ui, event)
     }
@@ -1882,6 +1862,7 @@ impl App for Files {
         {
             return true;
         }
+        self.path_key(ui, key);
         // the half not in use hears no key, and its card must not lie over what one brings up
         self.let_go_cards(ui);
         // a window made small folds the preview away, and what is not to be seen keeps no keys
@@ -1906,11 +1887,23 @@ impl App for Files {
             self.changed(ui);
         }
     }
+
+    fn on_paste(&mut self, ui: &mut Ui<Self>, text: &str) -> bool {
+        self.path_paste(ui, text)
+    }
+
+    fn focus_changed(&mut self, ui: &mut Ui<Self>, _to: Option<WidgetId>) {
+        self.path_left(ui);
+    }
 }
 
 /// The dialog or viewer that has the keys. A toast is an overlay too, and takes none.
 fn asked_over(ui: &Ui<Files>) -> Option<WidgetId> {
-    let mut at = ui.focused();
+    overlay_of(ui, ui.focused())
+}
+
+/// What over the window `at` lies in, if it is not in the window itself.
+fn overlay_of(ui: &Ui<Files>, mut at: Option<WidgetId>) -> Option<WidgetId> {
     while let Some(id) = at {
         if (0..ui.overlay_count()).any(|n| ui.overlay_at(n) == Some(id)) {
             return at;
@@ -2225,6 +2218,7 @@ fn build(ui: &mut Ui<Files>, env: Env, begin: impl Into<Begin>) -> Files {
         current: 0,
         before: None,
         bar,
+        writing: None,
         searches: 0,
         strip,
         status,
@@ -2499,6 +2493,13 @@ pub(super) mod tests {
         ui.dispatch_key(app, &key);
     }
 
+    /// Writes `path` over the one on the path bar, and Enter.
+    fn go(ui: &mut Ui<Files>, app: &mut Files, path: &str) {
+        press(ui, app, 'l', true);
+        typed(ui, app, path);
+        key(ui, app, Key::Enter);
+    }
+
     pub fn key(ui: &mut Ui<Files>, app: &mut Files, key: Key) {
         ui.dispatch_key(app, &KeyEvent::of(key));
         ui.frame(app, &mut Vec::new());
@@ -2767,7 +2768,7 @@ pub(super) mod tests {
 
     /// A window with the folder `from` beside its home, holding a file of each name, and a
     /// terminal to drop them through.
-    fn dropping(test: &str) -> (Ui<Files>, Files, PathBuf, PathBuf, HeadlessHandle) {
+    pub fn dropping(test: &str) -> (Ui<Files>, Files, PathBuf, PathBuf, HeadlessHandle) {
         let (mut ui, mut app, home) = window_with(test, "view = details\n");
         let from = home.parent().unwrap().join("from");
         std::fs::create_dir_all(&from).unwrap();
@@ -2783,7 +2784,7 @@ pub(super) mod tests {
     }
 
     /// The cell where `text` first shows.
-    fn cell_of(ui: &mut Ui<Files>, app: &mut Files, text: &str) -> (usize, usize) {
+    pub fn cell_of(ui: &mut Ui<Files>, app: &mut Files, text: &str) -> (usize, usize) {
         ui.turn(app);
         ui.frame(app, &mut Vec::new());
         ui.turn(app);
@@ -3402,7 +3403,7 @@ pub(super) mod tests {
     fn narrow_halves_still_name_their_folders() {
         let (mut ui, mut app, home) = window("app-two-narrow");
         std::fs::create_dir_all(home.join("box/quite-a-folder")).unwrap();
-        app.go(&mut ui, "box/quite-a-folder");
+        go(&mut ui, &mut app, "box/quite-a-folder");
         until(&mut ui, &mut app, |app| app.tab().folder.path().ends_with("quite-a-folder"));
         app.toggle_two(&mut ui);
         app.changed(&mut ui);
@@ -3481,7 +3482,7 @@ pub(super) mod tests {
         let (mut ui, mut app, home) = window("app-path");
         until(&mut ui, &mut app, |app| app.listing().len() == 2);
         std::fs::write(home.join("box/deep"), "x").unwrap();
-        app.go(&mut ui, "box/deep");
+        go(&mut ui, &mut app, "box/deep");
         until(&mut ui, &mut app, |app| app.listing().targets() == [home.join("box/deep")]);
     }
 
@@ -3489,9 +3490,9 @@ pub(super) mod tests {
     fn a_typed_path_with_two_dots_names_the_folder_above() {
         let (mut ui, mut app, home) = window("app-dots");
         until(&mut ui, &mut app, |app| app.listing().len() == 2);
-        app.go(&mut ui, "box");
+        go(&mut ui, &mut app, "box");
         until(&mut ui, &mut app, |app| app.tab().folder.path().ends_with("box"));
-        app.go(&mut ui, "..");
+        go(&mut ui, &mut app, "..");
         let above = home.canonicalize().unwrap();
         until(&mut ui, &mut app, |app| app.tab().folder.path() == above);
     }
@@ -3800,7 +3801,11 @@ pub(super) mod tests {
         ui.frame(&mut app, &mut Vec::new());
         assert_ne!(ui.focused(), Some(app.pane().into()));
         q(&mut ui, &mut app, "the sidebar");
+        // there it is a letter, until the path is left
         click(&mut ui, &mut app, 49, 1);
+        press(&mut ui, &mut app, 'q', false);
+        assert!(app.writing.is_some() && app.asked_to_quit == 3);
+        key(&mut ui, &mut app, Key::Escape);
         q(&mut ui, &mut app, "the path");
         let setting = settings::OPTIONS.iter().position(|option| option.name == "preview").unwrap();
         for place in ["right", "below"] {
