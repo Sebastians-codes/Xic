@@ -49,14 +49,14 @@ pub fn strip(page: &mut Page, p: &Panel, of: &Source, shape: &Shape) {
     let Some(waves) = p.waves() else { return };
     let (edit, span, r) = (p.edit(of), shape.span(of), shape.strip);
     let inner = Rect::new(r.x, r.y + 2, r.w, r.h.saturating_sub(4));
-    let bars = bars(span, r.w, bar(span, of.length), of.length, |a, b| (loud(&edit, &waves, of.length, (a, b)), N::accent()));
+    let bars = bars(span, r.w, bar(span, of.length), of.length, |a, b| (loud(&edit, &waves, of.length, (a, b)), N::level()));
     page.items.push(Item::Bars { rect: inner, bars });
 }
 
 /// All of it at `r`; `far` is how much of it was played.
 pub fn small(page: &mut Page, wave: &[f32], r: Rect, far: f64) {
     let wide = r.w as f32 / wave.len().max(1) as f32;
-    let color = |k: usize| if (k as f64) < far * wave.len() as f64 { N::accent() } else { N::dot() };
+    let color = |k: usize| if (k as f64) < far * wave.len() as f64 { N::level() } else { N::dot() };
     let each = wave.iter().enumerate().map(|(k, high)| (*high, color(k))).collect();
     page.items.push(Item::Bars { rect: r, bars: Bars { from: 0.0, wide, each } });
 }
@@ -91,7 +91,7 @@ pub fn player(page: &mut Page, p: &Panel, of: &Source, r: Rect) {
     if let Some(waves) = p.waves() {
         let color = |t: f64| match left_out.iter().any(|(a, b)| (*a..*b).contains(&t)) {
             true => N::track(),
-            false if t < at => N::accent(),
+            false if t < at => N::level(),
             false => N::dim(),
         };
         let wide = CLOSE * WIDE as f64 / band.w as f64;
@@ -100,7 +100,7 @@ pub fn player(page: &mut Page, p: &Panel, of: &Source, r: Rect) {
     }
     let x = |t: f64| band.x + ((t - span.0) / CLOSE * band.w as f64).round().clamp(0.0, band.w as f64) as u32;
     for edge in edit.edges().into_iter().filter(|e| (span.0..span.1).contains(e)) {
-        page.panel(Rect::new(x(edge), band.y - 8, 1, band.h + 16), N::accent(), 0.0);
+        page.panel(Rect::new(x(edge), band.y - 8, 1, band.h + 16), N::mark(), 0.0);
     }
     page.panel(Rect::new(x(at).max(1) - 1, band.y - 14, 2, band.h + 28), N::fg(), 1.0);
 }
@@ -213,7 +213,7 @@ mod tests {
         let bars = page.items.iter().find_map(|i| if let Item::Bars { bars, .. } = i { Some(bars) } else { None }).unwrap();
         let color = |k: usize| bars.each[k].1;
         let middle = bars.each.len() / 2;
-        assert_eq!((bars.each.len(), color(middle - 2), color(middle + 2), color(bars.each.len() - 1)), (160, N::accent(), N::track(), N::dim()));
+        assert_eq!((bars.each.len(), color(middle - 2), color(middle + 2), color(bars.each.len() - 1)), (160, N::level(), N::track(), N::dim()));
         // At the very beginning there is nothing before it.
         p.skim.look(0.0);
         let mut page = Page::new(None, &fonts);

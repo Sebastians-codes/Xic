@@ -999,6 +999,7 @@ mod tests {
     fn pinning_preview() {
         use crate::launcher::{icons::Icons, view, Key, Launcher, Mode};
         let (Ok(to), Ok(pins)) = (std::env::var("XIQ_PREVIEW"), std::env::var("XIQ_PINS")) else { return };
+        crate::config::accents::of_preview();
         let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
         let fonts = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
         let mut icons = Icons::spawn(22).unwrap();

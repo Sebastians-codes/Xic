@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::xic::{self, quoted};
+use desk::xic::{self, quoted};
 
 /// Seconds of its frames that are kept.
 pub const KEPT: f64 = 12.0;

@@ -6,11 +6,13 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use desk::shade;
 use qxtui::Rect;
 use qxtui::core::canvas::{Canvas, Part, PartState, Sign};
 use qxtui::core::{Ui, View};
 use qxtui::render::{Style, TextStyle};
 
+use super::super::folder_art::holds;
 use super::super::kind::Kind;
 use super::super::paint::{self, calm_colors, ink, row_colors, target_colors};
 use super::super::place_look;
@@ -266,10 +268,14 @@ pub fn row(
     let cut = pale(cx.app, entry);
     let strong = ink(if cut { theme.dim } else { fg }, ground);
     let kind = Kind::of(entry.kind, entry.name);
-    let tint = if cut { theme.dim } else { kind.colour(theme) };
     let known =
         (kind == Kind::Folder).then(|| cx.app.known.get(&shown.path_of(entry)).copied()).flatten();
-    let (sign, letter) = match known.and_then(|known| place_look(known, theme)) {
+    let tint = match kind {
+        _ if cut => theme.dim,
+        Kind::Folder => holds(known).accent_of(shade::all(theme)),
+        kind => kind.colour(theme),
+    };
+    let (sign, letter) = match known.and_then(place_look) {
         Some((sign, letter, _)) => (sign, letter),
         None => (kind.sign(), kind.letter()),
     };

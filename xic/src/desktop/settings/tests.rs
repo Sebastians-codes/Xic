@@ -192,6 +192,7 @@ fn a_ring_colour_is_both_ends_until_the_other_is_given() {
     let found = ring(&mut desktop);
     let gradient = Content::Gradient {
         width: 3,
+        middle: None,
         end: 0x445566,
         angle: 90,
     };

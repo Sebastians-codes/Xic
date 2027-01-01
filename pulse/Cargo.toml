@@ -7,6 +7,7 @@ publish = false
 build = "../scripts/app-version.rs"
 
 [dependencies]
+desk = { path = "../desk" }
 qxtui = { git = "https://github.com/Sebastians-codes/QxTuiRust", branch = "main" }
 rustix = { version = "1", features = ["net", "process"] }
 

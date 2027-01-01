@@ -258,6 +258,7 @@ fn bars_preview() {
     use crate::app::{BAR_STYLES, STYLE_FULL, STYLE_NOTCH};
     use crate::bar::{full, notch};
     let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+    crate::config::accents::of_preview();
     let (w, row) = (1600, 110);
     let mut bar = laptop();
     bar.lit[Part::Net as usize] = 1.0;

@@ -116,7 +116,11 @@ fn against(look: &Look) -> u32 {
         let [_, r, g, b] = colour.to_be_bytes();
         u32::from(r) + u32::from(g) + u32::from(b)
     };
-    match light(look.focus_ring) + light(look.focus_ring_end) > 6 * 128 {
+    let ends = light(look.focus_ring) + light(look.focus_ring_end);
+    let middle = look
+        .focus_ring_middle
+        .map_or(ends, |middle| 2 * light(middle));
+    match ends + middle > 12 * 128 {
         true => PANEL.0,
         false => 0x00ff_ffff,
     }

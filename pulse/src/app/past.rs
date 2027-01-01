@@ -15,7 +15,7 @@ use qxtui::terminal::{MouseEvent, MouseKind};
 use qxtui::{Color, Rect};
 
 use super::head::MARGIN;
-use super::ink::{heat, warmth};
+use super::ink::{heat, pair, warmth};
 use super::page::away;
 use super::play::{OPENS, shortened};
 use super::sight::Sight;
@@ -403,7 +403,8 @@ impl PastView {
 
     /// A fine line below the curve for as long as a game was played. It is as even as the game
     /// was: a stutter is a small peak, higher the longer it was.
-    fn trail(&mut self, app: &Pulse, theme: &Theme, place: Place, foot: f32, game: &str) {
+    fn trail(&mut self, app: &Pulse, theme: &Theme, place: Place, foot: f32, game: (&str, Color)) {
+        let (game, ink) = game;
         let then = app.then().map(|then| place.x(then.at));
         let x = |point: &Point| place.x(point.at);
         let wait = |point: &Point| {
@@ -431,8 +432,7 @@ impl PastView {
                 let high = high.fold(0.0, f32::max);
                 let here = [x, foot - high * 3.0];
                 if let Some(last) = last.replace(here) {
-                    let color =
-                        theme.dim.mix(warmth(theme, 0.2 + 0.35 * high), high.min(0.5) * 2.0);
+                    let color = ink.mix(warmth(theme, 0.2 + 0.35 * high), high.min(0.5) * 2.0);
                     let light = if then.is_some_and(|then| x > then + 0.1) { 0.35 } else { 1.0 };
                     self.curve.stroke(last, here, 0.36, color, (0.6 + 0.35 * high) * light);
                 }
@@ -769,8 +769,16 @@ impl Widget<Pulse> for PastView {
         let row = |at: usize| h as f32 - 1.0 - self.lanes + at as f32;
         let rows: Vec<f32> =
             (0..games.len()).map(row).take_while(|row| *row < h as f32 - 1.5).collect();
-        for (game, row) in games.iter().zip(&rows) {
-            self.trail(app, theme, place, (row + 0.7) * units.row, game);
+        // one alone is a grey, as there is nothing to tell it from, and so is a third
+        let inks = match games.len() {
+            ..2 => [theme.dim; 3],
+            _ => {
+                let [one, other] = pair(theme).map(|color| theme.dim.mix(color, 0.8));
+                [one, other, theme.dim]
+            }
+        };
+        for ((game, row), ink) in games.iter().zip(&rows).zip(inks) {
+            self.trail(app, theme, place, (row + 0.7) * units.row, (game, ink));
         }
         let still = Camera { x: 0.0, y: 0.0, zoom: 1.0 };
         let curve = self.curve.drawn();
@@ -789,8 +797,8 @@ impl Widget<Pulse> for PastView {
             let style = TextStyle { fg, bg: theme.panel_bg, bold: on };
             canvas.free_text([0.5, y], zone.name(), style, Anchor::Start);
         }
-        for (game, row) in games.iter().zip(&rows) {
-            let style = TextStyle { fg: theme.dim, bg: theme.panel_bg, bold: false };
+        for ((game, row), fg) in games.iter().zip(&rows).zip(inks) {
+            let style = TextStyle { fg, bg: theme.panel_bg, bold: false };
             let name = if games.len() > 1 { &shortened(game, NAMES - 1) } else { "game" };
             canvas.free_text([0.5, *row], name, style, Anchor::Start);
         }

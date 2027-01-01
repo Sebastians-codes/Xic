@@ -92,7 +92,7 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     let y = c.y;
     if let Some(msg) = &st.message {
         if let Some(r) = c.vr(c.x0, y, c.x1 - c.x0, ROW_H) {
-            c.text(r, msg, N::quiet_ink(N::accent()), 11.0, 0.0, HAlign::Left);
+            c.text(r, msg, N::quiet_ink(N::mark()), 11.0, 0.0, HAlign::Left);
         }
     }
     c.y += ROW_I;

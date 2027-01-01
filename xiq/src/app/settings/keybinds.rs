@@ -118,7 +118,7 @@ fn layout_list(c: &mut Ctx, kb: &State) {
     let y = c.y;
     if let Some(msg) = &kb.message {
         if let Some(r) = c.vr(c.x0, y, c.x1 - c.x0, ROW_H) {
-            c.text(r, msg, N::quiet_ink(N::accent()), 11.0, 0.0, HAlign::Left);
+            c.text(r, msg, N::quiet_ink(N::mark()), 11.0, 0.0, HAlign::Left);
         }
     }
     c.y += ROW_I;
@@ -190,7 +190,7 @@ fn layout_edit(c: &mut Ctx, kb: &State, e: &Edit) {
     let y = c.y;
     if let Some(note) = conflict_note(kb, e) {
         if let Some(r) = c.vr(c.x0, y, c.x1 - c.x0, ROW_H) {
-            c.text(r, &note, N::quiet_ink(N::accent()), 11.0, 0.0, HAlign::Left);
+            c.text(r, &note, N::quiet_ink(N::mark()), 11.0, 0.0, HAlign::Left);
         }
     }
     c.y += ROW_I;
@@ -205,7 +205,7 @@ fn layout_edit(c: &mut Ctx, kb: &State, e: &Edit) {
     let y = c.y;
     if let Some(msg) = &kb.message {
         if let Some(r) = c.vr(c.x0, y, c.x1 - c.x0, ROW_H) {
-            c.text(r, msg, N::quiet_ink(N::accent()), 11.0, 0.0, HAlign::Left);
+            c.text(r, msg, N::quiet_ink(N::mark()), 11.0, 0.0, HAlign::Left);
         }
     }
     c.y += ROW_I;
@@ -732,6 +732,7 @@ mod tests {
     #[ignore]
     fn keybinds_preview() {
         let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+        crate::config::accents::of_preview();
         let sc = std::env::var("XIQ_SCALE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
         let scroll = std::env::var("XIQ_SCROLL").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
         let f = fonts();

@@ -71,7 +71,7 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
             let sec = ctx.live.sec.unwrap_or((mins.fract() * 60.0).floor());
             let (sx, sy) = hand(sec / 60.0, FACE_R * 0.82);
             let (tx, ty) = hand(sec / 60.0 + 0.5, FACE_R * 0.16);
-            b.out.push(Item::Line { x0: tx, y0: ty, x1: sx, y1: sy, width: 1.2, color: with_alpha(N::accent(), 0.85) });
+            b.out.push(Item::Line { x0: tx, y0: ty, x1: sx, y1: sy, width: 1.2, color: with_alpha(N::mark(), 0.85) });
             b.circle(cx, cy, 3.5, N::fg());
             b.circle(cx, cy, 1.6, N::accent());
         }

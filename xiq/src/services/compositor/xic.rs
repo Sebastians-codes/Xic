@@ -446,6 +446,10 @@ impl Backend for Xic {
         let settings = theme::settings(&theme);
         heard.themed = Some(theme);
         for (name, value) in settings {
+            // (One from before it had the accents refuses them.)
+            if name == theme::ACCENTS && !heard.model.settings.iter().any(|s| s.name == name) {
+                continue;
+            }
             // What the user saved wins over the theme.
             let value = self.saved.get(name).map_or(value, str::to_string);
             self.shell.set(name.to_string(), value);

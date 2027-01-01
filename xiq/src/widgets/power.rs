@@ -37,7 +37,7 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
             let sweep = 1.5 * std::f32::consts::PI;
             let frac = s.freq.last() / s.freq_max.max(s.freq.max()).max(0.1);
             b.out.push(Item::Arc { cx, cy, r: GAUGE_R, width: 6.0, start, sweep, color: N::track() });
-            b.out.push(Item::Arc { cx, cy, r: GAUGE_R, width: 6.0, start, sweep: sweep * frac.clamp(0.02, 1.0), color: N::accent() });
+            b.out.push(Item::Arc { cx, cy, r: GAUGE_R, width: 6.0, start, sweep: sweep * frac.clamp(0.02, 1.0), color: N::level() });
             let d = 2 * GAUGE_R as u32;
             b.text(Rect::new((cx - GAUGE_R) as u32, (cy - 14.0) as u32, d, 20), &format!("{:.2}", s.freq.last()), N::fg(), 14.0, Family::Mono, 0.0, HAlign::Center);
             b.text(Rect::new((cx - GAUGE_R) as u32, (cy + 4.0) as u32, d, 16), "GHZ", N::dim(), 11.0, Family::Sans, 1.5, HAlign::Center);
@@ -68,7 +68,7 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
             b.text(Rect::new(x + w - 90, y, 90, HEAD_H), &format!("{:.2} GHz", s.freq.last()), N::fg(), 12.0, Family::Mono, 0.0, HAlign::Right);
             y += HEAD_H + 4;
             b.rect(Rect::new(x, y + GRAPH_H - 1, w, 1), N::track(), 0.0);
-            b.graph(Rect::new(x, y, w, GRAPH_H), s.freq.scaled(s.freq_max.max(s.freq.max())), ctx.live.scroll);
+            b.graph(Rect::new(x, y, w, GRAPH_H), s.freq.scaled(s.freq_max.max(s.freq.max())), ctx.live.scroll, N::level());
         }
     }
     b.done()

@@ -57,6 +57,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, SystemTime};
 
+use desk::shade;
 use qxtui::Color;
 use qxtui::anim::{Easing, Transition};
 use qxtui::core::canvas::Sign;
@@ -81,7 +82,9 @@ use crate::settings::{self, FolderView, Folders, Settings, Tabs, View as ViewKin
 use crate::usage::{UsageEvent, UsageView};
 use before::Before;
 use commands::Do;
+use folder_art::Tones;
 use jobs::Job;
+use kind::Kind;
 use model::Listing;
 use pathbar::PathBar;
 use pathfield::Writing;
@@ -266,6 +269,8 @@ pub enum Msg {
     Plain(peek::Look, Picture),
     /// How far up what has just been found in a folder has come.
     Rise(PathBuf, f32),
+    /// What the desktop marks things with.
+    Desk(desk::News),
     /// How far a folder that a drop would go into is open.
     Ajar(PathBuf, f32),
     /// Paler pictures of what is cut or dragged are made, then one is there.
@@ -479,6 +484,9 @@ pub struct Files {
     cache: PathBuf,
     /// The disk use view that shows.
     viewing: Option<Id<UsageView>>,
+    wearer: desk::Wearer,
+    /// The accents that the folders' pictures are in.
+    folder_accents: [Color; 3],
     /// A test can't ask the window whether it is going.
     #[cfg(test)]
     asked_to_quit: u32,
@@ -1429,6 +1437,27 @@ impl Files {
         }
     }
 
+    /// Puts the desktop's accents on, and says whether the folders' pictures are to go along: each
+    /// is painted anew for that, so they get there in larger steps.
+    fn wear(&mut self, ui: &mut Ui<Self>, news: desk::News) -> bool {
+        self.wearer.take(ui, news, Msg::Desk);
+        let now = shade::all(ui.theme()).map(Color::to_rgb);
+        let channels = |all: [Color; 3]| all.into_iter().flat_map(|c| [c.r(), c.g(), c.b()]);
+        let seen = channels(self.folder_accents.map(Color::to_rgb));
+        let differ = seen.zip(channels(now)).map(|(a, b)| a.abs_diff(b));
+        let near = if self.wearer.is_fading() { FOLDER_STEP } else { 0 };
+        let goes = differ.max().is_some_and(|most| most > near);
+        if goes {
+            self.folder_accents = now;
+        }
+        goes
+    }
+
+    /// The colours of a folder's picture that is so far `open`, as they are for now.
+    fn tones(&self, theme: &Theme, known: Option<PlaceKind>, open: f32) -> Tones {
+        Tones::of(folder_art::holds(known).accent_of(self.folder_accents), theme, open)
+    }
+
     /// Paints what the listing or the path changed.
     fn changed(&mut self, ui: &mut Ui<Self>) {
         self.settle(ui);
@@ -1820,7 +1849,15 @@ impl App for Files {
             Msg::Drawn(path, look, picture) => {
                 self.peeks.painted(&path, look, picture, self.before.is_some());
             }
-            Msg::Plain(look, picture) => _ = self.peeks.plain.insert(look, Some(picture)),
+            Msg::Plain(look, picture) => {
+                let now = self.tones(ui.theme(), look.known, look.opened());
+                self.peeks.plain_came(look, picture, now);
+            }
+            Msg::Desk(news) => {
+                if !self.wear(ui, news) {
+                    return;
+                }
+            }
             Msg::Rise(path, up) => {
                 if let Some(held) = self.peeks.held.get_mut(&path) {
                     held.rise = up;
@@ -1915,17 +1952,16 @@ fn overlay_of(ui: &Ui<Files>, mut at: Option<WidgetId>) -> Option<WidgetId> {
 
 /// What the sidebar can show without looking at the disk.
 fn first_places(env: &Env) -> Vec<Item> {
-    let theme = Theme::default();
     let home = env.desktop.home.clone();
     vec![
         Item::Head("PLACES"),
-        place("Home".to_owned(), home, (Sign::Home, "⌂", theme.accent)),
+        place("Home".to_owned(), home, (Sign::Home, "⌂", |theme| theme.accent)),
         recent_place(&env.desktop),
         trash_place(&env.ops.data),
     ]
 }
 
-type PlaceLook = (Sign, &'static str, Color);
+type PlaceLook = (Sign, &'static str, sidebar::Tint);
 
 fn place(name: String, path: PathBuf, (sign, letter, tint): PlaceLook) -> Item {
     Item::Place { name, path, sign, letter, tint, full: None, role: Role::Folder }
@@ -1937,7 +1973,7 @@ fn recent_place(dirs: &desktop::Dirs) -> Item {
         path: dirs.data_home.join("recently-used.xbel"),
         sign: Sign::Clock,
         letter: "◷",
-        tint: Theme::default().dim,
+        tint: sidebar::QUIET,
         full: None,
         role: Role::Recent,
     }
@@ -1949,32 +1985,37 @@ fn trash_place(data: &Path) -> Item {
         path: data.join("Trash/files"),
         sign: Sign::Delete,
         letter: "×",
-        tint: Theme::default().dim,
+        tint: sidebar::QUIET,
         full: None,
         role: Role::Trash,
     }
 }
 
 /// How the user's own folders look beside the folder and in its list; `None` for the plain ones.
-fn place_look(kind: PlaceKind, theme: &Theme) -> Option<PlaceLook> {
+fn place_look(kind: PlaceKind) -> Option<PlaceLook> {
     Some(match kind {
-        PlaceKind::Home => (Sign::Home, "⌂", theme.accent),
-        PlaceKind::Documents => (Sign::Text, "≡", theme.text),
-        PlaceKind::Downloads => (Sign::Download, "↓", theme.success),
-        PlaceKind::Pictures => (Sign::Picture, "▨", theme.success),
-        PlaceKind::Music => (Sign::Music, "♪", theme.warning),
-        PlaceKind::Videos => (Sign::Film, "▶", theme.danger),
+        PlaceKind::Home => (Sign::Home, "⌂", |theme| theme.accent),
+        PlaceKind::Documents => (Sign::Text, "≡", |theme| Kind::Text.colour(theme)),
+        PlaceKind::Downloads => (Sign::Download, "↓", |theme| match shade::several(theme) {
+            true => theme.accent,
+            false => theme.success,
+        }),
+        PlaceKind::Pictures => (Sign::Picture, "▨", |theme| Kind::Picture.colour(theme)),
+        PlaceKind::Music => (Sign::Music, "♪", |theme| Kind::Sound.colour(theme)),
+        PlaceKind::Videos => (Sign::Film, "▶", |theme| match shade::several(theme) {
+            true => Kind::Video.colour(theme),
+            false => theme.danger,
+        }),
         _ => return None,
     })
 }
 
 /// The user's folders. Looks at each, and one may be on a mount that is gone.
 fn places(dirs: &desktop::Dirs, data: &Path) -> Vec<Item> {
-    let theme = Theme::default();
-    let folder = (Sign::Folder, "■", theme.dim);
+    let folder = (Sign::Folder, "■", sidebar::QUIET);
     let mut items = vec![Item::Head("PLACES")];
     for found in desktop::places::places(dirs) {
-        let look = place_look(found.kind, &theme).unwrap_or(folder);
+        let look = place_look(found.kind).unwrap_or(folder);
         let name = found.name.to_string_lossy().into_owned();
         items.push(place(name, found.path, look));
     }
@@ -2009,6 +2050,9 @@ fn detail(facts: &crate::preview::Facts) -> String {
 
 /// From a change in a shown folder to looking into it again.
 const AGAIN: Duration = Duration::from_secs(1);
+
+/// By how much of 255 the accent changes before the folders' pictures are painted in it again.
+const FOLDER_STEP: u8 = 6;
 
 /// How long a file that has changed may be without a picture before it loses the one it had.
 const UNPICTURED: Duration = Duration::from_secs(1);
@@ -2271,6 +2315,8 @@ fn build(ui: &mut Ui<Files>, env: Env, begin: impl Into<Begin>) -> Files {
         band: None,
         rest: None,
         taken: Default::default(),
+        wearer: Default::default(),
+        folder_accents: shade::all(ui.theme()),
         #[cfg(test)]
         asked_to_quit: 0,
     };
@@ -2389,6 +2435,7 @@ pub struct Start {
 
 /// Opens the window and runs it until it is closed.
 pub fn run(start: Start) -> io::Result<()> {
+    let title = desk::Title::new("files")?;
     let mut ui = Ui::<Files>::new(80, 24);
     ui.connect(PosixTerminal::new()?)?;
     let desktop = desktop::Dirs::from_env(|n| std::env::var_os(n));
@@ -2408,6 +2455,7 @@ pub fn run(start: Start) -> io::Result<()> {
     // Shift+click takes a range; a terminal that keeps Shift leaves v and Shift+arrows
     ui.shift_mouse(true);
     let watch = files.watch_drives(&ui);
+    desk::follow(&ui, &title, Msg::Desk)?;
     ui.run(&mut files);
     if let Some(mut watch) = watch {
         let _ = watch.kill();

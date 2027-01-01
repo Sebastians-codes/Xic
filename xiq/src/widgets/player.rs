@@ -111,7 +111,7 @@ fn progress(b: &mut B, ctx: &Ctx, r: Rect) {
     b.rect(r, N::track(), r.h as f32 / 2.0);
     let fw = (r.w as f32 * frac(ctx)).round() as u32;
     if fw > 0 {
-        b.rect(Rect::new(r.x, r.y, fw, r.h), N::accent(), r.h as f32 / 2.0);
+        b.rect(Rect::new(r.x, r.y, fw, r.h), N::level(), r.h as f32 / 2.0);
     }
     b.hits.push(Hit { area: Rect::new(r.x, r.y.saturating_sub(5), r.w, r.h + 10), track: r, target: Target::Seek });
 }
@@ -134,7 +134,7 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
             let pw = ((lr.w - 24) as f32 * frac(ctx)).round() as u32;
             b.rect(Rect::new(lr.x + 12, lr.y + lr.h - 5, lr.w - 24, 2), N::track(), 1.0);
             if pw > 0 {
-                b.rect(Rect::new(lr.x + 12, lr.y + lr.h - 5, pw, 2), N::accent(), 1.0);
+                b.rect(Rect::new(lr.x + 12, lr.y + lr.h - 5, pw, 2), N::level(), 1.0);
             }
         }
         2 => {
@@ -159,7 +159,7 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
             let a = art_size(4);
             let (cx, cy) = ((F + body_w / 2) as f32, 16.0 + a as f32 / 2.0 + 10.0);
             let ring_r = a as f32 / 2.0 + 9.0;
-            b.ring(cx, cy, ring_r, 3.0, frac(ctx), N::accent());
+            b.ring(cx, cy, ring_r, 3.0, frac(ctx), N::level());
             let ar = Rect::new((cx - a as f32 / 2.0) as u32, (cy - a as f32 / 2.0) as u32, a, a);
             match art(ctx, a) {
                 Some(px) => {
@@ -214,7 +214,7 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
                 }
             }
             // Progress as a thin ring hugging the record.
-            b.out.push(Item::Arc { cx, cy, r: r + 2.5, width: 2.0, start: 0.0, sweep: std::f32::consts::TAU * frac(ctx), color: N::accent() });
+            b.out.push(Item::Arc { cx, cy, r: r + 2.5, width: 2.0, start: 0.0, sweep: std::f32::consts::TAU * frac(ctx), color: N::level() });
             if !np.playing {
                 b.circle(cx, cy, 18.0, with_alpha(N::bg(), 0.8));
                 b.out.push(Item::Icon { rect: Rect::new(cx as u32 - 6, cy as u32 - 7, 14, 14), icon: Icon::Play, color: N::fg() });

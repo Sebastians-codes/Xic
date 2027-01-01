@@ -156,7 +156,7 @@ fn closeness(page: &mut Page, p: &Panel, of: &Source, r: Rect) {
     let (x, mid) = (track.x as f32, r.y as f32 + r.h as f32 / 2.0);
     let far = p.shown(of).closeness(of.length) as f32 * track.w as f32;
     page.items.push(Item::Pill { x, y: mid - 2.0, w: track.w as f32, h: 4.0, color: N::track() });
-    page.items.push(Item::Pill { x, y: mid - 2.0, w: far.max(4.0), h: 4.0, color: N::accent() });
+    page.items.push(Item::Pill { x, y: mid - 2.0, w: far.max(4.0), h: 4.0, color: N::level() });
     let d = if page.over(Act::Closer) { 14.0 } else { 12.0 };
     page.items.push(Item::Pill { x: x + far - d / 2.0, y: mid - d / 2.0, w: d, h: d, color: N::fg() });
     page.hit(r, track, Act::Closer);

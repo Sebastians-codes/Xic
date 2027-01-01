@@ -18,7 +18,7 @@ use super::errand::much;
 use super::find::{self, Find, Took};
 use super::glide::{Light, between, go, part, quick};
 use super::head::MARGIN;
-use super::ink::heat;
+use super::ink::{self, heat};
 use super::offer::On;
 use super::sketch::{At, Shelf, Sketch, within};
 use crate::body::{self, LOOK, Load, MOST, Order, REST, TREND};
@@ -373,7 +373,9 @@ impl ListView {
         say(columns.beats, beats / 0.1, told, heat(theme, REST + beats * 2.2), beats >= 9.95);
         let cpu = beats / body::beats(1.0) * 100.0;
         say(columns.cpu, cpu / 0.1, format!("{:.1}%", cpu.max(0.1)), theme.dim, false);
-        let color = theme.dim.mix(theme.text, between(of.held / (1 << 30) as f32, 0.9, 1.0));
+        // what holds little steps back
+        let much = between(of.held / (1 << 30) as f32, 0.02, 1.0);
+        let color = theme.dim.mix(ink::memory(theme), 0.25 + 0.75 * much);
         say(columns.memory, of.held / 2.0, bytes(of.held as u64), color, false);
     }
 

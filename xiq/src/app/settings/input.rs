@@ -178,7 +178,7 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
     let y = c.y;
     if let Some(m) = &st.message {
         if let Some(r) = c.vr(c.x0, y, c.x1 - c.x0, ROW_H) {
-            c.text(r, m, N::quiet_ink(N::accent()), 11.0, 0.0, HAlign::Left);
+            c.text(r, m, N::quiet_ink(N::mark()), 11.0, 0.0, HAlign::Left);
         }
     }
     c.y += ROW_I;
@@ -550,6 +550,7 @@ mod tests {
     #[ignore]
     fn input_preview() {
         let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+        crate::config::accents::of_preview();
         let f = flat(&[
             "input { keyboard { xkb { layout \"us\"; } } mouse { accel-speed 0.5; } touchpad { tap; natural-scroll; } focus-follows-mouse; }",
             "cursor { xcursor-size 24; hide-when-typing; }",

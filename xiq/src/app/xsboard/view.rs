@@ -229,7 +229,7 @@ fn wave(page: &mut Sheet, p: &Panel, pad: &Pad, r: Rect, (from, to): (f64, f64),
         let (a, b) = (time(n), time(n + 1));
         let color = match a {
             t if t < pad.from - 1e-6 || t >= pad.to => [ink[0], ink[1], ink[2], 40],
-            t if heard.is_some() && t < now => N::accent(),
+            t if heard.is_some() && t < now => N::level(),
             _ => [ink[0], ink[1], ink[2], 130],
         };
         (bars[place(a)..=place(b).max(place(a))].iter().fold(0.0f32, |x, y| x.max(*y)), color)
@@ -284,7 +284,7 @@ fn column(page: &mut Sheet, p: &Panel, pad: &Pad, r: Rect) {
     for (act, at) in [(Act::Start, x(pad.from)), (Act::End, x(pad.to))] {
         let area = if act == Act::Start { Rect::new(at - GRIP, shows.y, GRIP + 2, shows.h) } else { Rect::new(at - 2, shows.y, GRIP + 2, shows.h) };
         let held = p.hold.is_some_and(|h| h.act == act) || page.over(act);
-        page.panel(Rect::new(at - 1, shows.y + 4, 3, shows.h - 8), if held { N::fg() } else { N::accent() }, 1.5);
+        page.panel(Rect::new(at - 1, shows.y + 4, 3, shows.h - 8), if held { N::fg() } else { N::mark() }, 1.5);
         page.hit(area, track, act);
     }
     page.hit(Rect { y: shows.y, h: shows.h, ..track }, track, Act::Wave);

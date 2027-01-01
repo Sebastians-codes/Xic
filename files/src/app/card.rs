@@ -13,7 +13,7 @@ use qxtui::render::{TextStyle, width};
 use qxtui::terminal::pictures::{Format, Still};
 use qxtui::{Rect, Size};
 
-use super::folder_art::{self, Pose, Tones};
+use super::folder_art::{self, Pose};
 use super::image::Image;
 use super::peek::{self, Look, Wish};
 use super::{Files, format, views};
@@ -162,7 +162,7 @@ impl Card {
                 shown,
             };
             let known = app.known.get(&path).copied();
-            let tones = Tones::of(ui.theme(), 0.0);
+            let tones = app.tones(ui.theme(), known, 0.0);
             let step = views::STEPS as u8;
             Folder { wish, look: Look { known, size, tones, step, open: 0, pale: false } }
         });

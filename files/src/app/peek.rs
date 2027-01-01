@@ -76,6 +76,11 @@ pub struct Look {
 }
 
 impl Look {
+    /// How far the folder is open.
+    pub fn opened(self) -> f32 {
+        f32::from(self.open) / super::views::STEPS
+    }
+
     /// The folder looking so, with these photos in it.
     pub fn draw(self, photos: &[Image]) -> Image {
         let part = |step: u8| f32::from(step) / super::views::STEPS;
@@ -301,6 +306,20 @@ impl Peeks {
         if leaving && before.as_ref().is_some_and(|(before, _)| before.size != look.size) {
             held.left = before;
         }
+    }
+
+    /// Takes in the picture of a folder with nothing to show. Those in other colours go for it, but
+    /// one in the colours of `now` stays, where this is late.
+    pub fn plain_came(&mut self, look: Look, picture: Picture, now: Tones) {
+        let alike = |one: &Look| *one == Look { tones: one.tones, ..look };
+        let is_late = look.tones != now
+            && self.plain.get(&Look { tones: now, ..look }).is_some_and(Option::is_some);
+        if is_late {
+            self.plain.remove(&look);
+            return;
+        }
+        self.plain.retain(|one, picture| picture.is_none() || !alike(one));
+        self.plain.insert(look, Some(picture));
     }
 
     /// The rows that were left on the screen are gone.

@@ -7,6 +7,7 @@ publish = false
 build = "../scripts/app-version.rs"
 
 [dependencies]
+desk = { path = "../desk" }
 libc = "0.2"
 miniz_oxide = "0.9.1"
 rustix = { version = "1", features = ["event", "fs", "process"] }
@@ -32,3 +33,10 @@ debug = "line-tables-only"
 # the tests unpack a lot
 [profile.dev.package.miniz_oxide]
 opt-level = 2
+
+# to try it out: nearly as fast, and built in a fraction of the time
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

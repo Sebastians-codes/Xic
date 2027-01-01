@@ -293,7 +293,7 @@ fn layout(c: &mut Ctx, v: &View, _m: &Mon) {
         if let Some(e) = &pv.err {
             let y = c.y;
             if let Some(r) = c.vr(c.x0, y, c.x1 - c.x0, ROW_H) {
-                c.text(r, e, N::quiet_ink(N::accent()), 11.0, 0.0, HAlign::Left);
+                c.text(r, e, N::quiet_ink(N::mark()), 11.0, 0.0, HAlign::Left);
             }
             c.y += ROW_I;
         }
@@ -671,6 +671,7 @@ mod tests {
     #[ignore]
     fn monitors_preview() {
         let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+        crate::config::accents::of_preview();
         let sc = std::env::var("XIQ_SCALE").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.0);
         let scroll = std::env::var("XIQ_SCROLL").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
         let f = fonts();

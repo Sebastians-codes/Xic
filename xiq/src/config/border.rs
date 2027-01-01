@@ -7,15 +7,15 @@ use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 use super::Rgba;
 
-pub const STYLES: [&str; 4] = ["Off", "Subtle", "Accent", "Two colours"];
+pub const STYLES: [&str; 4] = ["Off", "Subtle", "Accent", "Blend"];
 pub const OFF: u8 = 0;
 /// A faint line of the text's colour.
 pub const SUBTLE: u8 = 1;
 pub const ACCENT: u8 = 2;
-/// From the accent to the colour beside it on the wheel.
-pub const TWO: u8 = 3;
+/// Through the accents in use; of one alone, to the colour beside it on the wheel.
+pub const BLEND: u8 = 3;
 pub const WIDEST: u8 = 6;
-/// Which way two colours run, in degrees: 0 is to the right, 90 down.
+/// Which way a blend runs, in degrees: 0 is to the right, 90 down.
 pub const ANGLE: i32 = 135;
 
 static STYLE: AtomicU8 = AtomicU8::new(OFF);
@@ -27,7 +27,7 @@ pub fn style() -> u8 {
     STYLE.load(Relaxed)
 }
 pub fn set_style(style: u8) {
-    STYLE.store(style.min(TWO), Relaxed);
+    STYLE.store(style.min(BLEND), Relaxed);
 }
 
 /// In the screen's pixels, 1 to [`WIDEST`].
@@ -44,46 +44,68 @@ pub fn set_size(scale: f32) {
     SIZE.store((scale * 100.0).round().clamp(50.0, 250.0) as u8, Relaxed);
 }
 
-/// A line's colours, from one side to the other, and its width.
+/// A line's colours: from one side, over what it passes half way, to the other.
+pub type Run = [Rgba; 3];
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Line {
-    pub from: Rgba,
-    pub to: Rgba,
+    pub run: Run,
     pub width: f32,
+}
+
+impl Line {
+    /// The one colour it has, if it is no blend.
+    pub fn plain(&self) -> Option<Rgba> {
+        let [from, middle, to] = self.run;
+        (from == middle && middle == to).then_some(from)
+    }
 }
 
 /// The border of what xiq draws now, in its layout's pixels (`None`: off).
 pub fn line() -> Option<Line> {
-    line_in(super::accent_solid()).map(|l| at_size(l, SIZE.load(Relaxed)))
+    line_in(super::accents::solid()).map(|l| at_size(l, SIZE.load(Relaxed)))
 }
 
 fn at_size(line: Line, percent: u8) -> Line {
     Line { width: line.width * 100.0 / f32::from(percent), ..line }
 }
 
-/// The border with `accent` for the theme's, in the screen's pixels.
-pub fn line_in(accent: Rgba) -> Option<Line> {
-    line_of(style(), f32::from(width()), accent, super::frosts_accents())
+/// The border with these for the accents in use, in the screen's pixels.
+pub fn line_in(accents: [Rgba; 3]) -> Option<Line> {
+    line_of(style(), f32::from(width()), accents, super::frosts_accents())
 }
 
-fn line_of(style: u8, width: f32, accent: Rgba, frosted: bool) -> Option<Line> {
-    let [from, to] = match style {
+fn line_of(style: u8, width: f32, accents: [Rgba; 3], frosted: bool) -> Option<Line> {
+    let run = match style {
         OFF => return None,
-        SUBTLE => [super::fg_alpha(0.22); 2],
-        _ => marks_of(style, accent, frosted),
+        SUBTLE => [super::fg_alpha(0.22); 3],
+        _ => marks_of(style, accents, frosted),
     };
-    Some(Line { from, to, width })
+    Some(Line { run, width })
 }
 
 /// What a compositor marks things with (the chosen of its cards): the
-/// border's two ends, or those it would have where it has no accent.
-pub fn marks_in(accent: Rgba) -> [Rgba; 2] {
-    marks_of(style(), accent, super::frosts_accents())
+/// border's colours, or those it would have where it has no accent.
+pub fn marks_in(accents: [Rgba; 3]) -> Run {
+    marks_of(style(), accents, super::frosts_accents())
 }
 
-fn marks_of(style: u8, accent: Rgba, frosted: bool) -> [Rgba; 2] {
-    let beside = if style == ACCENT { accent } else { turned(accent) };
-    [accent, beside].map(|c| {
+/// For what can draw no more than two colours: the first two accents.
+pub fn two([first, second, _]: [Rgba; 3]) -> [Rgba; 3] {
+    [first, second, first]
+}
+
+/// Three go with the first in the middle, where most of a window's line is: two
+/// of its corners are in it, and each of the others has one.
+fn marks_of(style: u8, [first, second, third]: [Rgba; 3], frosted: bool) -> Run {
+    let over = |to: Rgba| [first, std::array::from_fn(|k| first[k].midpoint(to[k])), to];
+    let run = match third == first {
+        _ if style == ACCENT => [first; 3],
+        true if second == first => over(turned(first)),
+        true => over(second),
+        false => [second, first, third],
+    };
+    run.map(|c| {
         let c = legible(c);
         let [r, g, b, a] = if frosted { super::frosted(c) } else { c };
         [r, g, b, (f32::from(a) * 0.9) as u8]
@@ -143,39 +165,53 @@ mod tests {
     #[test]
     fn any_accent_gives_a_line_seen_on_white_and_on_black() {
         for [r, g, b] in [[0xff, 0xff, 0xff], [0, 0, 0], [0, 0, 0xff], [0xf3, 0xbe, 0x7c], [0x6e, 0x94, 0xb2]] {
-            for end in marks_of(TWO, [r, g, b, 0xff], false) {
-                assert!(contrast(end, 0xff) >= 2.9, "{end:?} on white");
-                assert!(contrast(end, 0) >= 2.9, "{end:?} on black");
+            for colour in marks_of(BLEND, [[r, g, b, 0xff]; 3], false) {
+                assert!(contrast(colour, 0xff) >= 2.9, "{colour:?} on white");
+                assert!(contrast(colour, 0) >= 2.9, "{colour:?} on black");
             }
         }
     }
 
+    const ROSE: Rgba = [0xd8, 0x64, 0x7e, 0xff];
+    const BLUE: Rgba = [0x50, 0x80, 0xc0, 0xff];
+    const MOSS: Rgba = [0x60, 0x90, 0x50, 0xff];
+
     #[test]
     fn each_style_has_its_colours_and_all_the_same_width() {
-        const ROSE: Rgba = [0xd8, 0x64, 0x7e, 0xff];
-        let line = |style| line_of(style, 3.0, ROSE, false);
+        let line = |style| line_of(style, 3.0, [ROSE; 3], false);
         assert_eq!(line(OFF), None);
-        let [subtle, accent, two] = [SUBTLE, ACCENT, TWO].map(|style| line(style).unwrap());
-        assert!([subtle, accent, two].iter().all(|l| l.width == 3.0));
-        assert!(subtle.from == subtle.to && subtle.from[3] < 80, "as faint at both ends");
-        assert_eq!(accent.from, accent.to);
-        assert_eq!(accent.from[..3], ROSE[..3], "in range, it is the accent itself");
-        assert_eq!(two.from, accent.from);
-        assert_ne!(two.to, two.from);
+        let [subtle, accent, blend] = [SUBTLE, ACCENT, BLEND].map(|style| line(style).unwrap());
+        assert!([subtle, accent, blend].iter().all(|l| l.width == 3.0));
+        assert!(subtle.plain().is_some_and(|c| c[3] < 80), "as faint all along");
+        assert_eq!(accent.plain().unwrap()[..3], ROSE[..3], "in range, it is the accent itself");
+        assert_eq!(blend.run[0], accent.run[0]);
+        assert!(blend.plain().is_none() && blend.run[2] != blend.run[0]);
+    }
+
+    #[test]
+    fn a_blend_goes_through_the_accents_in_use() {
+        let run = |accents| marks_of(BLEND, accents, false).map(|[r, g, b, _]| [r, g, b]);
+        let of = |[r, g, b, _]: Rgba| [r, g, b];
+        let three = run([ROSE, BLUE, MOSS]);
+        assert_eq!(three, [BLUE, ROSE, MOSS].map(of), "the first in the middle");
+        let [from, middle, to] = run([ROSE, BLUE, ROSE]);
+        assert_eq!([from, to], [ROSE, BLUE].map(of));
+        assert!((0..3).all(|k| middle[k].abs_diff(from[k].midpoint(to[k])) < 12), "{middle:?}");
+        assert_eq!(two([ROSE, BLUE, MOSS]), [ROSE, BLUE, ROSE]);
+        assert_eq!(marks_of(ACCENT, [ROSE, BLUE, MOSS], false), marks_of(ACCENT, [ROSE; 3], false));
     }
 
     #[test]
     fn a_frosted_accent_gives_a_frosted_line() {
-        const ROSE: Rgba = [0xd8, 0x64, 0x7e, 0xff];
-        let [plain, frosted] = [false, true].map(|f| line_of(ACCENT, 1.0, ROSE, f).unwrap().from);
+        let [plain, frosted] = [false, true].map(|f| line_of(ACCENT, 1.0, [ROSE; 3], f).unwrap().run[0]);
         assert!(frosted[3] < plain[3] && frosted[1] > plain[1], "{plain:?} {frosted:?}");
-        assert_eq!(line_of(SUBTLE, 1.0, ROSE, false), line_of(SUBTLE, 1.0, ROSE, true), "it has no accent in it");
+        assert_eq!(line_of(SUBTLE, 1.0, [ROSE; 3], false), line_of(SUBTLE, 1.0, [ROSE; 3], true), "it has no accent in it");
     }
 
     /// The windows' is not drawn larger with xiq, so xiq's is not either.
     #[test]
     fn a_larger_xiq_has_no_wider_line() {
-        let line = line_of(ACCENT, 2.0, [255; 4], false).unwrap();
+        let line = line_of(ACCENT, 2.0, [[255; 4]; 3], false).unwrap();
         for percent in [80, 100, 125, 150] {
             let drawn = at_size(line, percent).width * f32::from(percent) / 100.0;
             assert!((drawn - 2.0).abs() < 0.001, "{drawn} at {percent}%");
@@ -183,9 +219,10 @@ mod tests {
     }
 
     #[test]
-    fn without_a_border_things_are_marked_in_two_colours() {
-        const ROSE: Rgba = [0xd8, 0x64, 0x7e, 0xff];
-        assert_eq!(marks_of(OFF, ROSE, false), marks_of(TWO, ROSE, false));
-        assert_eq!(marks_of(SUBTLE, ROSE, false), marks_of(TWO, ROSE, false));
+    fn without_a_border_things_are_marked_in_a_blend() {
+        for accents in [[ROSE; 3], [ROSE, BLUE, MOSS]] {
+            assert_eq!(marks_of(OFF, accents, false), marks_of(BLEND, accents, false));
+            assert_eq!(marks_of(SUBTLE, accents, false), marks_of(BLEND, accents, false));
+        }
     }
 }

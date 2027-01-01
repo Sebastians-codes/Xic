@@ -13,7 +13,7 @@ use qxtui::render::{TextStyle, width};
 use super::Pulse;
 use super::glide::between;
 use super::head::MARGIN;
-use super::ink::warmth;
+use super::ink::{self, flows, warmth};
 use super::play;
 use super::sketch::{At, Sketch, within};
 use crate::body::{LOOK, Signs};
@@ -32,8 +32,8 @@ const SECONDS: f32 = 40.0;
 /// What a row draws between its name and its values.
 enum Shows<'a> {
     Nothing,
-    /// The last seconds: how high a value stands and how hot it is, both 0 to 1.
-    Past(&'a VecDeque<f32>, fn(f32) -> f32, fn(f32) -> f32),
+    /// The last seconds: how high a value stands, 0 to 1, and its colour.
+    Past(&'a VecDeque<f32>, fn(f32) -> f32, Box<dyn Fn(f32) -> Color + 'a>),
     /// A bar for each thread of the CPU.
     Threads,
     /// So full, and as hot.
@@ -43,6 +43,12 @@ enum Shows<'a> {
 struct Row {
     name: Cow<'static, str>,
     values: [(String, Color); 2],
+}
+
+impl Row {
+    fn of(name: impl Into<Cow<'static, str>>, values: [(String, Color); 2]) -> Self {
+        Self { name: name.into(), values }
+    }
 }
 
 /// Bytes a second from ten thousand to a thousand million: each step up is ten times as much, so
@@ -71,20 +77,16 @@ fn hours(left: Duration) -> String {
     format!("{}:{:02} h", minutes / 60, minutes % 60)
 }
 
-fn rows<'a>(signs: &'a Signs, app: &Pulse, theme: &Theme) -> Vec<(Row, Shows<'a>)> {
+fn rows<'a>(signs: &'a Signs, app: &Pulse, theme: &'a Theme) -> Vec<(Row, Shows<'a>)> {
     let plain = |text: String| (text, theme.text);
     // one that is at rest steps back
-    let told = |sign: &str, by: f32| match by {
+    let told = |sign: &str, by: f32, ink: Color| match by {
         0.0 => (format!("{sign} 0"), theme.dim),
-        by => {
-            let color = theme.dim.mix(theme.text, between(by, 0.0, 2000.0));
-            (format!("{sign} {}", pace(by)), color)
-        }
+        by => (format!("{sign} {}", pace(by)), theme.dim.mix(ink, between(by, 0.0, 2000.0))),
     };
-    let share = |share: f32, warm: f32| {
-        let color = theme.text.mix(warmth(theme, warm), between(warm, 0.02, 0.12));
-        (format!("{:.0}%", share * 100.0), color)
-    };
+    let warmed = |calm: Color, warm| calm.mix(warmth(theme, warm), between(warm, 0.02, 0.12));
+    let share = |share: f32, ink: Color| (format!("{:.0}%", share * 100.0), ink);
+    let held = ink::memory(theme);
     let degrees = |of: f32| {
         let color = theme.dim.mix(warmth(theme, hot(of)), between(hot(of), 0.02, 0.12));
         (format!("{of:.0}°"), color)
@@ -95,18 +97,28 @@ fn rows<'a>(signs: &'a Signs, app: &Pulse, theme: &Theme) -> Vec<(Row, Shows<'a>
     let (cpu, memory) = (seen.cpu, seen.memory);
     let mut rows = vec![
         (
-            Row {
-                name: "processor".into(),
-                values: [share(cpu, cpu), signs.heat.map_or_else(none, |_| degrees(seen.heat))],
-            },
+            Row::of(
+                "processor",
+                [
+                    share(cpu, warmth(theme, cpu)),
+                    signs.heat.map_or_else(none, |_| degrees(seen.heat)),
+                ],
+            ),
             Shows::Threads,
         ),
         (
-            Row {
-                name: "memory".into(),
-                values: [share(memory, scarce(memory)), plain(bytes(seen.used as u64))],
-            },
-            Shows::Past(&signs.memory.trend, |used| used, scarce),
+            Row::of(
+                "memory",
+                [
+                    share(memory, warmed(held, scarce(memory))),
+                    (bytes(seen.used as u64), theme.dim.mix(held, 0.6)),
+                ],
+            ),
+            Shows::Past(
+                &signs.memory.trend,
+                |used| used,
+                Box::new(move |used| warmed(held, scarce(used))),
+            ),
         ),
     ];
     let games = &app.body.games;
@@ -120,28 +132,29 @@ fn rows<'a>(signs: &'a Signs, app: &Pulse, theme: &Theme) -> Vec<(Row, Shows<'a>
         };
         rows.insert(1, (Row { name, values }, Shows::Nothing));
     }
+    let [a, b] = flows(theme);
     let flows = [
         ("network", ["↓", "↑"], seen.network, &signs.network.trend),
         ("disk", ["r", "w"], seen.disk, &signs.disk.trend),
     ];
     rows.extend(flows.map(|(name, [into, out], now, trend)| {
-        let values = [told(into, now.into), told(out, now.out)];
-        (Row { name: name.into(), values }, Shows::Past(trend, flow, |_| 0.0))
+        let values = [told(into, now.into, a), told(out, now.out, b)];
+        (Row::of(name, values), Shows::Past(trend, flow, Box::new(move |_| a)))
     }));
     rows.extend(signs.cards.iter().zip(&seen.cards).map(|(card, &[busy, heat])| {
         let Some(doing) = card.sign.now else {
             let values = [none(), ("asleep".to_owned(), theme.dim)];
-            return (Row { name: card.maker.into(), values }, Shows::Nothing);
+            return (Row::of(card.maker, values), Shows::Nothing);
         };
         let (busy, heat) = (doing.busy.map(|_| busy), doing.heat.map(|_| heat));
         let awake = || ("awake".to_owned(), theme.dim);
-        let values =
-            [busy.map_or_else(awake, |busy| share(busy, busy)), heat.map_or_else(none, degrees)];
-        let past = Shows::Past(&card.sign.trend, |busy| busy, |busy| busy);
-        (
-            Row { name: card.maker.into(), values },
-            if busy.is_some() { past } else { Shows::Nothing },
-        )
+        let values = [
+            busy.map_or_else(awake, |busy| share(busy, warmed(theme.text, busy))),
+            heat.map_or_else(none, degrees),
+        ];
+        let hot = Box::new(move |busy| warmth(theme, busy));
+        let past = Shows::Past(&card.sign.trend, |busy| busy, hot);
+        (Row::of(card.maker, values), if busy.is_some() { past } else { Shows::Nothing })
     }));
     rows.extend(signs.battery.map(|battery| {
         let full = f32::from(battery.full) / 100.0;
@@ -150,8 +163,8 @@ fn rows<'a>(signs: &'a Signs, app: &Pulse, theme: &Theme) -> Vec<(Row, Shows<'a>
             (Some(left), Charge::Filling) => format!("full {}", hours(left)),
             _ => String::new(),
         };
-        let values = [share(full, low(battery)), (left, theme.dim)];
-        (Row { name: "battery".into(), values }, Shows::Full(full, low(battery)))
+        let values = [share(full, warmed(theme.text, low(battery))), (left, theme.dim)];
+        (Row::of("battery", values), Shows::Full(full, low(battery)))
     }));
     rows
 }
@@ -170,8 +183,10 @@ pub fn paint(
     let ink = |fg| TextStyle { fg, bg: theme.panel_bg, bold: false };
     for (y, (row, shows)) in (0..high).zip(rows(&app.body.signs, app, theme)) {
         canvas.text(left, y, &row.name, ink(theme.dim));
-        for ((text, color), end) in row.values.iter().zip([end - VALUE - 1, end]) {
-            canvas.text(end - width::of_text(text), y, text, ink(*color));
+        for (nth, end) in [end - VALUE - 1, end].into_iter().enumerate() {
+            let (text, color) = &row.values[nth];
+            let x = end - width::of_text(text);
+            canvas.text(x, y, text, ink(*color));
         }
         if wide < WIDE {
             continue;
@@ -181,8 +196,8 @@ pub fn paint(
         let down = [top + 0.5, top + units.row - 0.7];
         match shows {
             Shows::Nothing => {}
-            Shows::Past(trend, height, heat) => {
-                let look = |value| (height(value), warmth(theme, heat(value)));
+            Shows::Past(trend, height, color) => {
+                let look = |value| (height(value), color(value));
                 trace(sketch, trend, app.since_look(), [across, down], look);
             }
             Shows::Threads => bars(sketch, threads, [across, down], theme),

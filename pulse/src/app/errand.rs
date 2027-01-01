@@ -18,13 +18,13 @@ use crate::body::LOOK;
 use crate::day::Day;
 use crate::drain::{Drain, Spent};
 use crate::end::Target;
-use crate::home;
 use crate::links::Links;
 use crate::live::{self, Live};
 use crate::read::vitals::{self, Cell};
 use crate::record::Shared;
 use crate::session::{Book, Session};
-use crate::{slow, xic};
+use crate::slow;
+use desk::{home, xic};
 
 /// How often what a page shows is looked at again, and a program that is looked at: that is live.
 const AGAIN: Duration = Duration::from_secs(1);

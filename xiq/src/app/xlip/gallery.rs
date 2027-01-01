@@ -280,7 +280,7 @@ fn line(page: &mut Page, p: &Panel, i: usize, r: Rect, cut: (u32, u32), full: u3
         }
         let mut left = still.right() + 12;
         if clip.starred {
-            page.items.push(Item::Icon { rect: Rect::new(left, r.y + (r.h - 14) / 2, 14, 14), icon: Icon::Star, color: ink });
+            page.items.push(Item::Icon { rect: Rect::new(left, r.y + (r.h - 14) / 2, 14, 14), icon: Icon::Star, color: if chosen || !N::accents::several() { ink } else { N::mark() } });
             left += 22;
         }
         page.text(Rect::new(left, r.y, x.saturating_sub(left + 10), r.h), &name, ink, 13.0, HAlign::Left);

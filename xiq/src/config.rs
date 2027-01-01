@@ -158,8 +158,8 @@ pub const SCROLL_STEP: f64 = 10.0;
 
 // ------------------------------------------------------------- launcher --
 
-/// Highlight for the characters a launcher query matched (Theme.builtin).
-pub const ACCENT: Rgba = [0xb4, 0xd4, 0xcf, 0xFF];
+/// The characters a launcher query matched, where the accent is like the text.
+pub const FOUND: Rgba = [0xb4, 0xd4, 0xcf, 0xFF];
 /// Web search row: the query is appended URL-encoded.
 pub const SEARCH_URL: &str = "https://kagi.com/search?q=";
 /// Run under niri before launching an app: shrinks a lone full-width window
@@ -381,10 +381,11 @@ pub fn set_secondary_manual(on: bool) {
     SECONDARY_MANUAL.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Draw with these primary / secondary colours until cleared (`None`).
-/// (A hand-picked secondary stays.)
-pub fn set_wall_colours(c: Option<(Rgba, Rgba)>) {
-    let (a, s) = c.map_or((0, 0), |(a, s)| (u32::from_be_bytes(a).max(1), u32::from_be_bytes(s).max(1)));
+/// Draw with these colours until cleared (`None`). (A hand-picked secondary
+/// stays.)
+pub fn set_wall_colours(c: Option<accents::Colours>) {
+    let (a, s) = c.map_or((0, 0), |c| (u32::from_be_bytes(c.accent).max(1), u32::from_be_bytes(c.track).max(1)));
+    accents::put_others(c.map(|c| c.others));
     let s = if secondary_manual() { 0 } else { s };
     ACCENT_OVR.store(a, std::sync::atomic::Ordering::Relaxed);
     SECONDARY_OVR.store(s, std::sync::atomic::Ordering::Relaxed);
@@ -603,7 +604,10 @@ impl Role {
 /// near-white on dark ones (never the theme's text colour, which may be
 /// dark too).
 pub fn on_accent() -> Rgba {
-    let [r, g, b, _] = accent();
+    on_fill(accent())
+}
+
+fn on_fill([r, g, b, _]: Rgba) -> Rgba {
     let lum = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
     if lum > 140.0 { ON_FG } else { [0xf2, 0xf2, 0xf2, 0xFF] }
 }
@@ -677,6 +681,8 @@ pub fn set_bar_look(l: u8) {
     BAR_LOOK.store(l.min(3), std::sync::atomic::Ordering::Relaxed);
 }
 
+pub mod accents;
+pub use accents::{level, mark, on_level, on_mark};
 pub mod border;
 
 /// Drop shadows under xiq's own surfaces.

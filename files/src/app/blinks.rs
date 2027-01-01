@@ -505,3 +505,30 @@ fn what_is_dragged_goes_pale_and_a_folder_opens_without_a_blink() {
         assert_eq!(film.missing, 0, "keeps: {keeps}");
     }
 }
+
+#[test]
+fn folders_go_along_with_the_desktop_s_accent_and_never_lack_their_pictures() {
+    let mut film = Film::new("blinks-accent", true);
+    film.app.set_side(&mut film.ui, false);
+    let view = settings::OPTIONS.iter().position(|option| option.name == "view").unwrap();
+    film.app.update(&mut film.ui, Msg::Set(view, "grid".to_owned()));
+    film.made(4, &["a photos"]);
+    film.watch("the last step of the photos up", |_| true);
+    (film.missing, film.signs) = (0, HashSet::new());
+
+    let color = Color::rgb(90, 200, 120);
+    let fade = Duration::from_millis(200);
+    let accent = desk::accent::Accent { color, others: None, fade };
+    film.app.update(&mut film.ui, Msg::Desk(desk::News::Accent(accent)));
+    let tones = Tones::of(color, film.ui.theme(), 0.0);
+    film.watch("the folders in the accent", |film| {
+        let own = &film.app.peeks.held[&film.home.join("a photos")].made;
+        let plain = &film.app.peeks.plain;
+        own.as_ref().is_some_and(|(look, _)| look.tones == tones)
+            && plain.iter().all(|(look, picture)| look.tones == tones && picture.is_some())
+    });
+    assert_eq!(film.ui.theme().accent, color);
+    assert_eq!(film.missing, 0);
+    // on the way there as well, and only so often: each step is a picture of each
+    assert!((8..=60).contains(&film.signs.len()), "{} signs", film.signs.len());
+}

@@ -97,12 +97,13 @@ fn graphs(b: &mut B, ctx: &Ctx, mut y: u32) {
     let (x, w) = (b.x, b.w);
     let s = ctx.series;
     let scale = s.rx.max().max(s.tx.max()).max(64e3); // never zoom into noise
-    for (label, hist) in [("down", &s.rx), ("up", &s.tx)] {
+    let [into, out] = N::accents::into_and_out();
+    for (label, hist, color) in [("down", &s.rx, into), ("up", &s.tx, out)] {
         b.label(x, y, LABEL_H, label);
         b.text(Rect::new(x + w - 90, y, 90, LABEL_H), &rate(hist.last()), N::fg(), 12.0, Family::Mono, 0.0, HAlign::Right);
         y += LABEL_H + 4;
         b.rect(Rect::new(x, y + GRAPH_H - 1, w, 1), N::track(), 0.0);
-        b.graph(Rect::new(x, y, w, GRAPH_H), hist.scaled(scale), ctx.live.scroll);
+        b.graph(Rect::new(x, y, w, GRAPH_H), hist.scaled(scale), ctx.live.scroll, color);
         y += GRAPH_H + 12;
     }
 }
@@ -143,8 +144,17 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
             }
             y += ROW_H + 6;
             let s = ctx.series;
-            b.text(Rect::new(x, y, w / 2, ROW_H), &format!("\u{2193} {}", rate(s.rx.last())), N::fg(), 12.0, Family::Mono, 0.0, HAlign::Left);
-            b.text(Rect::new(x + w / 2, y, w / 2, ROW_H), &format!("\u{2191} {}", rate(s.tx.last())), N::dim(), 12.0, Family::Mono, 0.0, HAlign::Right);
+            // Each arrow in the colour its graph has in the other design.
+            let several = N::accents::several();
+            let [into, out] = if several { N::accents::into_and_out().map(N::quiet_ink) } else { [N::fg(), N::dim()] };
+            let [down, up] = [rate(s.rx.last()), rate(s.tx.last())];
+            let wide = |b: &B, text: &str| b.fonts.measure(Family::Mono, text, 12.0, 0.0);
+            let arrow = wide(&b, "\u{2193} ");
+            b.text(Rect::new(x, y, arrow, ROW_H), "\u{2193}", into, 12.0, Family::Mono, 0.0, HAlign::Left);
+            b.text(Rect::new(x + arrow, y, w / 2 - arrow, ROW_H), &down, N::fg(), 12.0, Family::Mono, 0.0, HAlign::Left);
+            let long = wide(&b, &up);
+            b.text(Rect::new(x + w / 2, y, w / 2, ROW_H), &up, N::dim(), 12.0, Family::Mono, 0.0, HAlign::Right);
+            b.text(Rect::new((x + w).saturating_sub(long + arrow), y, arrow, ROW_H), "\u{2191}", out, 12.0, Family::Mono, 0.0, HAlign::Left);
         }
         2 => {
             b.label(x, y, ROW_H, "wifi");

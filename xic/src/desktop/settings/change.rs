@@ -3,7 +3,7 @@
 use layout::Tune;
 
 use crate::desktop::fades::Ring;
-use crate::desktop::monitors::screens::{Homes, Put};
+use crate::desktop::monitors::screens::{Accents, Homes, Put};
 use crate::desktop::opens::Own;
 use crate::input::binds::Binds;
 use crate::input::layouts::{Caps, Layouts};
@@ -38,6 +38,8 @@ pub enum Change {
     ClientRing(Option<u32>),
     /// The focus ring's colours on the monitors that have their own.
     Rings(Vec<Ring>),
+    /// The accents of each monitor, for programs to take.
+    Accents(Vec<Accents>),
     CornerRadius(i32),
     LayerCornerRadius(i32),
     ActiveOpacity(f32),

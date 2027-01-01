@@ -190,8 +190,16 @@ impl Strip {
         // half blocks are the same for letters of any size
         let is_told = cell.w > 0 && cell.h > 0 && colors == Colors::Full;
         let cell = if is_told { cell } else { Size::new(8, 16) };
-        let set = Set { cell, colors, tones: Tones::of(cx.ui.theme()) };
-        if self.set != Some(set) {
+        let tones = Tones::of(cx.ui.theme());
+        let set = Set { cell, colors, tones };
+        let alike = |last: Set| {
+            let Tones { accent, level, on_accent, .. } = tones;
+            Set { tones: Tones { accent, level, on_accent, ..last.tones }, ..last } == set
+        };
+        if self.set != Some(set) && self.set.is_some_and(alike) {
+            // the pictures have nothing of the accent: only the line under one does
+            (self.set, self.drawn) = (Some(set), false);
+        } else if self.set != Some(set) {
             self.stop();
             if let Some(last) = self.set {
                 let size = Measure::of(last.cell, last.colors).large;

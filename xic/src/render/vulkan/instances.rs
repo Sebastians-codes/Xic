@@ -258,15 +258,19 @@ fn solid(element: &Element, seen: Rect, emit: &mut impl FnMut(Instance)) {
 /// What the shader needs beyond a colour and corners.
 fn painted(mut instance: Instance, element: &Element) -> Instance {
     match element.content {
-        Content::Gradient { end, angle, .. } => {
-            let [_, r, g, b] = end.to_be_bytes();
+        Content::Gradient {
+            middle, end, angle, ..
+        } => {
+            let packed = |colour: u32| {
+                let [_, r, g, b] = colour.to_be_bytes();
+                u32::from_le_bytes([r, g, b, 255])
+            };
             let (cos, sin) = round::direction(angle);
             // As `packSnorm2x16` has them.
             let part = |v: f32| u32::from((v * 32767.0).round() as i16 as u16);
-            instance.source = [
-                u32::from_le_bytes([r, g, b, 255]),
-                part(cos) | part(sin) << 16,
-            ];
+            instance.source = [packed(end), part(cos) | part(sin) << 16];
+            // Nothing at all is none.
+            instance.step = [middle.map_or(0, packed), 0];
             instance.mode = GRADIENT;
         }
         Content::Shadow { blur, offset } => {

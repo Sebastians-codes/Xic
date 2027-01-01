@@ -320,8 +320,8 @@ pub(super) fn picture(c: &Carousel, i: usize, at: [P; 4], radius: f32, round: bo
 pub(super) fn in_use(at: [P; 4], there: f32, within: Within, items: &mut Vec<Item>) {
     let (x, y) = (at[1].0 + (at[3].0 - at[1].0) * 0.07 - 6.0, at[1].1 + (at[3].1 - at[1].1) * 0.1 - 6.0);
     let there = there * within.seen(x + 6.0, y + 6.0);
-    items.push(Item::Pill { x, y, w: 12.0, h: 12.0, color: faded(N::on_accent(), there) });
-    items.push(Item::Pill { x: x + 2.0, y: y + 2.0, w: 8.0, h: 8.0, color: faded(N::accent(), there) });
+    items.push(Item::Pill { x, y, w: 12.0, h: 12.0, color: faded(N::on_mark(), there) });
+    items.push(Item::Pill { x: x + 2.0, y: y + 2.0, w: 8.0, h: 8.0, color: faded(N::mark(), there) });
 }
 
 /// The ring that runs off a card once it was taken.

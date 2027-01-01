@@ -516,6 +516,7 @@ fn a_file_is_named_as_other_programs_read_it() {
 #[ignore]
 fn xlip_preview() {
     let (Ok(to), Ok(dir)) = (std::env::var("XIQ_PREVIEW"), std::env::var("XIQ_CLIPS")) else { return };
+    crate::config::accents::of_preview();
     let set = |name: &str| std::env::var(name).ok();
     let number = |name: &str| set(name).and_then(|v| v.parse::<usize>().ok());
     let fonts = fonts();

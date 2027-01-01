@@ -2,10 +2,12 @@
 
 use std::path::PathBuf;
 
+use desk::shade;
 use qxtui::Color;
 use qxtui::Rect;
 use qxtui::core::MenuItem;
 use qxtui::core::canvas::{Canvas, Part, PartState, Sign};
+use qxtui::core::theme::Theme;
 use qxtui::core::{Cx, Drag, DragData, DropEffect, Flags, View, Widget};
 use qxtui::render::{Style, width};
 use qxtui::terminal::{MouseEvent, MouseKind, PointerShape};
@@ -31,6 +33,12 @@ pub enum Role {
     Connect,
 }
 
+/// The colour of a place's sign in the theme there is when it is painted.
+pub type Tint = fn(&Theme) -> Color;
+
+/// That of most of them.
+pub const QUIET: Tint = |theme| theme.dim;
+
 #[derive(Clone)]
 pub enum Item {
     Head(&'static str),
@@ -40,7 +48,7 @@ pub enum Item {
         sign: Sign,
         /// Shown where the cell is too small for the sign.
         letter: &'static str,
-        tint: Color,
+        tint: Tint,
         /// How full the drive is, of 100, and the bytes that are free.
         full: Option<(u8, u64)>,
         role: Role,
@@ -177,7 +185,7 @@ impl Widget<Files> for Sidebar {
                     let tint = match () {
                         () if current => fg,
                         () if away => theme.faint,
-                        () => *tint,
+                        () => tint(theme),
                     };
                     let mark = Part::Mark { sign: *sign, ink: tint, ground: bg };
                     canvas.part(mark, Rect::new(2, y, 2, 1), PartState::default());
@@ -203,7 +211,7 @@ impl Widget<Files> for Sidebar {
                         if full < 100 {
                             filled = filled.min((columns - 1).max(0) * 16);
                         }
-                        let fill = if full >= 90 { theme.danger } else { theme.accent };
+                        let fill = if full >= 90 { theme.danger } else { shade::level(theme) };
                         let meter = Part::Meter {
                             ground: theme.panel_bg,
                             empty: theme.faint,
@@ -419,7 +427,6 @@ impl Widget<Files> for Sidebar {
 impl Files {
     /// Makes the sidebar of what is known now.
     pub(super) fn arrange_places(&mut self) {
-        let theme = qxtui::core::theme::Theme::default();
         let mut items = self.own.clone();
         let mut section = |title, found: Vec<Item>| {
             if !found.is_empty() {
@@ -428,7 +435,7 @@ impl Files {
             }
         };
         let place = |name, path, (sign, letter): (Sign, &'static str), role| {
-            let (tint, full) = (theme.dim, None);
+            let (tint, full) = (QUIET, None);
             Item::Place { name, path, sign, letter, tint, full, role }
         };
         let marks = self.marks.iter().filter_map(|mark| {
@@ -468,7 +475,7 @@ fn device((volume, usage): &(Volume, Option<Usage>)) -> Option<Item> {
         DriveKind::Optical => (Sign::Drive, "↑"),
     };
     let path = mounted.unwrap_or(&volume.device).to_path_buf();
-    let tint = qxtui::core::theme::Theme::default().dim;
+    let tint = QUIET;
     let role = Role::Drive(Box::new(volume.clone()));
     Some(Item::Place { name, path, sign, letter, tint, full, role })
 }
@@ -524,7 +531,7 @@ mod tests {
             path: PathBuf::new(),
             sign: Sign::Folder,
             letter: "",
-            tint: Color::DEFAULT,
+            tint: QUIET,
             full: None,
             role,
         };

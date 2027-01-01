@@ -342,7 +342,7 @@ impl<'a> Ctx<'a> {
         let mid = y + ROW_I / 2;
         self.beside(x, mid - 7, 14);
         let fill = (w as f32 * part.clamp(0.0, 1.0)).round() as u32;
-        let ink = if on { N::accent() } else { N::dim() };
+        let ink = if on { N::level() } else { N::dim() };
         let knob = if self.hover == Some(t) { 16 } else { 14 };
         let bars = [(x, 6, w, N::track()), (x, 6, fill.max(1), ink), ((x + fill).saturating_sub(knob / 2).clamp(x, x + w - knob), knob, knob, ink)];
         for (x, h, w, bg) in bars {

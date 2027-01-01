@@ -27,13 +27,15 @@ mod travel;
 mod vitals;
 mod vivid;
 
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
+use desk::home::Home;
+use desk::{News, Title, Wearer, xic};
 use qxtui::Color;
-use qxtui::anim::{AnimId, Easing, Repeat, Transition};
+use qxtui::anim::{Repeat, Transition};
 use qxtui::core::canvas::Canvas;
 use qxtui::core::theme::Theme;
 use qxtui::core::{App, Cx, Flags, Id, OverlaySettings, Styled, Toast, Ui, View, Widget, WidgetId};
@@ -42,18 +44,15 @@ use qxtui::render::key_hints::KeyHintStyle;
 use qxtui::terminal::{Key, KeyEvent, MouseEvent, PosixTerminal};
 use qxtui::widgets::Container;
 
-use crate::accent::{self, Accent, Eye};
 use crate::body::{Body, LOOK, Load};
 use crate::clock::Zone;
 use crate::diagnosis::{Finding, Watch};
 use crate::end::{How, Target, end};
 use crate::heart::{Beat, Heart};
-use crate::home::Home;
 use crate::read::{Glance, Reader, Sample};
 use crate::record::{self, Reading, Recorder, Shared};
 use crate::session::Book;
 use crate::tell::{self, Said};
-use crate::xic;
 
 use errand::{Errand, Runner, Told};
 use field::{FieldEvent, FieldView};
@@ -118,10 +117,8 @@ pub enum Msg {
     Strip(StripEvent),
     /// The record was read for the first time.
     Read,
-    /// The accent is to become this one.
-    Accent(Accent),
-    /// It is this one now, on its way there.
-    Shade(Color),
+    /// What the desktop marks things with.
+    Desk(News),
     End(Vec<Target>, Arc<str>, How),
     Hold(Arc<str>, Vec<Target>, Option<u32>),
     /// What is asked about a program is answered with this one of the answers.
@@ -185,8 +182,7 @@ pub struct Pulse {
     process: Option<i32>,
     /// The letters go into what is looked for, and are no commands.
     typing: bool,
-    /// The change of the accent that is under way.
-    fading: Option<AnimId>,
+    wearer: Wearer,
     ender: Ender,
     courier: Courier,
     listener: Listener,
@@ -332,27 +328,7 @@ impl App for Pulse {
                 }
             }
             Msg::List(ListEvent::Sort(order)) => self.body.set_order(order),
-            Msg::Accent(Accent { color, fade }) => {
-                if let Some(earlier) = self.fading.take() {
-                    ui.cancel(earlier);
-                }
-                if fade.is_zero() {
-                    return self.update(ui, Msg::Shade(color));
-                }
-                // from what is seen now, which may be on its way to another one
-                let from = ui.theme().accent;
-                let slowly = Transition {
-                    duration: fade,
-                    easing: Easing::InOutQuad,
-                    ..Transition::default()
-                };
-                let shade = move |part| Msg::Shade(from.mix(color, part));
-                self.fading = Some(ui.animate(0.0, 1.0, slowly, shade));
-            }
-            Msg::Shade(accent) => {
-                let theme = Theme { accent, ..ui.theme().clone() };
-                ui.set_theme(theme);
-            }
+            Msg::Desk(news) => self.wearer.take(ui, news, Msg::Desk),
             Msg::End(targets, name, how) => self.signal(&targets, &name, how),
             Msg::Hold(name, targets, limit) => {
                 (self.courier)(Errand::Hold { name, targets, limit });
@@ -537,7 +513,7 @@ pub fn build(ui: &mut Ui<Pulse>, ender: Ender, courier: Courier) -> Pulse {
         chosen: None,
         process: None,
         typing: false,
-        fading: None,
+        wearer: Wearer::default(),
         ender,
         courier,
         listener: Box::new(|_| {}),
@@ -603,10 +579,10 @@ impl Keeper {
 /// Runs it on this terminal, and this machine. Without an `accent` it takes the desktop's, if
 /// that has one to tell.
 pub fn run(accent: Option<Color>) -> io::Result<()> {
+    // the heart in xiq's bar goes to the window of this name
+    let title = Title::new("pulse")?;
     let mut ui = Ui::new(80, 24);
-    let terminal = PosixTerminal::new()?;
-    say(NAMED)?;
-    ui.connect(terminal)?;
+    ui.connect(PosixTerminal::new()?)?;
     let variable = |name: &str| std::env::var(name).ok();
     let (courier, errands) = mpsc::channel::<Errand>();
     let mut app = build(
@@ -617,7 +593,7 @@ pub fn run(accent: Option<Color>) -> io::Result<()> {
         }),
     );
     app.zone = Zone::here();
-    let home = Home::of(Path::new("/proc"), std::process::id(), variable);
+    let home = Home::of(Path::new("/proc"), std::process::id(), title.name(), variable);
     app.line.clone_from(&home.line);
     let folder = record::folder(variable);
     let sender = ui.sender();
@@ -646,16 +622,9 @@ pub fn run(accent: Option<Color>) -> io::Result<()> {
         })?;
     }
     let sender = ui.sender();
-    if let Some(accent) = accent {
-        sender.post(Msg::Shade(accent));
-    } else if let Some(socket) = xic::socket(variable) {
-        let sender = ui.sender();
-        std::thread::Builder::new().name("pulse-accent".into()).spawn(move || {
-            accent::follow(&socket, Eye::new(home), |accent| {
-                sender.post(Msg::Accent(accent));
-                true
-            });
-        })?;
+    match accent {
+        Some(accent) => sender.post(Msg::Desk(News::Shade((accent, None)))),
+        None => desk::follow(&ui, &title, Msg::Desk)?,
     }
     let record = app.record.clone();
     std::thread::Builder::new().name("pulse-read".into()).spawn(move || {
@@ -686,17 +655,5 @@ pub fn run(accent: Option<Color>) -> io::Result<()> {
         }
     })?;
     ui.run(&mut app);
-    drop(ui);
-    say(UNNAMED)
-}
-
-/// The window is called `pulse` while it is open, as the heart in xiq's bar goes to the window
-/// of that name; then it has its own name again, where the terminal keeps one.
-const NAMED: &str = "\x1b[22;2t\x1b]2;pulse\x1b\\";
-const UNNAMED: &str = "\x1b[23;2t";
-
-fn say(words: &str) -> io::Result<()> {
-    let mut out = io::stdout();
-    out.write_all(words.as_bytes())?;
-    out.flush()
+    Ok(())
 }

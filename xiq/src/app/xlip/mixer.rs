@@ -114,7 +114,7 @@ pub fn lanes(page: &mut Page, p: &Panel, of: &Source, shape: &Shape, (top, step)
         let bars = waves.as_ref().and_then(|w| w.get(k)).map_or(&[][..], |w| w.as_slice());
         let span = shape.span(of);
         let wide = bar(span, of.length);
-        let color = if voice.on { N::accent() } else { N::dot() };
+        let color = if voice.on { N::level() } else { N::dot() };
         let first = (span.0 / wide).floor();
         let each = (first as u64..(span.1 / wide - 1e-6).ceil() as u64).filter(|_| !bars.is_empty()).map(|n| {
             let from = n as f64 * wide;
@@ -193,7 +193,7 @@ fn head(page: &mut Page, name: &str, voice: &Voice, k: u8, r: Rect) {
     let track = Rect::new(named.right() + 6, r.y, SLIDER, r.h);
     let (x, mid) = (track.x as f32, r.y as f32 + r.h as f32 / 2.0);
     let far = voice.volume as f32 / LOUDEST as f32 * track.w as f32;
-    let (fill, knob) = if voice.on { (N::accent(), N::fg()) } else { (N::dot(), N::dim()) };
+    let (fill, knob) = if voice.on { (N::level(), N::fg()) } else { (N::dot(), N::dim()) };
     page.items.push(Item::Pill { x, y: mid - 2.0, w: track.w as f32, h: 4.0, color: N::track() });
     // As it was recorded.
     page.panel(Rect::new(track.x + track.w / 2, r.y + r.h / 2 - 4, 1, 8), N::dot(), 0.0);

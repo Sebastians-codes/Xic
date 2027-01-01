@@ -222,14 +222,14 @@ pub fn items(
     if fill_w > 0 {
         out.push(Item::Panel {
             rect: Rect::new(l.seek.x, l.seek.y, fill_w, l.seek.h),
-            style: Style::default().bg(N::accent()).radius(3.0),
+            style: Style::default().bg(N::level()).radius(3.0),
             tag: None,
         });
     }
     let kx = (l.seek.x + fill_w).saturating_sub(5).max(l.seek.x.saturating_sub(5));
     out.push(Item::Panel {
         rect: Rect::new(kx, l.seek.y.saturating_sub(2), 10, 10),
-        style: Style::default().bg(N::accent()).radius(5.0),
+        style: Style::default().bg(N::level()).radius(5.0),
         tag: None,
     });
 

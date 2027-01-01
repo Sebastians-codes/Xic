@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::*;
+use crate::config::accents::Colours;
 use crate::services::arrival::{Arrival, Field};
 use crate::services::wallpaper::{list, Done, Job};
 use crate::ui::anim::Tween;
@@ -151,12 +152,12 @@ pub struct WallOut {
     next_colours: Option<crate::services::wallpaper::Palette>,
     /// The wallpaper `colours` belong to (whose accent pick applies).
     colours_of: Option<PathBuf>,
-    /// What this monitor draws with now (primary, secondary), easing from
+    /// What this monitor draws with now, easing from
     /// `col_from` to `col_to` — with the wallpaper's fade, or quicker for a
     /// colour you picked.
-    pub col_shown: Option<([u8; 4], [u8; 4])>,
-    col_from: Option<([u8; 4], [u8; 4])>,
-    col_to: Option<([u8; 4], [u8; 4])>,
+    pub col_shown: Option<Colours>,
+    col_from: Option<Colours>,
+    col_to: Option<Colours>,
     col_t: Option<Tween>,
 }
 
@@ -439,17 +440,14 @@ impl AppState {
 
     /// The colours monitor `i` draws with: its wallpaper's (secondary at
     /// the theme's own alpha), when matching is on.
-    pub(super) fn wall_colours(&self, i: usize) -> Option<([u8; 4], [u8; 4])> {
+    pub(super) fn wall_colours(&self, i: usize) -> Option<Colours> {
         if !self.wall.match_colours {
             return None;
         }
         let o = &self.outs.get(i)?.wall;
         let pal = o.colours.as_ref()?;
         let picked = o.colours_of.as_ref().and_then(|p| self.wall.accent_picks.get(&p.to_string_lossy().to_string())).copied();
-        let bg = N::bg();
-        let (p, s) = pal.taken(picked, [bg[0], bg[1], bg[2]])?;
-        let a = N::theme_track()[3];
-        Some(([p[0], p[1], p[2], 255], [s[0], s[1], s[2], a]))
+        pal.taken(picked, N::bg(), N::theme_track())
     }
 
     /// Per frame: ease each monitor's colours towards what they should be
@@ -474,8 +472,7 @@ impl AppState {
             // (xic turns the windows' along the same curve.)
             let k = t.value().clamp(0.0, 1.0);
             let (Some(a), Some(b)) = (o.col_from, o.col_to) else { continue };
-            let mix = |x: [u8; 4], y: [u8; 4]| std::array::from_fn(|j| (x[j] as f32 + (y[j] as f32 - x[j] as f32) * k).round() as u8);
-            let shown = (mix(a.0, b.0), mix(a.1, b.1));
+            let shown = a.towards(b, k);
             if o.col_shown != Some(shown) {
                 o.col_shown = Some(shown);
                 self.outs[i].dirty_all();
@@ -504,9 +501,9 @@ impl AppState {
     }
 
     /// What monitor `i` is to be drawn in: its wallpaper's or the theme's.
-    fn colours_of(&self, i: usize) -> ([u8; 4], [u8; 4]) {
+    fn colours_of(&self, i: usize) -> Colours {
         // (No override outside drawing. Frosted only as it is drawn.)
-        self.wall_colours(i).unwrap_or((N::accent_solid(), N::track()))
+        self.wall_colours(i).unwrap_or_else(Colours::of_theme)
     }
 
     /// Monitor `i`'s wallpaper accent candidates as they'd look (on the

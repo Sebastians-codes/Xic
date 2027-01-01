@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::flows::{Flows, Moved};
 use crate::game::{Asker, Game};
 use crate::slow;
-use crate::xic;
+use desk::xic;
 use vitals::{Teller, Vitals};
 
 /// Time since the start in the kernel's ticks, of one thread of the CPU or all of them.
