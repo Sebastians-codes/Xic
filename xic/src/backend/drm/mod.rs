@@ -21,6 +21,7 @@ pub mod lit;
 pub mod looks;
 pub mod output;
 pub mod plan;
+pub mod probe;
 pub mod scanout;
 pub mod screen;
 pub mod screens;

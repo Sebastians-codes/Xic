@@ -131,6 +131,21 @@ impl Drm {
         screen.remove(&mut self.gpu, &self.card)
     }
 
+    /// Keeps the screens of the displays held among what is planned, unless
+    /// another needs what one of them has.
+    fn hold(&self, plans: &mut Vec<Plan>) {
+        for connector in self.owed.held() {
+            let screen = self
+                .screens
+                .iter()
+                .find(|s| s.plan.pipe.connector == connector);
+            let free = |crtc| plans.iter().all(|p| p.pipe.crtc != crtc);
+            if let Some(screen) = screen.filter(|s| free(s.plan.pipe.crtc)) {
+                plans.push(screen.plan.clone());
+            }
+        }
+    }
+
     /// Looks again at what is connected, for `why`. While the display is
     /// another's, nothing: coming back looks again.
     pub fn look(&mut self, why: Why) -> io::Result<Vec<Hotplug>> {
@@ -140,16 +155,25 @@ impl Drm {
         }
         let kept: Vec<choose::Feed> = self.screens.iter().map(|s| s.plan.feed).collect();
         let named = self.named.as_deref();
-        let (started, probe) = (self.clock.now(), why.probes());
-        let (all, plans) = plan::plans(&self.card, named, &kept, &self.wanted, probe)?;
-        let took = self.clock.now().saturating_sub(started).as_millis();
-        if why == Why::Message {
+        let (all, plans) = plan::plans(&self.card, named, &kept, &self.wanted, false)?;
+        if matches!(why, Why::Message | Why::Later) {
             self.try_given_up(&plans)?;
         }
-        let plans = self.without_given_up(plans);
+        let there: Vec<u32> = plans.iter().map(|p| p.pipe.connector).collect();
+        let shown: Vec<u32> = self.screens.iter().map(|s| s.plan.pipe.connector).collect();
+        let mut plans = self.without_given_up(plans);
         let said = looks::said(&all, &self.given_up);
-        let how = if probe { "probed" } else { "read" };
-        crate::log!(Level::Info, "displays {why:?}, {how} in {took} ms: {said}");
+        let level = if said != self.said {
+            Level::Info
+        } else {
+            Level::Debug
+        };
+        crate::log!(level, "displays {why:?}: {said}");
+        self.said = said;
+        let refused = there.iter().any(|&c| self.given_up.may_try(c));
+        self.owed
+            .looked(why, self.clock.now(), &shown, &there, refused);
+        self.hold(&mut plans);
         self.change_to(plans)
     }
 

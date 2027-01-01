@@ -11,8 +11,9 @@ use layout::{MonitorId, Size};
 
 use super::card::Card;
 use super::choose;
-use super::looks::GivenUp;
+use super::looks::{GivenUp, Owed};
 use super::plan::{Plan, Wanted};
+use super::probe::Probe;
 use super::screen::{Gpu, Screen, failed};
 use super::vt::{self, Switch, Terminal};
 use crate::backend::Event;
@@ -31,6 +32,7 @@ use crate::surface::dmabuf::Offered;
 mod capture;
 mod flipped;
 mod leaving;
+mod looking;
 mod plugged;
 mod pointer;
 mod power;
@@ -83,6 +85,11 @@ pub struct Drm {
     retry: Option<Duration>,
     /// The connectors whose displays take no commit, left alone for now.
     given_up: GivenUp,
+    /// The looks at the connectors still to be made.
+    owed: Owed,
+    probe: Probe,
+    /// What was last said of the connectors.
+    said: String,
     /// One was just given up: the screens are to be made anew without it.
     replug: bool,
     /// What happened to which monitor, until taken.
@@ -139,6 +146,9 @@ impl Drm {
             blocked: false,
             retry: None,
             given_up: GivenUp::default(),
+            owed: Owed::default(),
+            probe: Probe::new()?,
+            said: String::new(),
             replug: false,
             heard: Vec::new(),
             returned: Vec::new(),
@@ -219,13 +229,17 @@ impl Drm {
         screen.composed.take()
     }
 
-    /// When a refused commit, a cursor's own or one of colours is due; at once
-    /// while a display is to be let go.
+    /// When a refused commit, a cursor's own, one of colours or a look at
+    /// the connectors is due; at once while a display is to be let go.
     pub fn due(&self) -> Option<Duration> {
         let now = self.replug.then_some(Duration::ZERO);
         let cursors = self.screens.iter().filter_map(Screen::small_due);
         let colours = self.screens.iter().filter_map(Screen::tint_due);
-        now.or_else(|| self.retry.into_iter().chain(cursors).chain(colours).min())
+        let own = self
+            .retry
+            .into_iter()
+            .chain(self.owed.due(self.probe.running()));
+        now.or_else(|| own.chain(cursors).chain(colours).min())
     }
 
     /// Moves the loans of clients' buffers that are over into `into`.

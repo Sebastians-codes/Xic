@@ -11,7 +11,6 @@ use std::time::Duration;
 use super::devices::Devices;
 use super::sources::Source;
 use super::{EventLoop, Input};
-use crate::backend::drm::looks::Why;
 use crate::backend::session::{News, Session};
 use crate::backend::udev::{self, Monitor};
 use crate::backend::{Event, shm};
@@ -197,9 +196,7 @@ impl EventLoop {
         }
         let hardware = self.hardware.as_mut();
         if hardware.is_some_and(|h| std::mem::take(&mut h.displays)) {
-            self.rest.disturb();
-            self.rest.closed();
-            self.displays_changed(Why::Message);
+            self.displays_unsure();
         }
     }
 

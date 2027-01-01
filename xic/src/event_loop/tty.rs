@@ -28,6 +28,7 @@ pub(super) const DISPLAY: Source = Source {
     watch: |event_loop| {
         if let Backend::Tty(drm) = &event_loop.backend {
             event_loop.polled.watch(drm.card(), false);
+            event_loop.polled.watch(drm.probed(), false);
             if let Some(terminal) = drm.terminal() {
                 event_loop.polled.watch(terminal, false);
             }
@@ -43,8 +44,9 @@ pub(super) const DISPLAY: Source = Source {
     },
     ready: |event_loop, entries| {
         let card = !entries.is_empty() && event_loop.polled.readable(entries.start);
-        let terminal = entries.len() > 1 && event_loop.polled.readable(entries.start + 1);
-        event_loop.hear_display(card, terminal);
+        let probed = entries.len() > 1 && event_loop.polled.readable(entries.start + 1);
+        let terminal = entries.len() > 2 && event_loop.polled.readable(entries.start + 2);
+        event_loop.hear_display(card, probed, terminal);
     },
 };
 
@@ -101,12 +103,22 @@ impl EventLoop {
         });
     }
 
+    /// A monitor may have come or gone with no device message read since:
+    /// as xic starts, one may between the first look and the watching.
+    pub fn displays_unsure(&mut self) {
+        if let Backend::Tty(drm) = &mut self.backend {
+            drm.message();
+        }
+    }
+
     /// The card's connectors are to be looked at again.
     pub(super) fn displays_changed(&mut self, why: Why) {
         let Backend::Tty(drm) = &mut self.backend else {
             return;
         };
         let changed = drm.look(why);
+        self.rest.disturb();
+        self.rest.closed();
         self.follow_displays(changed);
     }
 
@@ -190,13 +202,15 @@ impl EventLoop {
         }
     }
 
-    fn hear_display(&mut self, card: bool, terminal: bool) {
+    fn hear_display(&mut self, card: bool, probed: bool, terminal: bool) {
         let due = self.panic_at.is_some_and(|at| at <= self.now());
         assert!(!due, "XIC_PANIC_TEST asked for this panic");
         let Backend::Tty(drm) = &mut self.backend else {
             return;
         };
         drm.retried();
+        let test = drm.take_owed();
+        let probed = probed && drm.take_probe();
         let replug = drm.take_replug();
         let mut heard = std::mem::take(&mut self.displayed);
         let mut anew = Ok(false);
@@ -216,7 +230,13 @@ impl EventLoop {
             Ok(true) => self.displays_changed(Why::Back),
             Ok(false) if replug => self.displays_changed(Why::Wanted),
             Ok(_) => {}
-            Err(error) => self.fail(error),
+            Err(error) => return self.fail(error),
+        }
+        if probed {
+            self.displays_changed(Why::Message);
+        }
+        if test {
+            self.displays_changed(Why::Later);
         }
     }
 }

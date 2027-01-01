@@ -1,27 +1,184 @@
 //! What a look at the card's connectors is to do, and what becomes of the
 //! displays given up. Pure.
 
+use std::time::Duration;
+
 use super::choose::Connector;
 
-/// Why the connectors are looked at.
+/// What a look at the connectors is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {
-    /// udev says they changed.
+    /// A probe that a device message asked for is done.
     Message,
     /// The display is ours again.
     Back,
     /// What is wanted of them changed: a mode chosen, a display given up.
     Wanted,
+    /// A display refused is to be tested once more.
+    Later,
 }
 
-impl Why {
-    /// Whether the kernel is to look at each display anew. What it saw last
-    /// will not do after a message or an absence: nvidia-drm only marks a
-    /// connector as changed, and on Linux 6.12 and later nothing but a probe
-    /// looks at it again. A probe takes the time of reading the display, so
-    /// none is made where nothing can have changed.
-    pub fn probes(self) -> bool {
-        self != Why::Wanted
+/// When after a look a display still refused is tested again: one just
+/// switched on may send its only message before the kernel takes its mode.
+pub const RETESTS: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+];
+
+/// How long after one series of tests began no other does.
+pub const SERIES: Duration = Duration::from_secs(30);
+
+/// A display gone and set anew so often since its messages began is not
+/// helped by it, and each time may black the others out: from then on its
+/// screen is held, and its probes are made [`APART`].
+pub const SETS: u8 = 3;
+pub const APART: Duration = Duration::from_secs(60);
+
+/// Messages this far apart are no longer the same run of them.
+pub const QUIET: Duration = Duration::from_secs(30);
+
+/// A display seen gone from its screen: how often, and whether it still is.
+#[derive(Debug)]
+struct Left {
+    connector: u32,
+    times: u8,
+    away: bool,
+}
+
+/// What is to be done next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Due {
+    /// The connectors are to be probed, and then looked at.
+    Probe,
+    /// A look, to test a display refused once more.
+    Test,
+}
+
+/// The probes and looks still to be made, at times of the clock given.
+///
+/// A monitor with no input may drop its connection for a moment and send
+/// messages over it every few seconds, and only a probe made in that moment
+/// sees it: then it is let go, found again and set anew, which ends it. So a
+/// probe follows the first message at once and another the last.
+#[derive(Debug, Default)]
+pub struct Owed {
+    /// When the next probe is to be made.
+    probe: Option<Duration>,
+    /// When the last one was, and how long after it the next may be.
+    probed: Option<Duration>,
+    apart: Duration,
+    /// When the last message came.
+    heard: Option<Duration>,
+    left: Vec<Left>,
+    /// When the series of tests began, and how many of them were made.
+    tests: Option<(Duration, usize)>,
+}
+
+impl Owed {
+    /// A device message came at `now`, or one may have been missed.
+    pub fn message(&mut self, now: Duration) {
+        self.forget(now);
+        self.heard = Some(now);
+        let at = self.probed.map_or(now, |at| (at + self.apart).max(now));
+        self.probe.get_or_insert(at);
+    }
+
+    /// Once the messages have stopped, nothing is held against any display.
+    fn forget(&mut self, now: Duration) {
+        if self.heard.is_some_and(|at| now.saturating_sub(at) >= QUIET) {
+            self.left.clear();
+            self.apart = Duration::ZERO;
+        }
+    }
+
+    /// The connectors whose screens stay, whatever is found on them.
+    pub fn held(&self) -> impl Iterator<Item = u32> {
+        let held = self.left.iter().filter(|l| l.away && l.times > SETS);
+        held.map(|l| l.connector)
+    }
+
+    /// A look for `why` was made at `now`, with screens on the connectors
+    /// `shown` before it and displays found on those `there`; whether one of
+    /// them is still `refused` and may be tried.
+    pub fn looked(&mut self, why: Why, now: Duration, shown: &[u32], there: &[u32], refused: bool) {
+        match why {
+            Why::Message => {
+                self.gone_from(now, shown, there);
+                let spent = |(at, _): (Duration, usize)| now.saturating_sub(at) >= SERIES;
+                if refused && self.tests.is_none_or(spent) {
+                    self.tests = Some((now, 0));
+                }
+            }
+            // What was away is probed anew, and nothing is held from before.
+            Why::Back => {
+                *self = Owed::default();
+                self.message(now);
+            }
+            Why::Wanted | Why::Later => {}
+        }
+    }
+
+    fn gone_from(&mut self, now: Duration, shown: &[u32], there: &[u32]) {
+        self.forget(now);
+        for one in &mut self.left {
+            one.away &= !there.contains(&one.connector);
+        }
+        for &connector in shown.iter().filter(|c| !there.contains(c)) {
+            let at = self.left.iter().position(|l| l.connector == connector);
+            let at = at.unwrap_or_else(|| {
+                self.left.push(Left {
+                    connector,
+                    times: 0,
+                    away: false,
+                });
+                self.left.len() - 1
+            });
+            let one = &mut self.left[at];
+            // One held is still the one gone before.
+            if !(one.away && one.times > SETS) {
+                (one.times, one.away) = (one.times.saturating_add(1), true);
+            }
+        }
+        // Gone for good, it is let go once the messages have stopped.
+        if self.held().next().is_some() {
+            let then = now + QUIET;
+            self.probe = Some(self.probe.map_or(then, |at| at.min(then)));
+        }
+        // One gone and not held is looked for without waiting.
+        let spent = self.left.iter().any(|l| l.times >= SETS);
+        let waited = self.left.iter().all(|l| !l.away || l.times > SETS);
+        self.apart = match spent && waited {
+            true => APART,
+            false => Duration::ZERO,
+        };
+    }
+
+    fn test_due(&self) -> Option<Duration> {
+        let (began, made) = self.tests?;
+        Some(began + *RETESTS.get(made)?)
+    }
+
+    /// When the next is due; no probe while one is `probing`.
+    pub fn due(&self, probing: bool) -> Option<Duration> {
+        let probe = self.probe.filter(|_| !probing);
+        probe.into_iter().chain(self.test_due()).min()
+    }
+
+    /// What is due at `now`, if anything is.
+    pub fn take(&mut self, now: Duration, probing: bool) -> Option<Due> {
+        let past = |at: Option<Duration>| at.is_some_and(|at| at <= now);
+        if !probing && past(self.probe) {
+            (self.probe, self.probed) = (None, Some(now));
+            return Some(Due::Probe);
+        }
+        if past(self.test_due())
+            && let Some((_, made)) = &mut self.tests
+        {
+            *made += 1;
+            return Some(Due::Test);
+        }
+        None
     }
 }
 
@@ -72,6 +229,12 @@ impl GivenUp {
     pub fn may_try(&self, connector: u32) -> bool {
         let left = |o: &One| o.out && o.tries < AGAIN;
         self.0.iter().any(|o| o.connector == connector && left(o))
+    }
+
+    /// The display there took a picture: nothing is held against it. One
+    /// left alone shows none.
+    pub fn shows(&mut self, connector: u32) {
+        self.0.retain(|o| o.connector != connector || o.out);
     }
 
     /// It is tried once more.

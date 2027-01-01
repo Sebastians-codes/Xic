@@ -80,6 +80,11 @@ impl Card {
         Ok(Card(File::from(descriptor)))
     }
 
+    /// The same open card for another thread: master as long as this one is.
+    pub fn shared(&self) -> io::Result<Self> {
+        Ok(Card(self.0.try_clone()?))
+    }
+
     /// Asks for every plane and for atomic commits.
     pub fn use_atomic(&self) -> io::Result<()> {
         for capability in [uapi::CLIENT_CAP_UNIVERSAL_PLANES, uapi::CLIENT_CAP_ATOMIC] {

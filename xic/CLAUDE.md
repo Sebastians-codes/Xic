@@ -326,14 +326,26 @@ one surface wait or 256 of a client, then it is read no further.
 
 ## Displays coming and going
 
-After a device message, and when the display is ours again, each connector is
-probed (`drm/looks.rs`): nvidia-drm only marks one as changed, and since Linux
-6.12 nothing but the master's probe looks at it again, so a read without one is
-stale. A display given up is let back at a device message if the kernel takes
-its mode set in a test, at most `AGAIN` times until it is seen unplugged. Each
-look is a line at info: every connector, and whether it was probed and how long
-that took. A monitor that sends no hotplug interrupt as it is switched on sends
-no message, and nothing is looked at.
+nvidia-drm only marks a connector as changed, and since Linux 6.12 nothing but
+the master's probe looks at it again, so a read without one is stale. A probe
+takes a tenth of a second and more, so the loop never makes one: a thread that
+lives for one round of them does (`drm/probe.rs`), and what it found is read
+when it says it is done. One is made after a device message, as xic starts and
+when the display is ours again (`drm/looks.rs` says when).
+
+A monitor with no input may drop its connection for a moment every few seconds
+and show nothing until its mode is set anew. So a probe follows the first
+message at once and another the last: one that sees the gap lets the display
+go, and the next finds it and sets it anew. Each such mode set may black the
+other screens out, so after `SETS` of one display since its messages began its
+screen is held, and probes are made `APART`, until they have been `QUIET`.
+Only a display a probe saw gone or new is ever set anew.
+
+A display given up is let back if the kernel takes its mode set in a test, at a
+message and a few times after it, at most `AGAIN` times until a flip of it is
+done or it is seen unplugged. A look that says something new is a line at info,
+every probe one with how long it took. A monitor that sends no hotplug
+interrupt as it is switched on sends no message, and nothing is looked at.
 
 ## Displays switched off
 
