@@ -107,9 +107,7 @@ impl AppState {
         }
         let mon = self
             .outs
-            .iter()
-            .find(|o| o.name == self.model.comp.focused_output)
-            .or(self.outs.first())
+            .get(self.focused_out())
             .map(|o| o.name.clone())
             .unwrap_or_default();
         // Hard cap per monitor: silently evict that monitor's oldest (top).
