@@ -200,7 +200,7 @@ worker too.
 What moves by itself on the widgets (record, bars, meter, graphs, rings) is
 redrawn on one shared beat of at most 30 a second (`WData::due`): each picture
 has the compositor compose its monitor. Only what a click, a new track or the
-clock's tick moves is drawn at the display's rate. A surface's blur region
+clock's tick moves is drawn at the display's rate, and the heart while it beats. A surface's blur region
 comes from `Surf::frost` alone, which also says when none is wanted: a hidden
 panel left waiting for an exact region is drawn again at every refresh. Shapes
 are filled only on the rows being repainted, into memory kept between them
@@ -287,12 +287,15 @@ The bar begins with xic's mark (`Part::Launcher`), which opens the launcher on
 its monitor; it is moved and hidden as the other parts are.
 
 The heart (`Part::Pulse`, `app/heart.rs`) is there where pulse is installed: the
-accent while the machine is at rest, over amber to red under load. Nothing is
-read for it, as the bar takes the machine's stats every 5 s anyway, and it goes by
-five steps (`bar/heart.rs`), each left only well below where it began: the bar is
-drawn again when one is reached and not with every look. A click goes to the
-window called `pulse`, as pulse names its own, or opens one in the terminal that
-was chosen. Where a side has too little room it goes before the levels do.
+beat and the colour of pulse (`bar/heart.rs`), from 50 beats a minute at rest to
+180 with every thread busy. An open pulse tells of each beat as it begins (`xiq
+heart`), so that the two beat together; while none is open its recorder says every
+5 s how fast it goes, and without either it goes by the stats the bar takes anyway.
+Nothing is asked for it. Only the bars that show it are drawn, at most every 16 ms
+and only while a beat is felt, about half a second; between two nothing
+wakes. Beside a fullscreen window and on a monitor that is off it does not move.
+A click goes to the window of pulse (`pulse`, or `pulse · …` in hyq), or opens one in
+the terminal that was chosen. Where a side has too little room it goes before the levels do.
 
 The dock's size (`app/dock/size.rs`) is each monitor's own as well. Its heights
 and widths are the bar's, so that the same choice has the two match; every
@@ -441,6 +444,8 @@ itself. Text stays on the main thread; its glyphs are kept for one.
 `volume up|down|set|mute|unmute|toggle-mute`, `brightness up|down|set`,
 `media play-pause|play|pause|next|previous|seek`, `bar open|close|toggle`,
 `launcher toggle|open|close|power|windows`, `night on|off|toggle`,
+`pulse` (to the open one, or opens it), `window N` (to the one `xic windows` numbers so),
+`heart` (what pulse says of a beat),
 `status` (JSON). Meant for compositor keybinds.
 
 ## Scene graph (the core abstraction)

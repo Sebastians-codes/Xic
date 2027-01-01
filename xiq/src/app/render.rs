@@ -597,7 +597,7 @@ impl AppState {
             bright: self.bright_disp.value(),
             mute: self.mute_disp.value(),
             night: self.night_disp.value(),
-            warm: self.heart.warm(),
+            heart: self.heart.look(),
             lit: self.popups.lit(),
         }
     }

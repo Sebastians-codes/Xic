@@ -134,6 +134,9 @@ pub enum Item {
     Pill { x: f32, y: f32, w: f32, h: f32, color: Rgba },
     /// A vector icon fitted into the square `rect`.
     Icon { rect: Rect, icon: crate::ui::render::path::Icon, color: Rgba },
+    /// One `size` large in the middle of `rect`, which has room for the largest it gets: it
+    /// grows by less than a pixel at a time.
+    Swelling { rect: Rect, icon: crate::ui::render::path::Icon, size: f32, color: Rgba },
 }
 
 #[derive(Clone)]
