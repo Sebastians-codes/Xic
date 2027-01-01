@@ -56,7 +56,25 @@ pub enum Cmd {
     Dock(Option<bool>),
     /// Pin / unpin an app (desktop id or name) on the dock.
     DockPin(String),
+    /// What the heart in the bar is to follow.
+    Heart(Said),
+    /// To the pulse that is open, or one opens.
+    Pulse,
+    /// To the window of that number, as `xic windows` says it.
+    Window(u32),
     Status,
+}
+
+/// How the heart of a pulse beats, as it says itself: its process, the beats a minute, how tall
+/// and how uneven they are (0 to 1). With a gap a beat begins now, and the next after as many
+/// seconds; without one nobody sees that heart.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Said {
+    pub from: u32,
+    pub rate: f32,
+    pub tall: f32,
+    pub uneven: f32,
+    pub gap: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -111,6 +129,8 @@ usage: xiq                      run the bar
        xiq dock on|off|toggle   show / hide the dock
        xiq dock pin APP         pin / unpin an app (name or desktop id)
        xiq terminal             open the terminal chosen in the settings
+       xiq pulse                go to pulse, or open it
+       xiq window N             go to a window by its number in `xic windows`
        xiq status               current state as JSON";
 
 const STEP: i32 = 5;
@@ -169,7 +189,7 @@ fn run_direct(cmd: &Cmd) -> Result<String, String> {
         Cmd::Launcher { mode: Some(crate::launcher::Mode::Power), .. } if std::env::var_os("NIRI_SOCKET").is_some() => {
             run(&["niri", "msg", "action", "quit"])?;
         }
-        Cmd::Bar(_) | Cmd::Status | Cmd::Launcher { .. } | Cmd::Night(_) | Cmd::Accent(_) | Cmd::Wallpaper(_) | Cmd::Xlip | Cmd::Xsboard(_) | Cmd::Backdrop | Cmd::Dock(_) | Cmd::DockPin(_) | Cmd::Settings | Cmd::Scale(_) | Cmd::Applet(_) => return Err("the bar isn't running".into()),
+        Cmd::Bar(_) | Cmd::Status | Cmd::Launcher { .. } | Cmd::Night(_) | Cmd::Accent(_) | Cmd::Wallpaper(_) | Cmd::Xlip | Cmd::Xsboard(_) | Cmd::Backdrop | Cmd::Dock(_) | Cmd::DockPin(_) | Cmd::Settings | Cmd::Scale(_) | Cmd::Applet(_) | Cmd::Heart(_) | Cmd::Pulse | Cmd::Window(_) => return Err("the bar isn't running".into()),
     }
     Ok(String::new())
 }
@@ -245,6 +265,15 @@ pub fn parse(words: &[&str]) -> Result<Cmd, String> {
         ["bar", "close"] => Ok(Cmd::Bar(Some(false))),
         ["bar", "toggle"] => Ok(Cmd::Bar(None)),
         ["status"] => Ok(Cmd::Status),
+        ["pulse"] => Ok(Cmd::Pulse),
+        ["window", number] => number.parse().map(Cmd::Window).map_err(|_| format!("not a window's number: {number}")),
+        // (pulse says it: not for a person.)
+        ["heart", from, rate, tall, uneven, gap @ ..] if gap.len() < 2 => {
+            let of = |word: &str, range: std::ops::RangeInclusive<f32>| word.parse::<f32>().ok().filter(|v| range.contains(v)).ok_or_else(|| format!("not in {range:?}: {word}"));
+            let from = from.parse().map_err(|_| format!("not a process: {from}"))?;
+            let gap = gap.first().map(|gap| of(gap, 0.1..=10.0)).transpose()?;
+            Ok(Cmd::Heart(Said { from, rate: of(rate, 1.0..=400.0)?, tall: of(tall, 0.0..=1.0)?, uneven: of(uneven, 0.0..=1.0)?, gap }))
+        }
         _ => Err(format!("unknown command: {}", words.join(" "))),
     }
 }
@@ -390,6 +419,16 @@ mod tests {
     }
 
     #[test]
+    fn what_pulse_says_of_its_heart() {
+        let said = Said { from: 7, rate: 63.4, tall: 0.5, uneven: 0.13, gap: Some(0.946) };
+        assert_eq!(p("heart 7 63.4 0.50 0.13 0.946"), Ok(Cmd::Heart(said)));
+        assert_eq!(p("heart 7 63.4 0.50 0.13"), Ok(Cmd::Heart(Said { gap: None, ..said })));
+        for wrong in ["heart", "heart 7 63.4 0.5", "heart me 60 0 0", "heart 7 NaN 0 0", "heart 7 60 2 0", "heart 7 60 0 0 0", "heart 7 60 0 0 1 1"] {
+            assert!(p(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
     fn volume_commands() {
         assert_eq!(p("volume up"), Ok(Cmd::VolumeStep(5)));
         assert_eq!(p("volume down 10"), Ok(Cmd::VolumeStep(-10)));
@@ -412,6 +451,9 @@ mod tests {
         assert_eq!(p("launcher power"), Ok(Cmd::Launcher { mode: Some(crate::launcher::Mode::Power), toggle: false }));
         assert_eq!(p("launcher close"), Ok(Cmd::Launcher { mode: None, toggle: false }));
         assert_eq!(p("status"), Ok(Cmd::Status));
+        assert_eq!(p("pulse"), Ok(Cmd::Pulse));
+        assert_eq!(p("window 12"), Ok(Cmd::Window(12)));
+        assert!(p("window").is_err() && p("window foot").is_err());
         assert!(p("frobnicate").is_err());
     }
 

@@ -12,8 +12,16 @@ fn frame(at: f64, n: u64) -> Frame {
         held: Held { ram: n * mb, swapped: 3 * mb },
         count: 9,
         parts: parts.to_vec(),
+        traffic: match parts.len() {
+            0 => None,
+            busy => Some(Traffic {
+                disk: (n % 2 == 1).then_some(Pace { into: n as f32 * 1000.0, out: 0.0 }),
+                links: Pace { into: 0.0, out: busy as f32 * 300.0 },
+            }),
+        },
     };
-    let doing = Doing { busy: Some((n % 100) as u8), heat: Some(46_500), held: None };
+    let doing =
+        Doing { busy: Some((n % 100) as u8), heat: Some(46_500), held: None, ..Doing::default() };
     Frame {
         at,
         share: 0.25,
@@ -28,6 +36,7 @@ fn frame(at: f64, n: u64) -> Frame {
             full: 88,
             charge: Charge::Draining,
             left: Some(Duration::from_secs(7500)),
+            power: n.is_multiple_of(2).then_some(14_250),
         }),
         loads: vec![
             kept("web", 0.2, &[0.125, 0.075]),
@@ -153,8 +162,17 @@ fn a_frame_is_all_of_the_time_since_the_one_before() {
     for (second, ticks) in busy.into_iter().enumerate() {
         let all = Ticks { busy: ticks, total: second as u64 * 100 };
         let (name, held) = ("one".into(), Held::default());
-        let proc =
-            Proc { pid: 9, parent: 1, started: 1, name, mine: true, ticks, held, threads: 1 };
+        let proc = Proc {
+            pid: 9,
+            parent: 1,
+            started: 1,
+            name,
+            mine: true,
+            ticks,
+            held,
+            threads: 1,
+            ..Proc::default()
+        };
         let (at, wall) = (Duration::from_secs(second as u64), 1000.0 + second as f64);
         let sample = Sample { at, wall, all, procs: vec![proc], ..Sample::default() };
         recorder.take(&sample).unwrap();

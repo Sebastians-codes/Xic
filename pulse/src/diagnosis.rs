@@ -330,6 +330,7 @@ mod tests {
                     held: Held { ram: (held * (1 << 20) as f32) as u64, swapped: 0 },
                     count: 1,
                     parts: vec![beats / 130.0],
+                    traffic: None,
                 };
                 let over = watch.take(&Frame {
                     at: f64::from(minute * 60 + part * 5),
@@ -357,6 +358,7 @@ mod tests {
                     held: Held::default(),
                     count: 1,
                     parts: Vec::new(),
+                    traffic: None,
                 };
                 let game = Spell {
                     name: "Quake".into(),

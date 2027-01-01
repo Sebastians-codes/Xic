@@ -126,6 +126,15 @@ impl AppState {
                     _ => Err(format!("no applet called {a} (workspaces, backdrop)")),
                 }
             }
+            Cmd::Heart(said) => {
+                self.heart_hears(said);
+                Ok(String::new())
+            }
+            Cmd::Pulse => {
+                self.heart_press();
+                Ok(String::new())
+            }
+            Cmd::Window(number) => self.go_to_numbered(number),
             Cmd::Settings => {
                 self.toggle_settings();
                 Ok(if self.settings.is_some() { "open" } else { "closed" }.into())

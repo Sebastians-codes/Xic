@@ -204,7 +204,11 @@ impl Show<'_> {
                 Some((color, device)) => self.told(out, x, at, Icon::Bluetooth, color, device.filter(|_| slot.text)),
             },
             Part::Battery => self.battery(out, x, at, slot.text),
-            Part::Pulse if self.model.has_pulse => self.icon(out, x, at, Icon::Heart, heart::color(self.look.warm)),
+            Part::Pulse if self.model.has_pulse => {
+                let s = self.size.px(ICON);
+                out.push(self.heart(Rect::new(x, at.y + (at.h - s) / 2, s, s)));
+                s
+            }
             Part::Pulse => 0,
             Part::System => self.dot(out, x, at),
         };
@@ -316,6 +320,14 @@ impl Show<'_> {
         let Some(says) = says.filter(|s| !s.is_empty()) else { return w };
         let w = w + self.size.px(6);
         w + self.text(out, x + w, at, &says, color, self.size.px(NAME_MAX))
+    }
+
+    /// The heart, which has the room of an icon at rest and grows out of it with each beat.
+    pub(super) fn heart(&self, rest: Rect) -> Item {
+        let look = self.look.heart;
+        let more = (rest.w as f32 * heart::SWELL / 2.0).ceil() as u32;
+        let rect = Rect::new(rest.x.saturating_sub(more), rest.y.saturating_sub(more), rest.w + 2 * more, rest.h + 2 * more);
+        Item::Swelling { rect, icon: Icon::Heart, size: rest.w as f32 * (1.0 + look.swell), color: fade(heart::color(look.rate), self.look.alpha) }
     }
 
     fn icon(&self, out: &mut Vec<Item>, x: u32, at: Place, icon: Icon, color: [u8; 4]) -> u32 {

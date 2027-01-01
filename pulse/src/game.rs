@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::xic;
+use crate::xic::{self, quoted};
 
 /// Seconds of its frames that are kept.
 pub const KEPT: f64 = 12.0;
@@ -42,29 +42,6 @@ pub struct Game {
     /// The oldest first, each with when it was by xic's own clock, in microseconds: by that one
     /// knows it again.
     pub frames: Vec<(f64, Frame)>,
-}
-
-/// A text as Rust writes it between quotes, and what follows it.
-fn quoted(text: &str) -> Option<(String, &str)> {
-    let mut inside = String::new();
-    let mut letters = text.strip_prefix('"')?.char_indices();
-    while let Some((at, letter)) = letters.next() {
-        match letter {
-            '"' => return Some((inside, &text[at + 2..])),
-            '\\' => match letters.next()?.1 {
-                'u' => {
-                    let code: String =
-                        letters.by_ref().map(|(_, c)| c).take_while(|c| *c != '}').collect();
-                    let code = u32::from_str_radix(code.strip_prefix('{')?, 16).ok()?;
-                    inside.push(char::from_u32(code)?);
-                }
-                'n' | 'r' | 't' | '0' => inside.push(' '),
-                other => inside.push(other),
-            },
-            other => inside.push(other),
-        }
-    }
-    None
 }
 
 /// The games in an answer that was given when the clock on the wall said `wall`.

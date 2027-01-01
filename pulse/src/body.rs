@@ -8,6 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::flows::Moved;
 use crate::game::Play;
 use crate::heart::Drive;
 use crate::read::vitals::{Battery, Doing, Flow};
@@ -93,6 +94,9 @@ pub struct Part {
     pub share: f32,
     pub held: Held,
     pub threads: u32,
+    pub paused: bool,
+    /// What pulse lets it have of the processor at most, in hundredths of a thread.
+    pub limit: Option<u32>,
 }
 
 /// A program: every process of one name.
@@ -101,6 +105,8 @@ pub struct Load {
     pub name: Arc<str>,
     pub share: f32,
     pub held: Held,
+    /// Nothing where nobody looked for it.
+    pub traffic: Option<Traffic>,
     /// How many processes it is, and the shares of the busiest, the most first.
     pub count: usize,
     pub busy: Vec<f32>,
@@ -118,6 +124,7 @@ impl Load {
             name,
             share: 0.0,
             held: Held::default(),
+            traffic: None,
             count: 0,
             busy: Vec::new(),
             parts: Vec::new(),
@@ -128,6 +135,17 @@ impl Load {
 
     pub fn beats(&self) -> f32 {
         beats(self.share)
+    }
+
+    /// Whether all of it that may be is stopped where it was.
+    pub fn is_paused(&self) -> bool {
+        let mut mine = self.parts.iter().filter(|part| part.mine).peekable();
+        mine.peek().is_some() && mine.all(|part| part.paused)
+    }
+
+    /// What pulse lets it have at most, in hundredths of a thread.
+    pub fn limit(&self) -> Option<u32> {
+        self.parts.iter().filter_map(|part| part.limit).min()
     }
 
     /// Whether it can be ended at all: the kernel can't, and what is gone is gone.
@@ -285,10 +303,63 @@ impl Signs {
     }
 }
 
+/// What a program or one process reads and writes, receives and sends.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Traffic {
+    /// Nothing where only the system may know.
+    pub disk: Option<Pace>,
+    pub links: Pace,
+}
+
+/// What it did at a look.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Did {
+    pub beats: f32,
+    pub held: f32,
+    /// Nothing where nobody looked for it.
+    pub traffic: Option<Traffic>,
+}
+
+/// What one did at some moments, by the clock on the wall. Where nobody recorded there is nothing.
+pub type Trace = Vec<(f64, Option<Did>)>;
+
+/// What it did in each look of the last minute, the newest last.
+pub type Past = VecDeque<Did>;
+
+impl Traffic {
+    /// Between two looks that were so many seconds apart.
+    fn of(before: Moved, now: Moved, seconds: f32) -> Self {
+        let pace = |before: Flow, now: Flow| Pace {
+            into: now.into.saturating_sub(before.into) as f32 / seconds,
+            out: now.out.saturating_sub(before.out) as f32 / seconds,
+        };
+        Self {
+            disk: now.disk.map(|now| pace(before.disk.unwrap_or_default(), now)),
+            links: pace(before.links, now.links),
+        }
+    }
+
+    fn and(self, other: Self) -> Self {
+        let both = |a: Pace, b: Pace| Pace { into: a.into + b.into, out: a.out + b.out };
+        let disks = self.disk.zip(other.disk).map(|(a, b)| both(a, b));
+        Self { disk: disks.or(self.disk).or(other.disk), links: both(self.links, other.links) }
+    }
+}
+
+fn note(past: &mut Past, did: Did) {
+    past.push_back(did);
+    if past.len() > TREND {
+        past.pop_front();
+    }
+}
+
 #[derive(Default)]
 pub struct Body {
     last: Option<Sample>,
     shares: HashMap<(i32, u64), f32>,
+    /// What the programs did, and each of their processes.
+    pasts: HashMap<Arc<str>, Past>,
+    own: HashMap<(i32, u64), Past>,
     pub share: f32,
     /// How busy each thread of the CPU is, 0 to 1.
     pub threads: Vec<f32>,
@@ -360,8 +431,11 @@ impl Body {
         self.games = Play::follow_all(games, sample.games.clone(), sample.wall);
         let Some(last) = self.last.take() else {
             self.threads = vec![0.0; sample.threads.len()];
-            self.group(&sample.procs, 1.0, |_| 0.0, 0.0);
+            self.group(&sample.procs, 1.0, |_| (0.0, None), 0.0);
             self.sort();
+            // what anybody does is not known before there are two looks
+            (self.pasts, self.own) = Default::default();
+            self.loads.iter_mut().for_each(|load| load.trend.clear());
             self.glanced = Some((sample.at, sample.all));
             self.last = Some(sample);
             return;
@@ -397,11 +471,14 @@ impl Body {
         };
 
         let before: HashMap<_, _> =
-            last.procs.iter().map(|p| ((p.pid, p.started), p.ticks)).collect();
+            last.procs.iter().map(|p| ((p.pid, p.started), (p.ticks, p.moved))).collect();
         let spent = |proc: &Proc| {
             // one that was not there before began since
-            let before = before.get(&(proc.pid, proc.started)).copied().unwrap_or(0);
-            proc.ticks.saturating_sub(before) as f32 / ticks as f32
+            let before = before.get(&(proc.pid, proc.started)).copied().unwrap_or_default();
+            let share = proc.ticks.saturating_sub(before.0) as f32 / ticks as f32;
+            let moved =
+                proc.moved.map(|now| Traffic::of(before.1.unwrap_or_default(), now, seconds));
+            (share, moved)
         };
         self.group(&sample.procs, ease, spent, self.share);
         self.settle();
@@ -410,20 +487,36 @@ impl Body {
         self.last = Some(sample);
     }
 
+    /// What a program did in the last minute, or one process of it.
+    pub fn past(&self, name: &str, pid: Option<i32>) -> Option<&Past> {
+        let Some(pid) = pid else { return self.pasts.get(name) };
+        let load = self.loads.iter().find(|load| &*load.name == name)?;
+        let part = load.parts.iter().find(|part| part.pid == pid)?;
+        self.own.get(&(pid, part.started))
+    }
+
     /// Sums the processes up by name. What is left of `whole` is nobody's.
-    fn group(&mut self, procs: &[Proc], ease: f32, spent: impl Fn(&Proc) -> f32, whole: f32) {
+    fn group(
+        &mut self,
+        procs: &[Proc],
+        ease: f32,
+        spent: impl Fn(&Proc) -> (f32, Option<Traffic>),
+        whole: f32,
+    ) {
         let mut shares = HashMap::with_capacity(procs.len());
         let mut at: HashMap<Arc<str>, usize> = HashMap::with_capacity(self.loads.len());
         for (index, load) in self.loads.iter_mut().enumerate() {
             at.insert(load.name.clone(), index);
-            (load.share, load.held) = (0.0, Held::default());
+            (load.share, load.held, load.traffic) = (0.0, Held::default(), None);
             load.parts.clear();
         }
         let kernel: Arc<str> = KERNEL.into();
+        let mut own = std::mem::take(&mut self.own);
         for proc in procs {
             let id = (proc.pid, proc.started);
             let was = self.shares.get(&id).copied().unwrap_or(0.0);
-            let share = was + (spent(proc) - was) * ease;
+            let (now, traffic) = spent(proc);
+            let share = was + (now - was) * ease;
             shares.insert(id, share);
             let name = if proc.pid == 2 || proc.parent == 2 { &kernel } else { &proc.name };
             let index = *at.entry(name.clone()).or_insert_with(|| {
@@ -433,6 +526,17 @@ impl Body {
             let load = &mut self.loads[index];
             load.share += share;
             load.held += proc.held;
+            load.traffic = match (load.traffic, traffic) {
+                (Some(a), Some(b)) => Some(a.and(b)),
+                (a, b) => a.or(b),
+            };
+            // the kernel's threads hold nothing, and are many
+            if !self.exact && proc.held.all() > 0 {
+                let mut past = own.remove(&id).unwrap_or_default();
+                let did = Did { beats: beats(share), held: proc.held.all() as f32, traffic };
+                note(&mut past, did);
+                self.own.insert(id, past);
+            }
             load.parts.push(Part {
                 pid: proc.pid,
                 started: proc.started,
@@ -440,6 +544,8 @@ impl Body {
                 share,
                 held: proc.held,
                 threads: proc.threads,
+                paused: proc.paused,
+                limit: proc.limit,
             });
         }
         self.shares = shares;
@@ -453,6 +559,15 @@ impl Body {
             self.loads[index].share = left;
         }
         self.loads.retain(|load| !load.parts.is_empty() || load.share > 0.0);
+        if !self.exact {
+            let mut pasts = std::mem::take(&mut self.pasts);
+            for Load { name, share, held, traffic, .. } in &self.loads {
+                let mut past = pasts.remove(name).unwrap_or_default();
+                let (beats, held) = (beats(*share), held.all() as f32);
+                note(&mut past, Did { beats, held, traffic: *traffic });
+                self.pasts.insert(name.clone(), past);
+            }
+        }
         for load in &mut self.loads {
             load.parts
                 .sort_by(|a, b| b.share.total_cmp(&a.share).then(b.held.all().cmp(&a.held.all())));

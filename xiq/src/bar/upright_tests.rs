@@ -16,7 +16,7 @@ const DATE: &str = "TUE · DEC 29";
 fn laid(at: ScreenEdge, style: u8, high: u32, size: Size, parts: Parts) -> Laid {
     let stats = Stats { battery: Some((0.84, true)), ..Default::default() };
     let model = BarModel { clock: "21:30".into(), date: DATE.into(), has_backlight: true, has_pulse: true, vol: 0.5, ..Default::default() };
-    let look = Look { alpha: 1.0, ws: &Default::default(), vol: 0.5, bright: 0.7, mute: 0.0, night: 0.0, warm: 0.0, lit: Default::default() };
+    let look = Look { alpha: 1.0, ws: &Default::default(), vol: 0.5, bright: 0.7, mute: 0.0, night: 0.0, heart: Default::default(), lit: Default::default() };
     let tray = [TrayIcon { px: None, title: "a".into() }];
     let (fonts, snap) = (crate::ui::scene::test_fonts(), Default::default());
     let v = Show { model: &model, look: &look, output: "A", stats: &stats, snap: &snap, tray: &tray, title: Some("a window"), style, size, at, pinned: None, fonts: &fonts };

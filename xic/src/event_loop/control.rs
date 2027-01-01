@@ -8,11 +8,12 @@ use std::os::unix::net::UnixStream;
 
 use super::sources::Source;
 use super::{EventLoop, Input};
-use crate::backend::control::ControlSocket;
+use crate::backend::control::{ControlSocket, peer};
 use crate::config;
 use crate::control::{self, MOST_REQUEST, Request};
 use crate::log::Level;
 use crate::rules::Rule;
+use crate::server::{Whereabouts, WindowRef};
 
 /// Waiting at once, for the rest of a request or room for a reply; one more
 /// closes the oldest, so that none that stalls can keep others out. One whose
@@ -75,7 +76,18 @@ impl EventLoop {
 
     /// What `xic windows` says.
     pub fn list_windows(&self) -> String {
-        self.server.list_windows()
+        self.server.list_windows(|window| Whereabouts {
+            monitor: self.desktop.connector_of(window),
+            process: self.process_of(window),
+            number: self.desktop.shell_number(window),
+        })
+    }
+
+    /// The process a window's program runs as; none where the kernel does not
+    /// say, as it names xic for those on a connection xic made.
+    fn process_of(&self, window: WindowRef) -> Option<u32> {
+        let process = peer::process(self.server.program(window)?).ok()?;
+        (process != self.server.shared.process).then_some(process)
     }
 
     /// What `xic frames` says.

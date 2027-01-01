@@ -77,8 +77,10 @@ To do without some of it, get the others yourself and run
 Alt then stands in for Super, which your own desktop keeps for itself.
 
 **As your session**: log out, and pick xic on the login screen, where you would
-pick Plasma or GNOME (SDDM, Plasma's and GNOME's own show it). Your password
-there opens the keyring or KDE's wallet too, as it does for them.
+pick Plasma or GNOME (SDDM, Plasma's, GNOME's and COSMIC's own show it). Your
+password there opens the keyring or KDE's wallet too, as it does for them. Not
+so on COSMIC's: it goes by `/etc/pam.d/login`, which opens a keyring only once
+you [add that to it](https://wiki.archlinux.org/title/GNOME/Keyring).
 
 Without a login screen, log in on a text terminal (Ctrl+Alt+F3) and run
 

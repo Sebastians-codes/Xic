@@ -1071,6 +1071,24 @@ mod tests {
         assert_eq!(app.dock_look(1), DockLook::Curved, "the other monitor's is its own");
     }
 
+    /// Each frame is drawn at once, as where another monitor is slower.
+    #[test]
+    fn a_dock_that_hides_is_drawn_until_nothing_of_it_is_left() {
+        let mut app = crate::app::input::tests::two_monitors(STYLE_FULL, 0);
+        app.dock.enabled = true;
+        app.dock.mode = Mode::Autohide;
+        app.outs[0].dock.ext = Some(Tween::new(1.0, N::UNROLL_S));
+        let mut drawn = 1.0;
+        for _ in 0..200 {
+            app.outs[0].drop_mut(Kind::Dock).surf.change = Change::Nothing;
+            app.step_dock(1.0 / 60.0);
+            if app.outs[0].drop(Kind::Dock).surf.change != Change::Nothing {
+                drawn = app.outs[0].dock.ext();
+            }
+        }
+        assert_eq!(drawn, 0.0);
+    }
+
     #[test]
     fn a_dock_as_long_as_its_side_begins_under_a_bar_that_stays() {
         for (mode, above) in [(0, true), (1, false)] {

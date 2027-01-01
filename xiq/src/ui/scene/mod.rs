@@ -41,7 +41,7 @@ fn pad(r: Rect, p: u32) -> Rect {
 /// than its layout rect).
 pub fn item_bounds(item: &Item, fonts: &FontSet) -> Rect {
     let r = match item {
-        Item::Panel { rect, .. } | Item::Image { rect, .. } | Item::Icon { rect, .. } => *rect,
+        Item::Panel { rect, .. } | Item::Image { rect, .. } | Item::Icon { rect, .. } | Item::Swelling { rect, .. } => *rect,
         Item::Notch { bar, bump, fillet, side, .. } => {
             let s = side.ceil() as u32;
             let f = fillet.ceil() as u32;
@@ -250,6 +250,10 @@ impl<'a> CpuRenderer<'a> {
                 // (Drawn above.)
                 Item::Quad { .. } | Item::Cover { .. } | Item::Film { .. } | Item::Bars { .. } | Item::Glow { .. } | Item::Card { .. } | Item::Droplet { .. } | Item::Rise { .. } | Item::SideDrop { .. } => {}
                 Item::Pill { x, y, w, h, color } => crate::ui::render::path::fill_pill(buf, *x, *y, *w, *h, *color),
+                Item::Swelling { rect, icon, size, color } => {
+                    let [x, y] = [(rect.x, rect.w), (rect.y, rect.h)].map(|(from, wide)| from as f32 + (wide as f32 - size) / 2.0);
+                    crate::ui::render::path::fill_icon(buf, *icon, x, y, *size, *color)
+                }
                 Item::Icon { rect, icon, color } => crate::ui::render::path::fill_icon(
                     buf,
                     *icon,
@@ -315,7 +319,8 @@ pub fn map_colors(items: &mut [Item], f: impl Fn([u8; 4]) -> [u8; 4]) {
             | Item::Rays { color, .. }
             | Item::Line { color, .. }
             | Item::Pill { color, .. }
-            | Item::Icon { color, .. } => *color = f(*color),
+            | Item::Icon { color, .. }
+            | Item::Swelling { color, .. } => *color = f(*color),
             Item::Graph { line, fill, .. } | Item::Contour { line, fill, .. } => {
                 *line = f(*line);
                 *fill = f(*fill);
@@ -339,7 +344,7 @@ pub fn translate_items(items: &mut [Item], dx: u32, dy: u32) {
     };
     for it in items {
         match it {
-            Item::Panel { rect, .. } | Item::Text { rect, .. } | Item::Graph { rect, .. } | Item::Contour { rect, .. } | Item::Image { rect, .. } | Item::Icon { rect, .. } => r(rect),
+            Item::Panel { rect, .. } | Item::Text { rect, .. } | Item::Graph { rect, .. } | Item::Contour { rect, .. } | Item::Image { rect, .. } | Item::Icon { rect, .. } | Item::Swelling { rect, .. } => r(rect),
             Item::Notch { bar, bump, .. } => {
                 r(bar);
                 r(bump);
@@ -494,6 +499,10 @@ pub fn scale_items(items: &mut [Item], s: f32) {
                 }
             }
             Item::Icon { rect, .. } => r(rect),
+            Item::Swelling { rect, size, .. } => {
+                r(rect);
+                *size *= s;
+            }
             Item::Glow { rect, soft, .. } => {
                 r(rect);
                 *soft = (soft.0 * s, soft.1 * s);

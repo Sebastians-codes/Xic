@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::flows::{Flows, Moved};
 use crate::game::{Asker, Game};
+use crate::slow;
 use crate::xic;
 use vitals::{Teller, Vitals};
 
@@ -92,7 +94,7 @@ impl std::ops::AddAssign for Held {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Proc {
     pub pid: i32,
     pub parent: i32,
@@ -104,6 +106,12 @@ pub struct Proc {
     pub ticks: u64,
     pub held: Held,
     pub threads: u32,
+    /// Somebody had it stop where it was.
+    pub paused: bool,
+    /// What pulse lets it have of the processor at most, in hundredths of a thread.
+    pub limit: Option<u32>,
+    /// What it read and sent, for who asked for it.
+    pub moved: Option<Moved>,
 }
 
 /// Only how much the CPU did: quick to read, for a line that is to be fine.
@@ -155,6 +163,7 @@ pub struct Reader {
     known: HashMap<(i32, u64), Known>,
     teller: Teller,
     asker: Asker,
+    flows: Option<Flows>,
 }
 
 impl Reader {
@@ -177,7 +186,13 @@ impl Reader {
             known: HashMap::new(),
             teller: Teller::default(),
             asker: Asker::default(),
+            flows: None,
         }
+    }
+
+    /// Has it look at what each process reads, writes, receives and sends as well.
+    pub fn with_flows(self) -> Self {
+        Self { flows: Some(Flows::default()), ..self }
     }
 
     /// Lets it ask `tool`, that of NVIDIA's driver, about cards which tell nothing in files.
@@ -194,7 +209,11 @@ impl Reader {
         let waits = Waits { cpu: waited("cpu"), memory: waited("memory"), disk: waited("io") };
         let memory = Memory { packed: self.packed(), ..memory(&text("meminfo")) };
         let vitals = vitals::read(&self.root, &self.sys, &mut self.teller);
-        let procs = self.procs();
+        let limits = slow::limits(&self.sys, self.user);
+        let mut procs = self.procs(&limits);
+        if let Some(flows) = &mut self.flows {
+            flows.look(&self.root, &mut procs);
+        }
         let games = self.asker.ask(wall);
         let (at, wall) = (self.began.elapsed(), wall());
         Sample { at, wall, all, threads, memory, waits, vitals, games, procs }
@@ -215,11 +234,13 @@ impl Reader {
         taken.sum()
     }
 
-    fn procs(&mut self) -> Vec<Proc> {
+    fn procs(&mut self, limits: &HashMap<i32, u32>) -> Vec<Proc> {
         let entries = fs::read_dir(&self.root).into_iter().flatten().flatten();
         let pids = entries.filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok());
         let pids: Vec<i32> = pids.collect();
-        let procs = pids.into_iter().filter_map(|pid| self.proc(pid)).collect();
+        let procs = pids.into_iter().filter_map(|pid| self.proc(pid));
+        let procs =
+            procs.map(|proc| Proc { limit: limits.get(&proc.pid).copied(), ..proc }).collect();
         self.known.retain(|_, known| std::mem::take(&mut known.seen));
         procs
     }
@@ -254,6 +275,9 @@ impl Reader {
             ticks: stat.ticks,
             held: known.held,
             threads: stat.threads,
+            paused: stat.paused,
+            limit: None,
+            moved: None,
         })
     }
 }
@@ -267,6 +291,25 @@ fn wall() -> f64 {
 pub fn started(root: &Path, pid: i32) -> Option<u64> {
     let stat = fs::read(root.join(pid.to_string()).join("stat")).ok()?;
     Some(stat_of(&String::from_utf8_lossy(&stat))?.started)
+}
+
+/// Whether it was stopped where it was.
+pub fn paused(root: &Path, pid: i32) -> bool {
+    let stat = fs::read(root.join(pid.to_string()).join("stat")).ok();
+    stat.and_then(|stat| stat_of(&String::from_utf8_lossy(&stat))).is_some_and(|stat| stat.paused)
+}
+
+/// What a process is called.
+pub fn name(root: &Path, pid: i32) -> Option<String> {
+    let folder = root.join(pid.to_string());
+    let stat = fs::read(folder.join("stat")).ok()?;
+    Some(full_name(&stat_of(&String::from_utf8_lossy(&stat))?.name, &folder))
+}
+
+/// The process that started it, or that took it over since.
+pub fn parent(root: &Path, pid: u32) -> Option<u32> {
+    let stat = fs::read(root.join(pid.to_string()).join("stat")).ok()?;
+    stat_of(&String::from_utf8_lossy(&stat))?.parent.try_into().ok()
 }
 
 fn owner(folder: &Path) -> Option<u32> {
@@ -303,6 +346,7 @@ struct Stat {
     started: u64,
     /// Those it has in memory, shared or not.
     pages: u64,
+    paused: bool,
 }
 
 /// A process's `stat`. The name stands in brackets and may hold blanks and brackets itself.
@@ -319,6 +363,7 @@ fn stat_of(text: &str) -> Option<Stat> {
         threads: field(20)? as u32,
         started: field(22)?,
         pages: field(24).unwrap_or(0),
+        paused: fields.first() == Some(&"T"),
     })
 }
 

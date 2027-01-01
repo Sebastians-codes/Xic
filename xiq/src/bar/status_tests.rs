@@ -13,7 +13,7 @@ struct Bar {
     stats: Stats,
     snap: Snapshot,
     tray: Vec<TrayIcon>,
-    warm: f32,
+    heart: crate::bar::heart::Look,
     lit: [f32; Part::ALL.len()],
     pinned: Option<Part>,
     size: Size,
@@ -32,13 +32,13 @@ fn laptop() -> Bar {
     };
     let stats = Stats { battery: Some((0.84, true)), route: "wlan0".into(), ..Default::default() };
     let icon = |title: &str| TrayIcon { px: None, title: title.into() };
-    Bar { model, stats, snap, tray: vec![icon("a"), icon("b")], warm: 0.0, lit: Default::default(), pinned: None, size: Size::default() }
+    Bar { model, stats, snap, tray: vec![icon("a"), icon("b")], heart: Default::default(), lit: Default::default(), pinned: None, size: Size::default() }
 }
 
 impl Bar {
     fn show<T>(&self, style: u8, how: impl FnOnce(&Show) -> T) -> T {
         let ws = Default::default();
-        let look = Look { alpha: 1.0, ws: &ws, vol: 0.4, bright: 0.7, mute: 0.0, night: 0.0, warm: self.warm, lit: self.lit };
+        let look = Look { alpha: 1.0, ws: &ws, vol: 0.4, bright: 0.7, mute: 0.0, night: 0.0, heart: self.heart, lit: self.lit };
         let title = (style != crate::app::STYLE_NOTCH).then_some("a window with a rather long title, as they are");
         how(&Show { model: &self.model, look: &look, output: "A", stats: &self.stats, snap: &self.snap, tray: &self.tray, title, style, size: self.size, at: ScreenEdge::Top, pinned: self.pinned, fonts: &fonts() })
     }
@@ -167,16 +167,21 @@ fn the_launchers_mark_is_first_and_lit_as_it_opens() {
 }
 
 #[test]
-fn the_heart_is_an_icon_in_the_colour_of_the_load_and_lit_under_the_pointer() {
+fn the_heart_grows_out_of_an_icons_room_and_is_lit_under_the_pointer() {
+    use crate::bar::heart::{self, Look};
     let mut bar = laptop();
     let heart = |bar: &Bar| {
         let items = bar.items(&Parts::usual(crate::app::STYLE_FULL), Side::Right, 2000).0;
-        let color = items.iter().find_map(|it| if let Item::Icon { icon: Icon::Heart, color, .. } = it { Some(*color) } else { None });
-        (color.expect("the heart"), items.len())
+        let heart = items.iter().find_map(|it| if let Item::Swelling { rect, size, color, .. } = it { Some((*rect, *size, *color)) } else { None });
+        (heart.expect("the heart"), items.len())
     };
-    let (rest, items) = heart(&bar);
-    (bar.warm, bar.lit[Part::Pulse as usize]) = (1.0, 1.0);
-    assert_eq!((rest, heart(&bar)), (N::accent(), (N::ERROR, items + 1)));
+    let ((room, size, color), items) = heart(&bar);
+    assert_eq!((size, color), (ICON as f32, heart::color(heart::REST)));
+    (bar.heart, bar.lit[Part::Pulse as usize]) = (Look { rate: heart::MOST, swell: heart::SWELL }, 1.0);
+    let ((same, large, hot), more) = heart(&bar);
+    // What is drawn again is the same room, and the largest it gets fits into it.
+    assert!(same == room && large > size && large <= room.w as f32, "{large} in {room:?}");
+    assert_eq!((hot, more), (heart::color(heart::MOST), items + 1));
 }
 
 #[test]
@@ -257,7 +262,7 @@ fn bars_preview() {
     let mut bar = laptop();
     bar.lit[Part::Net as usize] = 1.0;
     bar.lit[Part::System as usize] = 1.0;
-    let warmth = [0.0, 0.5, 1.0];
+    let hearts = [(50.0, 0.0), (95.0, 0.12), (180.0, 0.25)].map(|(rate, swell)| crate::bar::heart::Look { rate, swell });
     bar.model.comp.opens = Some(Opens::default());
     bar.pinned = Some(Part::Net);
     let mut texts = Parts::usual(STYLE_FULL);
@@ -274,7 +279,8 @@ fn bars_preview() {
     let fonts = fonts();
     for (i, (style, size, parts)) in rows.into_iter().enumerate() {
         bar.size = size;
-        bar.warm = warmth[i % 3];
+        bar.heart = hearts[i % 3];
+        bar.stats.route = ["wlan0", "enp2s0"][i % 2].into();
         bar.model.comp.opens = Some(Opens { float: i % 3 == 2, own: None });
         let mut items = bar.show(style, |s| {
             if style != STYLE_NOTCH {

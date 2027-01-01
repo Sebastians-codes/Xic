@@ -2,11 +2,13 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use qxtui::anim::Clock;
 use qxtui::terminal::{MouseEvent, MouseKind};
 
 use super::*;
+use crate::body::{Pace, Traffic};
 use crate::diagnosis::Kind;
 use crate::game::{Frame as GameFrame, Game};
 use crate::read::tests::Folder;
@@ -14,15 +16,21 @@ use crate::read::vitals::{Battery, Card, Charge, Doing, Flow, Vitals};
 use crate::read::{Held, Memory, Proc, Ticks, Waits};
 use crate::record::{Frame, Kept};
 
+mod offers;
+mod pages;
+mod timeline;
+
 /// When the desk was set up, by the clock on the wall.
 const WALL: f64 = 100_000.0;
 
 type Ended = Rc<RefCell<Vec<(Target, How)>>>;
+type Errands = Rc<RefCell<Vec<Errand>>>;
 
 struct Desk {
     ui: Ui<Pulse>,
     app: Pulse,
     ended: Ended,
+    errands: Errands,
     second: u64,
     /// The games that are played, and since which one.
     plays: Vec<(&'static str, u64)>,
@@ -31,7 +39,17 @@ struct Desk {
 fn proc(pid: i32, name: &str, ticks: u64) -> Proc {
     let held = Held { ram: 200 << 20, swapped: 0 };
     let (name, mine) = (name.into(), name != "root's");
-    Proc { pid, parent: 1, started: pid as u64 + 7, name, mine, ticks, held, threads: 1 }
+    Proc {
+        pid,
+        parent: 1,
+        started: pid as u64 + 7,
+        name,
+        mine,
+        ticks,
+        held,
+        threads: 1,
+        ..Proc::default()
+    }
 }
 
 const QUAKE: &str = "Quake II: a very long title for so small a window";
@@ -58,8 +76,10 @@ impl Desk {
             to.borrow_mut().push((target, how));
             Ok(())
         });
-        let app = build(&mut ui, ender);
-        let mut desk = Self { ui, app, ended, second: 0, plays: Vec::new() };
+        let errands = Errands::default();
+        let to = errands.clone();
+        let app = build(&mut ui, ender, Box::new(move |errand| to.borrow_mut().push(errand)));
+        let mut desk = Self { ui, app, ended, errands, second: 0, plays: Vec::new() };
         (0..8).for_each(|_| desk.second());
         desk
     }
@@ -79,7 +99,8 @@ impl Desk {
         let memory =
             Memory { total: 16 * gb, available: 12 * gb, free: 8 * gb, ..Memory::default() };
         let (at, wall, waits) = (Duration::from_secs(at), WALL + at as f64, Waits::default());
-        let doing = Doing { busy: Some(37), heat: Some(46_000), held: None };
+        let doing =
+            Doing { busy: Some(37), heat: Some(46_000), power: Some(5_000), ..Doing::default() };
         let cards = [("AMD", None), ("NVIDIA", Some(doing))];
         let left = Some(Duration::from_secs(2 * 3600 + 5 * 60));
         let vitals = Vitals {
@@ -87,7 +108,12 @@ impl Desk {
             disk: Flow { into: 0, out: at.as_secs() * 50_000 },
             heat: Some(61_400),
             cards: cards.map(|(maker, doing)| Card { maker, doing }).to_vec(),
-            battery: Some(Battery { full: 88, charge: Charge::Draining, left }),
+            battery: Some(Battery {
+                full: 88,
+                charge: Charge::Draining,
+                left,
+                power: Some(14_000),
+            }),
         };
         let games = self.plays.iter().map(|(name, first)| game(name, WALL + *first as f64, wall));
         let games = games.collect();
@@ -109,7 +135,9 @@ impl Desk {
 
     fn typed(&mut self, text: &str) {
         for ch in text.chars() {
-            self.ui.dispatch_key(&mut self.app, &KeyEvent::of_char(ch));
+            // as a terminal tells of it: the space bar is a key of its own
+            let key = if ch == ' ' { KeyEvent::of(Key::Space) } else { KeyEvent::of_char(ch) };
+            self.ui.dispatch_key(&mut self.app, &key);
             self.frame();
         }
         (0..5).for_each(|_| self.frame());
@@ -176,31 +204,91 @@ fn a_program_opens_into_its_processes() {
 fn finding_leaves_only_what_was_asked_for_and_escape_brings_all_back() {
     let mut desk = Desk::new(80, 24);
     let before = desk.ui.rect(desk.app.parts.list);
+    let head = |desk: &Desk| desk.ui.screen().row_text(before.y);
+    assert!(head(&desk).contains("program"));
     desk.typed("/cal");
     assert_eq!(desk.rows(), ["calm +13"]);
-    assert!(desk.text().contains("cal") && desk.ui.rect(desk.app.parts.list).y > before.y);
+    assert_eq!(desk.ui.rect(desk.app.parts.list), before, "nothing moves for it");
+    let all = desk.app.body.loads.len();
+    assert!(head(&desk).contains("/ cal") && head(&desk).contains(&format!("1 of {all}")));
     desk.key(Key::Escape);
     assert_eq!(desk.rows().len(), 3);
-    assert_eq!(desk.ui.rect(desk.app.parts.list), before, "the line to type in is gone");
+    assert!(head(&desk).contains("program"));
+    // and so does what everybody else has for it
+    let ctrl_f = KeyEvent { ctrl: true, ..KeyEvent::of_char('f') };
+    desk.ui.dispatch_key(&mut desk.app, &ctrl_f);
+    desk.typed("lou");
+    desk.ui.dispatch_key(&mut desk.app, &ctrl_f);
+    assert_eq!(desk.rows(), ["loud +52"]);
+    assert!(head(&desk).contains("/ lou"), "{}", head(&desk));
+    desk.key(Key::Escape);
     // the letters are commands again
     desk.typed("s");
     assert_ne!(desk.app.body.order(), Body::default().order());
 }
 
 #[test]
+fn what_was_found_is_chosen_and_stays_until_all_is_wanted_again() {
+    let mut desk = Desk::new(80, 24);
+    desk.typed("/LOU");
+    desk.key(Key::Enter);
+    assert_eq!((desk.app.chosen.as_deref(), desk.rows().len()), (Some("loud"), 1));
+    // now letters are commands, and what is looked for can be changed
+    desk.typed("x");
+    assert!(desk.text().contains("end it?"));
+    desk.key(Key::Escape);
+    desk.typed("/x");
+    assert_eq!(desk.rows().len(), 0);
+    assert!(desk.text().contains("No program is called that"), "{}", desk.text());
+    desk.key(Key::Backspace);
+    desk.key(Key::Down);
+    assert_eq!(desk.rows(), ["loud +52"]);
+    desk.key(Key::Escape);
+    assert_eq!((desk.rows().len(), desk.app.chosen.as_deref()), (3, Some("loud")));
+}
+
+#[test]
+fn each_beat_is_heard_once_while_the_field_moves() {
+    let mut desk = Desk::new(118, 40);
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let to = heard.clone();
+    desk.app.listener = Box::new(move |beat| to.borrow_mut().push(*beat));
+    (0..10).for_each(|_| desk.second());
+    let heard = heard.borrow();
+    // half of the one thread is in use, and that is 115 beats a minute
+    assert!((18..=20).contains(&heard.len()), "{}", heard.len());
+    assert!(heard.windows(2).all(|pair| pair[0].at < pair[1].at));
+    assert_eq!(heard.last(), desk.app.heart.beats().last());
+}
+
+#[test]
+fn a_program_that_is_pointed_at_is_named_once() {
+    let mut desk = Desk::new(118, 40);
+    desk.key(Key::Down);
+    let field = desk.ui.rect(desk.app.parts.field);
+    let row = desk.ui.screen().row_text(field.y + field.h - 2);
+    let names: String = row.chars().take(field.w as usize).collect();
+    assert_eq!(names.matches("loud").count(), 1, "{names}");
+}
+
+#[test]
 fn nothing_ends_before_it_was_asked_and_then_exactly_what_was_chosen() {
     let mut desk = Desk::new(104, 40);
     desk.typed("x");
-    assert!(!desk.text().contains("End it"), "nothing is chosen");
+    assert!(!desk.text().contains("end it?"), "nothing is chosen");
+    desk.key(Key::Escape);
+    desk.key(Key::Escape);
     desk.key(Key::Down);
     desk.typed("x");
-    assert!(desk.text().contains("End loud?"), "{}", desk.text());
+    assert!(desk.text().contains("end it?"), "{}", desk.text());
     assert!(desk.ended.borrow().is_empty());
     desk.key(Key::Escape);
-    assert!(!desk.text().contains("End loud?") && desk.ended.borrow().is_empty());
+    assert!(!desk.text().contains("end it?") && desk.ended.borrow().is_empty());
     desk.typed("x");
     desk.key(Key::Enter);
     assert_eq!(*desk.ended.borrow(), [((10, 17), How::Ask), ((11, 18), How::Ask)]);
+    desk.key(Key::Enter);
+    assert_eq!(desk.ended.borrow().len(), 2, "an answer is given once");
 }
 
 #[test]
@@ -209,7 +297,8 @@ fn what_belongs_to_the_system_is_not_even_asked_about() {
     (0..3).for_each(|_| desk.key(Key::Down));
     assert_eq!(desk.app.chosen.as_deref(), Some("root's"));
     desk.typed("x");
-    assert!(!desk.text().contains("End root's?"), "{}", desk.text());
+    assert!(!desk.text().contains("end it?"), "{}", desk.text());
+    assert!(desk.text().contains("it belongs to the system, not to you"), "{}", desk.text());
     assert!(desk.ended.borrow().is_empty());
 }
 
@@ -331,7 +420,9 @@ fn the_chosen_row_has_one_ground_all_along() {
 /// Ten minutes before the desk was set up: `old` works and works, and for the last five of them
 /// nobody recorded.
 fn with_a_past(w: i32, h: i32) -> (Desk, Folder) {
-    let folder = Folder::new(&format!("past-{w}"));
+    // tests run side by side, and each has a record of its own
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let folder = Folder::new(&format!("past-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
     let mut recorder = Recorder::open(&folder.0).unwrap().unwrap();
     for n in 0..60 {
         let kept = |name: &str, share: f32| Kept {
@@ -340,6 +431,7 @@ fn with_a_past(w: i32, h: i32) -> (Desk, Folder) {
             held: Held { ram: 300 << 20, swapped: 0 },
             count: 3,
             parts: vec![share],
+            traffic: Some(Traffic { disk: None, links: Pace { into: 2e4, out: 0.0 } }),
         };
         let memory = Memory { total: 16 << 30, available: 4 << 30, ..Memory::default() };
         let (share, loads) = (0.6, vec![kept("old", 0.5), kept("calm", 0.1)]);
@@ -372,7 +464,7 @@ fn a_drag_in_the_graph_takes_the_whole_screen_back_and_escape_to_now() {
     (0..5).for_each(|_| desk.second());
     assert_eq!(desk.app.time(), held, "it stays under the hand");
     let text = desk.text();
-    for told in ["+65 old", "today", " min ", "75%", "back to now"] {
+    for told in ["+65 old", "today", " min ", "75%"] {
         assert!(text.contains(told), "{told}:\n{text}");
     }
     assert!(!text.contains("loud"), "{text}");
@@ -387,11 +479,11 @@ fn a_drag_in_the_graph_takes_the_whole_screen_back_and_escape_to_now() {
     // nothing of what is gone can be ended
     desk.key(Key::Down);
     desk.typed("x");
-    assert!(desk.text().contains("This is the past") && !desk.text().contains("End it"));
+    assert!(desk.text().contains("this is the past") && !desk.text().contains("end it?"));
 
     desk.key(Key::Escape);
     assert_eq!(desk.rows(), ["loud +52", "calm +13", "root's ·"]);
-    assert!(!desk.text().contains("back to now") && desk.app.then().is_none());
+    assert!(!desk.text().contains("today") && desk.app.then().is_none());
     assert_eq!(desk.app.body.signs.cpu.trend.len(), 17, "it had gone on all the time");
 }
 
@@ -401,7 +493,7 @@ fn the_keys_go_back_and_over_what_nobody_recorded() {
     desk.typed(",");
     // the last there is lies before the time in which nobody recorded
     assert!((desk.app.time() - (WALL - 305.0)).abs() < 1.0, "{}", desk.app.time());
-    assert!(desk.text().contains("back to now") && desk.text().contains("old"), "{}", desk.text());
+    assert!(desk.app.then().is_some() && desk.text().contains("old"), "{}", desk.text());
     let then = desk.app.time();
     desk.typed(",");
     assert!(desk.app.time() < then - 4.0);
@@ -432,10 +524,10 @@ fn the_wheel_looks_closer_at_the_place_under_the_pointer() {
     let before = said(&mut desk);
     (0..4).for_each(|_| desk.mouse(MouseKind::WheelUp, x, y));
     settle(&mut desk);
-    assert!(desk.app.away && desk.text().contains("back to now"));
+    assert!(desk.app.away);
     assert!((said(&mut desk) - before).abs() <= 25, "{before} {}", said(&mut desk));
     desk.key(Key::Escape);
-    assert!(!desk.app.away && !desk.text().contains("back to now"));
+    assert!(!desk.app.away);
 }
 
 #[test]

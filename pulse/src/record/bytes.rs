@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{Frame, Kept, Names};
-use crate::body::{Pace, Waiting};
+use crate::body::{Pace, Traffic, Waiting};
 use crate::game::{Gait, Spell};
 use crate::read::vitals::{Battery, Charge, Doing};
 use crate::read::{Held, Memory};
@@ -47,6 +47,17 @@ impl Out {
             self.text(name);
             names.add(name.clone());
         }
+    }
+
+    /// What is known and what is not nothing, one bit each, and then those that are not.
+    fn traffic(&mut self, traffic: Option<Traffic>) {
+        let Some(Traffic { disk, links }) = traffic else { return self.number(0) };
+        let whole = |pace: Pace| [pace.into, pace.out].map(|by| by as u64);
+        let [disks, links] = [disk.unwrap_or_default(), links].map(whole);
+        let moves = |pace: [u64; 2]| u64::from(pace != [0; 2]);
+        self.number(1 | u64::from(disk.is_some()) << 1 | moves(disks) << 2 | moves(links) << 3);
+        let all = [disks, links].into_iter().filter(|pace| *pace != [0; 2]);
+        all.flatten().for_each(|by| self.number(by));
     }
 
     fn text(&mut self, text: &str) {
@@ -100,6 +111,18 @@ impl In<'_> {
         known(0, Some(self.text()?))
     }
 
+    fn traffic(&mut self) -> Option<Option<Traffic>> {
+        let bits = self.number()?;
+        let mut pace = |bit: u64| {
+            let moves = bits & bit != 0;
+            let mut by = || if moves { self.number().map(|by| by as f32) } else { Some(0.0) };
+            Some(Pace { into: by()?, out: by()? })
+        };
+        let (disk, links) = (pace(4)?, pace(8)?);
+        let disk = (bits & 2 != 0).then_some(disk);
+        Some((bits & 1 != 0).then_some(Traffic { disk, links }))
+    }
+
     fn text(&mut self) -> Option<Arc<str>> {
         let long = self.count()?;
         let (text, rest) = self.0.split_at(long);
@@ -128,7 +151,7 @@ pub fn write(frame: &Frame, names: &mut Names) -> Vec<u8> {
     for (maker, doing) in &frame.cards {
         out.number(MAKERS.iter().position(|known| known == maker).unwrap_or(0) as u64);
         out.number(u64::from(doing.is_some()));
-        if let Some(Doing { busy, heat, held }) = doing {
+        if let Some(Doing { busy, heat, held, .. }) = doing {
             out.maybe(busy.map(u64::from));
             out.maybe(heat.map(|heat| heat.max(0) as u64 / 100));
             out.maybe(held.map(|held| held >> 20));
@@ -162,6 +185,9 @@ pub fn write(frame: &Frame, names: &mut Names) -> Vec<u8> {
         out.number(game.waits.len() as u64);
         game.waits.iter().for_each(|wait| out.wait(*wait));
     }
+    // one who knows nothing of what follows reads on from the next frame
+    out.number(u64::from(frame.battery.and_then(|battery| battery.power).unwrap_or(0)));
+    frame.loads.iter().for_each(|load| out.traffic(load.traffic));
     let mut whole = (out.0.len() as u32).to_le_bytes().to_vec();
     whole.append(&mut out.0);
     whole
@@ -230,6 +256,7 @@ fn read(
                 busy: from.maybe()?.map(|busy| busy as u8),
                 heat: from.maybe()?.map(|heat| heat as i32 * 100),
                 held: from.maybe()?.map(|held| held << 20),
+                ..Doing::default()
             });
         }
         cards.push((*maker, doing));
@@ -245,6 +272,7 @@ fn read(
             full: full as u8,
             charge,
             left: from.maybe()?.map(Duration::from_secs),
+            power: None,
         });
     }
     let mut loads = Vec::new();
@@ -257,9 +285,9 @@ fn read(
         for _ in 0..from.count()? {
             parts.push(from.share()?);
         }
-        loads.push(Kept { name, share, held, count, parts });
+        loads.push(Kept { name, share, held, count, parts, traffic: None });
     }
-    // the last part, and only where a game was played: frames from before pulse knew any end here
+    // frames from before pulse knew games end here
     let many = if from.0.is_empty() { 0 } else { from.count()? };
     let mut games = Vec::with_capacity(many);
     for _ in 0..many {
@@ -271,6 +299,16 @@ fn read(
         let stutters = from.number()? as u32;
         let waits = (0..from.count()?).map(|_| from.wait()).collect::<Option<_>>()?;
         games.push(Spell { name, refresh, rate, low, usual, gait, stutters, waits });
+    }
+    // here those from before it asked what the battery gives, and then what each one moves
+    if !from.0.is_empty() {
+        let power = Some(from.number()? as u32).filter(|power| *power > 0);
+        battery.iter_mut().for_each(|battery| battery.power = power);
+    }
+    if !from.0.is_empty() {
+        for load in &mut loads {
+            load.traffic = from.traffic()?;
+        }
     }
     Some(Frame {
         at,

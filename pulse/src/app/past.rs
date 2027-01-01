@@ -5,7 +5,6 @@ use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, PoisonError};
 
-use qxtui::Rect;
 use qxtui::core::canvas::Canvas;
 use qxtui::core::theme::Theme;
 use qxtui::core::{Cx, Flags, Styled, View, Widget, WidgetId};
@@ -13,34 +12,40 @@ use qxtui::render::drawing::{Camera, Units};
 use qxtui::render::width;
 use qxtui::render::{Anchor, TextStyle};
 use qxtui::terminal::{MouseEvent, MouseKind};
+use qxtui::{Color, Rect};
 
 use super::head::MARGIN;
-use super::ink::{ago, clock, heat, warmth, when};
+use super::ink::{heat, warmth};
+use super::page::away;
 use super::play::{OPENS, shortened};
 use super::sight::Sight;
-use super::sketch::{At, Sketch, Words};
+use super::sketch::{At, Sketch, Words, grain};
 use super::then::Rather;
-use super::{Pulse, Took};
+use super::{Pulse, Took, strip};
+use crate::away::Event;
 use crate::body::{MOST, Moment, REST, Zone, worst};
 use crate::record::{GAP, Record};
+use crate::words::{ago, clock, hour, lasted, when};
 
 /// How much more one sees at each step of the wheel, and how far along time one slides, as a
 /// part of what is seen.
-const STEP: f64 = 1.4;
-const SLIDE: f64 = 0.12;
+pub const STEP: f64 = 1.4;
+pub const SLIDE: f64 = 0.12;
 /// What the times under it may be apart, in seconds.
 const TIMES: [i64; 13] = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10_800, 21_600, 43_200];
 /// Columns for the names of the zones.
-const NAMES: i32 = 9;
+pub const NAMES: i32 = 9;
 /// Units across from one point of the curve to the next, at least.
 const FINE: f32 = 0.8;
-/// And along the curve from one bend to the next.
-const BEND: f32 = 1.4;
+/// And along the curve from one bend to the next, for fine lines and for dots.
+pub const BEND: [f32; 2] = [0.5, 1.4];
 /// How wide half of a stutter's peak is, in units.
 const PEAK: f32 = 1.5;
-/// What lies under the curve: how far down to its foot each layer goes, and how dense it is.
-const FILL: [(f32, f32); 5] =
-    [(1.0, 0.035), (0.75, 0.025), (0.5, 0.025), (0.3, 0.03), (0.14, 0.035)];
+/// The light under the curve: how dense it is so far down to the foot, where nothing is left.
+pub const FILL: [(f32, f32); 5] =
+    [(0.0, 0.30), (0.12, 0.20), (0.35, 0.11), (0.65, 0.045), (1.0, 0.0)];
+/// And over it, up to the highest of the moments that one point stands for.
+const HAZE: [f32; 2] = [0.24, 0.07];
 
 pub struct PastView {
     curve: Sketch,
@@ -52,10 +57,12 @@ pub struct PastView {
     pointed: Option<f32>,
     /// How many units a second it moves.
     pace: f32,
-    /// How wide a column under the curve is, in units: some whole pixels.
-    grain: f32,
+    /// How large a pixel is, in units.
+    pixel: f32,
     /// The moment that is shown hangs on the pointer.
     held: bool,
+    /// Or all of the graph does: where the pointer was last.
+    pulled: Option<f32>,
     /// The games that have a line below the curve, and how many of those lines are open.
     games: Vec<Arc<str>>,
     lanes: f32,
@@ -69,9 +76,10 @@ impl Default for PastView {
             sight: Sight::default(),
             pointed: None,
             pace: 0.0,
-            grain: FINE,
+            pixel: FINE,
             last: 0.0,
             held: false,
+            pulled: None,
             games: Vec::new(),
             lanes: 1.0,
         }
@@ -125,6 +133,12 @@ impl Place {
         // over the highest there is room for its name
         let (top, foot) = (self.height * 0.17, self.height - 0.8);
         foot - (rate - REST) / (MOST - REST) * (foot - top)
+    }
+
+    /// The rate that is so high.
+    fn rate(&self, y: f32) -> f32 {
+        let [foot, top] = [REST, MOST].map(|rate| self.y(rate));
+        REST + (foot - y) / (foot - top) * (MOST - REST)
     }
 }
 
@@ -186,7 +200,7 @@ fn gather<'a>(points: &mut Vec<Point>, moments: impl Iterator<Item = &'a Moment>
 
 /// How steep the curve is at each point, so that it goes through all of them without a corner and
 /// never higher or lower than they are: between two that were measured it tells nothing new.
-fn slopes(line: &[At], alone: impl Fn(usize) -> bool) -> Vec<f32> {
+pub fn slopes(line: &[At], alone: impl Fn(usize) -> bool) -> Vec<f32> {
     let steep = |at: usize| {
         let ([x, y], [to_x, to_y]) = (line[at], line[at + 1]);
         (to_y - y) / (to_x - x).max(1e-3)
@@ -209,7 +223,7 @@ fn slopes(line: &[At], alone: impl Fn(usize) -> bool) -> Vec<f32> {
 
 /// How high a curve is part of the way from one height to another, `wide` further, as steep at
 /// each end as `slopes` says.
-fn bend(t: f32, wide: f32, [from, to]: [f32; 2], slopes: [f32; 2]) -> f32 {
+pub fn bend(t: f32, wide: f32, [from, to]: [f32; 2], slopes: [f32; 2]) -> f32 {
     let (t2, t3) = (t * t, t * t * t);
     let left = from * (2.0 * t3 - 3.0 * t2 + 1.0) + slopes[0] * wide * (t3 - 2.0 * t2 + t);
     left + to * (3.0 * t2 - 2.0 * t3) + slopes[1] * wide * (t3 - t2)
@@ -232,7 +246,7 @@ impl PastView {
             right,
             height: h,
             pace: (right - left) / self.span() as f32,
-            now: self.sight.end(app.seen()),
+            now: self.sight.seen(app.seen()),
         }
     }
 
@@ -253,7 +267,7 @@ impl PastView {
         cx.app.hold(self.held);
         if took == Took::Nothing {
             let text = "There is no past yet: pulse has only just begun to record it";
-            cx.ui.toast(text.to_owned());
+            cx.app.say_of_time(text);
         }
     }
 
@@ -270,6 +284,8 @@ impl PastView {
 
     fn draw(&mut self, app: &Pulse, canvas: &Canvas<'_>, place: Place) {
         let theme = canvas.theme();
+        // a height has one colour, whenever that was: nothing changes colour as it moves on
+        let color = |y: f32| heat(theme, place.rate(y));
         let then = app.then().map(|then| place.x(then.at));
         let curve = &mut self.curve;
         let dots = curve.dots();
@@ -287,45 +303,50 @@ impl PastView {
         }
         let foot = place.y(REST);
         let line: Vec<At> = self.points.iter().map(|p| [place.x(p.at), place.y(p.rate)]).collect();
-        let slopes = slopes(&line, |at| self.points[at].alone);
+        let alone = |at: usize| self.points[at].alone;
+        let peaks: Vec<At> =
+            line.iter().zip(&self.points).map(|(at, p)| [at[0], place.y(p.top.rate)]).collect();
+        let [slopes, steeps] = [&line, &peaks].map(|line| slopes(line, alone));
         // what came after the moment that is shown has not been yet
         let light = |x: f32| if then.is_some_and(|then| x > then + 0.1) { 0.35 } else { 1.0 };
-        // what lies under the curve, densest close to it, in columns of whole pixels: two that
-        // had one in common would show it
-        let grain = if dots { 1.0 } else { self.grain };
+        let wide = grain(self.pixel);
+        // dots have no light to spare
+        let columns = if dots { 0 } else { ((place.right - place.left) / wide) as usize };
         let mut at = 0;
-        for column in 0..((place.right - place.left) / grain) as i32 {
-            let x = place.left + (column as f32 + 0.5) * grain;
+        for column in 0..columns {
+            let x = place.left + (column as f32 + 0.5) * wide;
             while line.get(at + 1).is_some_and(|next| next[0] < x) {
                 at += 1;
             }
-            let Some(&[a, b]) = line.get(at..at + 2).and_then(|pair| pair.first_chunk()) else {
+            if line.get(at + 1).is_none() {
                 break;
-            };
-            let point = &self.points[at + 1];
-            if a[0] > x || point.alone {
+            }
+            if line[at][0] > x || alone(at + 1) {
                 continue;
             }
-            let (wide, slopes) = (b[0] - a[0], [slopes[at], slopes[at + 1]]);
-            let part = (x - a[0]) / wide;
-            let top = bend(part, wide, [a[1], b[1]], slopes);
+            let high = |line: &[At], slopes: &[f32]| {
+                let ([from, a], [to, b]) = (line[at], line[at + 1]);
+                let part = (x - from) / (to - from);
+                bend(part, to - from, [a, b], [slopes[at], slopes[at + 1]])
+            };
+            let (top, peak) = (high(&line, &slopes), high(&peaks, &steeps));
             let shown = light(x) * curve.open([x, top]);
-            let color = heat(theme, point.rate);
-            for (depth, alpha) in FILL {
-                let end = top + (foot - top) * depth;
-                curve.line([x, top], [x, end], grain, color, alpha * shown);
-            }
+            let fill = FILL.map(|(depth, alpha)| {
+                let y = top + (foot - top) * depth;
+                (y, color(y), alpha * shown)
+            });
+            curve.column(x, wide, fill);
             // and how high it went in between, where one point stands for many
-            let [from, to] = [&self.points[at], point].map(|point| place.y(point.top.rate));
-            let peak = from + (to - from) * part;
-            if top - peak > 0.4 && !dots {
-                let alpha = 0.22 * light(x) * curve.open([x, peak]);
-                curve.line([x, top], [x, peak], grain, heat(theme, point.top.rate), alpha);
+            if top - peak > 0.05 {
+                // out of nothing, as the two part
+                let shown = light(x) * curve.open([x, peak]) * ((top - peak) / 0.6).min(1.0);
+                let haze = [top, peak].into_iter().zip(HAZE);
+                curve.column(x, wide, haze.map(|(y, alpha)| (y, color(y), alpha * shown)));
             }
         }
         for (at, pair) in line.windows(2).enumerate() {
-            let ([a, b], point) = ([pair[0], pair[1]], &self.points[at + 1]);
-            if point.alone || b[0] <= place.left || a[0] >= place.right {
+            let [a, b] = [pair[0], pair[1]];
+            if alone(at + 1) || b[0] <= place.left || a[0] >= place.right {
                 continue;
             }
             let wide = b[0] - a[0];
@@ -335,28 +356,31 @@ impl PastView {
             };
             // only what is between the two ends is seen
             let (first, end) = (part(place.left), part(place.right));
-            let light = light(b[0]);
-            let color = heat(theme, point.rate);
-            let bends = (wide * (end - first) / BEND).ceil().max(1.0) as i32;
+            let bends = (wide * (end - first) / BEND[usize::from(dots)]).ceil().max(1.0) as i32;
             let mut from = on(first);
             for step in 1..=bends {
                 let to = on(first + (end - first) * step as f32 / bends as f32);
-                curve.stroke(from, to, 0.5, color, 0.95 * light * curve.open(to));
+                let shown = light(to[0]) * curve.open(to);
+                curve.stroke(from, to, 0.5, color(to[1]), 0.95 * shown);
                 from = to;
             }
         }
         if let Some(x) = then {
             let y = place.y(app.body.rate());
-            self.curve.line([x, 0.5], [x, foot], 0.3, theme.accent, 0.8);
-            self.curve.glow([x, y], 0.8, 5.0, theme.accent, 0.4);
-            self.curve.disc([x, y], 0.9, theme.accent, 1.0);
+            Self::mark(&mut self.curve, x, [y, foot], (theme.accent, 1.0));
         }
         if let Some(point) = self.found(app, place) {
-            let color = heat(theme, point.rate);
             let [x, y] = [place.x(point.at), place.y(point.rate)];
-            self.curve.line([x, 0.5], [x, foot], 0.3, theme.text, 0.35);
-            self.curve.glow([x, y], 0.8, 4.0, color, 0.35);
-            self.curve.disc([x, y], 0.9, color, 1.0);
+            Self::mark(&mut self.curve, x, [y, foot], (theme.text, 0.6));
+        }
+    }
+
+    /// A fine line where a moment is, the brightest where it meets the curve.
+    fn mark(curve: &mut Sketch, x: f32, [y, foot]: [f32; 2], (color, alpha): (Color, f32)) {
+        let mut last = [x, 0.5];
+        for (to, much) in [(0.5, 0.35), (y, 1.0), (foot, 0.35)] {
+            curve.stroke(last, [x, to], 0.3, color, alpha * much);
+            last = [x, to];
         }
     }
 
@@ -447,7 +471,17 @@ impl PastView {
             let [x, y] = units.cells([place.x(points[at].at), place.y(moment.rate)]);
             let edge = columns as f32 / 2.0;
             let x = x.min((canvas.width() - MARGIN) as f32 - edge);
-            let y = (y - 1.35).max(0.0);
+            // it stands over all that the curve does there, and not on the next peak
+            let over = points.iter().filter(|point| {
+                let off = units.cells([place.x(point.at), 0.0])[0] - x;
+                off.abs() <= edge + 0.5
+            });
+            let tops = over.map(|point| units.cells([0.0, place.y(point.top.rate)])[1]);
+            let y = tops.fold(y, f32::min) - 1.35;
+            if y < -0.4 {
+                continue;
+            }
+            let y = y.max(0.0);
             let area = Rect::new((x - edge) as i32 - 1, y as i32, columns + 3, 2);
             let free = taken.iter().all(|other| other.intersect(area).is_empty());
             if !free || area.x < NAMES {
@@ -499,6 +533,53 @@ impl PastView {
         words
     }
 
+    /// What is said of a moment that is pointed at below the graph: what happened then, or how
+    /// fast it beat.
+    fn told(app: &Pulse, theme: &Theme, w: i32, units: Units, at: f64) -> Option<(Words, At)> {
+        let mut words = Words::default();
+        let now = app.zone.show(app.seen());
+        words.say(format!("{}   ", hour(app.zone.show(at), now)), theme.dim, false);
+        let was = |event: &&Event| event.peak == at || (event.from..=event.to).contains(&at);
+        let events = app.pages.events.iter().flatten().filter(was);
+        let events = events.filter(|event| event.what.is_trouble());
+        if let Some(event) = events.min_by_key(|event| event.what.rank()) {
+            for (text, color, bold) in away::say(theme, event) {
+                words.say(text, color, bold);
+            }
+        } else {
+            let record = app.record.read().unwrap_or_else(PoisonError::into_inner);
+            // the record is a little behind what is now
+            let all = record.moments();
+            let moment = all.get(record.index(at)).or(all.last());
+            match moment.filter(|moment| (moment.at - at).abs() < GAP * 2.0) {
+                None => match record.hole(at).filter(|[from, to]| to - from > 600.0) {
+                    Some([from, to]) => {
+                        words.say("asleep or off for ", theme.dim, false);
+                        words.say(lasted(to - from), theme.text, false);
+                    }
+                    None => words.say("nobody recorded", theme.dim, false),
+                },
+                Some(moment) => {
+                    words.say(format!("{:.0} ", moment.rate), heat(theme, moment.rate), true);
+                    words.say(Zone::of(moment.rate).name(), theme.text, false);
+                    for cause in moment.causes.iter().take(2) {
+                        words.say(format!("   +{:.0} ", cause.beats), theme.text, true);
+                        words.say(cause.name.to_string(), theme.dim, false);
+                    }
+                    if let Some((game, _)) = moment.games.first() {
+                        words.say("   while ", theme.dim, false);
+                        words.say(game.to_string(), theme.text, false);
+                        words.say(" ran", theme.dim, false);
+                    }
+                }
+            }
+        }
+        let across = strip::across(app, units.of(w, 0)[0]);
+        let x = across.x(at) / 2.0 - words.wide() as f32 / 2.0;
+        let most = (w - MARGIN - words.wide()) as f32;
+        Some((words, [x.min(most).max(NAMES as f32), 0.0]))
+    }
+
     /// Where the words of the point under the pointer stand: beside the line that marks it, on
     /// the side with more room.
     fn said(
@@ -509,6 +590,9 @@ impl PastView {
         units: Units,
         place: Place,
     ) -> Option<(Words, At)> {
+        if let Some(at) = app.over {
+            return Self::told(app, theme, w, units, at);
+        }
         let point = self.found(app, place)?;
         let x = units.cells([place.x(point.at), 0.0])[0];
         let [before, after] = [x - 2.0 - NAMES as f32, (w - MARGIN) as f32 - x - 2.0];
@@ -518,7 +602,8 @@ impl PastView {
     }
 
     /// The clock along the foot, at whole minutes or hours of it.
-    fn paint_times(app: &Pulse, canvas: &mut Canvas<'_>, place: Place) {
+    /// The times below the graph, right of what stands there before the column `begin`.
+    fn paint_times(app: &Pulse, canvas: &mut Canvas<'_>, place: Place, begin: f32) {
         let theme = canvas.theme();
         let (units, y) = (canvas.units(), canvas.height() as f32 - 1.0);
         let far = |seconds: &&i64| **seconds as f32 * place.pace >= 24.0;
@@ -528,7 +613,7 @@ impl PastView {
         let ahead = now - place.now;
         // the one that is shown goes before the others
         let mut taken = f32::NEG_INFINITY;
-        if let Some(then) = app.then() {
+        if let Some(then) = app.then().filter(|_| begin == NAMES as f32) {
             taken = units.cells([place.x(then.at), 0.0])[0];
             let ink = TextStyle { fg: theme.accent, bg: theme.panel_bg, bold: false };
             let (least, most) = (NAMES as f32 + 4.0, (canvas.width() - MARGIN) as f32 - 4.0);
@@ -544,7 +629,7 @@ impl PastView {
             };
             let x = units.cells([place.x(at as f64 - ahead), 0.0])[0];
             let half = text.len() as f32 / 2.0;
-            let inside = x - half >= NAMES as f32 && x + half <= (canvas.width() - MARGIN) as f32;
+            let inside = x - half >= begin && x + half <= (canvas.width() - MARGIN) as f32;
             if inside && (x - taken).abs() >= half + 6.0 {
                 let ink = TextStyle { fg: theme.dim, bg: theme.panel_bg, bold: false };
                 canvas.free_text([x, y], &text, ink, Anchor::Middle);
@@ -558,7 +643,7 @@ impl Widget<Pulse> for PastView {
     type Event = ();
 
     fn flags(&self) -> Flags {
-        Flags { captures_mouse: true, ..Flags::default() }
+        Flags { captures_mouse: true, takes_right_button: true, ..Flags::default() }
     }
 
     /// It creeps: painting it for each frame would show the same picture many times.
@@ -567,17 +652,17 @@ impl Widget<Pulse> for PastView {
         {
             return cx.app.now.to_bits();
         }
-        let creeps = (cx.app.now * f64::from(self.pace.max(0.05)) * 20.0) as u64;
+        let over = cx.app.over.map(f64::to_bits);
+        let creeps = (cx.app.now * f64::from(self.pace.max(0.05) / self.pixel) * 4.0) as u64;
         // the moment that is shown moves with it, or under somebody's hand by itself
         let then = cx.app.then().map(|then| if then.held { then.at.to_bits() } else { 0 });
         let mut all = DefaultHasher::new();
-        (creeps, then, self.sight.is_away()).hash(&mut all);
+        (creeps, then, over, self.sight.is_away(), cx.app.time_stamp()).hash(&mut all);
         all.finish()
     }
 
     fn prepare(&mut self, cx: &mut Cx<'_, Pulse, ()>) {
-        let pixel = 2.0 / cx.ui.cell_pixels().w.max(1) as f32;
-        self.grain = (FINE / pixel).round().max(1.0) * pixel;
+        self.pixel = 2.0 / cx.ui.cell_pixels().w.max(1) as f32;
         let seconds = (cx.app.now - self.last).clamp(0.0, 0.1);
         self.last = cx.app.now;
         let step = seconds as f32 / OPENS;
@@ -595,6 +680,8 @@ impl Widget<Pulse> for PastView {
             self.sight.follow(then.at, known);
         }
         cx.app.away = self.sight.is_away();
+        let end = self.sight.seen(known[1]);
+        cx.app.sight = [end - self.sight.span(), end];
     }
 
     fn mouse(&mut self, cx: &mut Cx<'_, Pulse, ()>, event: &MouseEvent) -> bool {
@@ -621,6 +708,19 @@ impl Widget<Pulse> for PastView {
         }
         if event.kind == MouseKind::Press && event.button == 0 && x >= place.left {
             self.held = true;
+        }
+        // the other buttons take hold of the graph itself
+        let others = (1..=2).contains(&event.button);
+        match event.kind {
+            MouseKind::Press if others => self.pulled = Some(x),
+            MouseKind::Release => self.pulled = None,
+            _ if !others => self.pulled = None,
+            _ => {}
+        }
+        if let Some(from) = self.pulled {
+            self.pulled = Some(x);
+            self.sight.slide(f64::from((from - x) / (place.right - place.left)), known);
+            return true;
         }
         if self.held {
             // a release may have been lost on its way
@@ -661,7 +761,7 @@ impl Widget<Pulse> for PastView {
         self.curve.begin(canvas);
         let words = self.said(app, theme, w, units, place);
         if let Some((words, at)) = &words {
-            self.curve.leave(words.room(*at, units));
+            self.curve.leave(words.room(*at, units), 1.0);
         }
         self.draw(app, canvas, place);
         // in the empty row between the curve and the times, and those above it
@@ -673,7 +773,7 @@ impl Widget<Pulse> for PastView {
             self.trail(app, theme, place, (row + 0.7) * units.row, game);
         }
         let still = Camera { x: 0.0, y: 0.0, zoom: 1.0 };
-        let curve = (&self.curve.points, &self.curve.marks);
+        let curve = self.curve.drawn();
         canvas.drawing(Rect::new(0, 0, w, h), curve, still, theme.panel_bg);
 
         let mut above = f32::INFINITY;
@@ -695,10 +795,15 @@ impl Widget<Pulse> for PastView {
             canvas.free_text([0.5, *row], name, style, Anchor::Start);
         }
         self.games = games;
-        Self::paint_times(app, canvas, Place { height: 0.0, ..place });
+        let told = app.write_time(canvas, [NAMES, h - 1]);
+        let begin = told.map_or(NAMES as f32, |end| end as f32 + 2.0);
+        Self::paint_times(app, canvas, Place { height: 0.0, ..place }, begin);
+        // and before them how much of the day that is
+        let dim = TextStyle { fg: theme.dim, bg: theme.panel_bg, bold: false };
+        canvas.free_text([0.5, h as f32 - 1.0], &lasted(self.span()), dim, Anchor::Start);
         self.paint_peaks(app, canvas, place);
         if let Some((words, at)) = words {
-            words.paint(canvas, at);
+            words.paint(canvas, at, 1.0);
         }
     }
 

@@ -14,8 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use crate::body::{Body, Cause, Moment, Pace, UNKNOWN, Waiting, beats, rate};
+use crate::body::{Body, Cause, Moment, Pace, Traffic, UNKNOWN, Waiting, beats, rate};
 use crate::game::Spell;
+use crate::heart::Drive;
 use crate::read::vitals::{Battery, Doing};
 use crate::read::{Held, Memory};
 
@@ -61,6 +62,8 @@ pub struct Kept {
     /// How many processes it was, and the shares of the busiest.
     pub count: u32,
     pub parts: Vec<f32>,
+    /// Nothing in frames from before pulse looked for it.
+    pub traffic: Option<Traffic>,
 }
 
 impl Frame {
@@ -70,7 +73,8 @@ impl Frame {
         let told = body.loads.iter().filter(|l| l.share > 0.0002 || l.held.all() >= 1 << 20);
         let loads = told.map(|load| {
             let (name, count) = (load.name.clone(), load.count as u32);
-            Kept { name, share: load.share, held: load.held, count, parts: load.busy.clone() }
+            let (parts, traffic) = (load.busy.clone(), load.traffic);
+            Kept { name, share: load.share, held: load.held, count, parts, traffic }
         });
         let played = body.games.iter().filter(|play| !play.away);
         Self {
@@ -87,6 +91,12 @@ impl Frame {
             loads: loads.collect(),
             games: played.map(|play| Spell::of(play, at, EVERY.as_secs_f64())).collect(),
         }
+    }
+
+    /// What the heart was driven by.
+    pub fn drive(&self) -> Drive {
+        let tall = self.threads.iter().copied().fold(0.0, f32::max);
+        Drive { rate: rate(self.share), tall, uneven: self.waiting.worst().0.sqrt() }
     }
 
     /// What the graph of the past shows of it.
@@ -142,6 +152,13 @@ impl Record {
         let &(segment, offset) = self.places.get(index)?;
         let segment = self.segments.get(segment)?;
         bytes::frame(segment.bytes.get(offset..)?, &segment.names.all)
+    }
+
+    /// The frames after a time, `most` of them, the oldest first.
+    pub fn after(&self, at: f64, most: usize) -> Vec<Frame> {
+        let first = self.moments.partition_point(|moment| moment.at <= at);
+        let end = (first + most).min(self.moments.len());
+        (first..end).filter_map(|index| self.frame(index)).collect()
     }
 
     /// The first frame that ends at a time or later.

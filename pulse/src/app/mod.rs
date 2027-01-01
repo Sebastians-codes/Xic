@@ -1,54 +1,73 @@
 //! The screen.
 
+mod across;
+mod curve;
+mod deeds;
+mod errand;
 mod field;
+mod find;
+mod glide;
+mod goto;
 mod head;
 mod ink;
 mod list;
+mod offer;
+mod page;
+mod pages;
 mod past;
 mod play;
 mod ridges;
 mod sight;
 mod sketch;
+mod strip;
 #[cfg(test)]
 mod tests;
 mod then;
+mod travel;
 mod vitals;
+mod vivid;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use qxtui::Color;
 use qxtui::anim::{AnimId, Easing, Repeat, Transition};
 use qxtui::core::canvas::Canvas;
 use qxtui::core::theme::Theme;
-use qxtui::core::{
-    App, Cx, Flags, Id, OverlaySettings, Styled, Toast, ToastKind, Ui, View, Widget, WidgetId,
-};
+use qxtui::core::{App, Cx, Flags, Id, OverlaySettings, Styled, Toast, Ui, View, Widget, WidgetId};
 use qxtui::layout::{Direction, Style};
-use qxtui::render::key_hints::{HintColors, KeyHintStyle};
-use qxtui::render::{TextStyle, width};
-use qxtui::terminal::{Key, KeyEvent, PosixTerminal};
-use qxtui::widgets::{Container, Modal, ModalEvent, TextEvent, TextField};
+use qxtui::render::key_hints::KeyHintStyle;
+use qxtui::terminal::{Key, KeyEvent, MouseEvent, PosixTerminal};
+use qxtui::widgets::Container;
 
-use crate::accent::{self, Accent};
-use crate::body::{Body, KERNEL, LOOK, Load};
+use crate::accent::{self, Accent, Eye};
+use crate::body::{Body, LOOK, Load};
 use crate::clock::Zone;
 use crate::diagnosis::{Finding, Watch};
-use crate::end::{How, end};
-use crate::heart::Heart;
+use crate::end::{How, Target, end};
+use crate::heart::{Beat, Heart};
+use crate::home::Home;
 use crate::read::{Glance, Reader, Sample};
 use crate::record::{self, Reading, Recorder, Shared};
+use crate::session::Book;
+use crate::tell::{self, Said};
 use crate::xic;
 
+use errand::{Errand, Runner, Told};
 use field::{FieldEvent, FieldView};
-use head::{HeadView, MARGIN, MemoryView};
-use ink::when;
-use list::{ListEvent, ListView, Row};
+use glide::Seen;
+use goto::Entry;
+use head::{HeadView, MemoryView};
+use list::{ListEvent, ListView};
+use offer::{Offers, On};
+use page::{Act, Kind, PageView};
+use pages::Pages;
 use past::PastView;
 use play::PlayView;
 use sight::Known;
+use strip::{StripEvent, StripView};
 use then::{Rather, Then};
 
 /// The key of the one animation every living view has.
@@ -61,13 +80,16 @@ const GLANCES: u32 = 2;
 /// Seconds that are shown behind what was read last: a look and what may make one late. So what
 /// moves along with time never has to wait for the next one.
 const BEHIND: f64 = LOOK + 0.15;
-/// Columns from which the list stands beside the field; else it is below it.
+/// Columns from which the list stands beside the field, and those it has at least and at most.
+/// Else it is below it.
 const BESIDE: i32 = 118;
-const LIST: i32 = 60;
+const LIST: [i32; 2] = [60, 88];
 /// Rows from which there is room for the past, beside the field and below it, and for the field
 /// above the list.
 const FOR_PAST: i32 = 30;
 const FOR_PAST_BELOW: i32 = 46;
+/// And for one more row of the day.
+const FOR_MORE: i32 = 52;
 const FOR_FIELD: i32 = 26;
 /// And for the game, if one is played. Without it the game is one of the vital signs.
 const FOR_GAME: i32 = 38;
@@ -78,10 +100,14 @@ fn endless() -> Transition {
     Transition { duration: Duration::from_secs(1), repeat: Repeat::Loop, ..Transition::default() }
 }
 
-/// One process, named so that no other can be taken for it: its pid and when it began.
-pub type Target = (i32, u64);
 /// Ends a process.
 pub type Ender = Box<dyn Fn(Target, How) -> io::Result<()>>;
+
+/// Takes what is to be done beside the screen.
+pub type Courier = Box<dyn FnMut(Errand)>;
+
+/// Hears of each beat as it begins.
+pub type Listener = Box<dyn FnMut(&Beat)>;
 
 pub enum Msg {
     Look(Box<Sample>),
@@ -89,14 +115,25 @@ pub enum Msg {
     Found(Vec<Finding>),
     List(ListEvent),
     Field(FieldEvent),
-    Filter(String),
-    ToList,
+    Strip(StripEvent),
+    /// The record was read for the first time.
+    Read,
     /// The accent is to become this one.
     Accent(Accent),
     /// It is this one now, on its way there.
     Shade(Color),
-    End(Id<Modal<Pulse>>, Vec<Target>, Arc<str>, How),
-    Close(Id<Modal<Pulse>>),
+    End(Vec<Target>, Arc<str>, How),
+    Hold(Arc<str>, Vec<Target>, Option<u32>),
+    /// What is asked about a program is answered with this one of the answers.
+    Answer(usize),
+    /// Does what this key does to the chosen program.
+    Deed(char),
+    Nothing,
+    Page(Act),
+    /// A word of the last row was pressed.
+    Press(KeyEvent),
+    Told(Told),
+    Say(Toast),
 }
 
 /// What became of a wish to go back.
@@ -114,11 +151,24 @@ pub struct Pulse {
     /// What is shown: the machine as it is, or as it was.
     pub body: Body,
     pub heart: Heart,
+    /// The figures of it on their way.
+    seen: Seen,
     then: Option<Then>,
     /// The window has no room for the field, which else says what time is shown.
     small: bool,
-    /// The graph shows another time than now.
+    /// The graph shows another time than now, and which one it shows.
     away: bool,
+    sight: [f64; 2],
+    /// The moment that is pointed at below it.
+    over: Option<f64>,
+    /// The time that is typed, to go there.
+    entry: Option<Entry>,
+    /// What was said of the time, and when.
+    heard: Option<(&'static str, f64)>,
+    /// The window has no room for the graph, which else says it.
+    no_past: bool,
+    /// What can be done with the chosen program, where that is wanted.
+    offers: Offers,
     /// Rows there are for a game, for how many of them, and how many of those bands are open.
     for_game: i32,
     bands: usize,
@@ -131,11 +181,23 @@ pub struct Pulse {
     ahead: f64,
     /// The program that is chosen, in the list or on the field.
     chosen: Option<Arc<str>>,
+    /// The one process of it that is meant, if it is not all of them.
+    process: Option<i32>,
+    /// The letters go into what is looked for, and are no commands.
+    typing: bool,
     /// The change of the accent that is under way.
     fading: Option<AnimId>,
     ender: Ender,
-    /// The last day.
+    courier: Courier,
+    listener: Listener,
+    pages: Pages,
+    /// This process and those it was started by: the screen it is on.
+    line: Vec<u32>,
+    /// The last day, and whether the last minute was taken from it.
     pub record: Shared,
+    remembers: bool,
+    /// When pulse looked first.
+    began: Option<f64>,
     pub zone: Zone,
     /// What is wrong now.
     findings: Vec<Finding>,
@@ -146,12 +208,13 @@ struct Parts {
     upper: Id<Container>,
     side: Id<Container>,
     field: Id<FieldView>,
+    page: Id<PageView>,
     past: Id<PastView>,
+    strip: Id<StripView>,
     head: Id<HeadView>,
     play: Id<PlayView>,
     memory: Id<MemoryView>,
     list: Id<ListView>,
-    filter: Id<TextField>,
 }
 
 impl Pulse {
@@ -191,77 +254,22 @@ impl Pulse {
         [record.ends().map_or(f64::INFINITY, |[first, _]| first).min(seen).min(now), now]
     }
 
-    /// Goes a sixtieth of what the graph shows back or on.
-    fn step(&mut self, ui: &mut Ui<Self>, by: f64) {
-        let far = ui.get(self.parts.past).map_or(300.0, PastView::span) / 60.0;
-        let (at, rather) = match &self.then {
-            Some(then) if by < 0.0 => (then.at - far, Rather::Before),
-            Some(then) => (then.at + far, Rather::After),
-            None if by < 0.0 => (self.seen() - far.max(20.0), Rather::Before),
-            None => return,
-        };
-        let took = self.go_to(at, rather);
-        let (known, at) = (self.known(), self.time());
-        if let Some(past) = ui.get_mut(self.parts.past).filter(|_| took == Took::Then) {
-            past.sight().reveal(at, known);
-        }
-        if took == Took::Nothing {
-            ui.toast("There is no past yet: pulse has only just begun to record it".to_owned());
-        }
-    }
-
     fn load(&self, name: &str) -> Option<&Load> {
         self.body.loads.iter().find(|load| &*load.name == name)
     }
+}
 
-    /// Asks before anything is ended.
-    fn ask_end(&self, ui: &mut Ui<Self>, row: Row) {
-        if self.then.is_some() {
-            return ui.toast("This is the past: only what runs now can be ended".to_owned());
+impl Pulse {
+    /// Lets one type what to find in the list.
+    fn find(&mut self, ui: &mut Ui<Self>) {
+        // in a small window a page stands before it
+        if self.small {
+            self.shut();
         }
-        let (name, pid) = match row {
-            Row::Load(name) => (name, None),
-            Row::Part(name, pid) => (name, Some(pid)),
-        };
-        let Some(load) = self.load(&name).filter(|load| load.is_program()) else {
-            let what = if &*name == KERNEL { "The kernel's own threads" } else { "What is gone" };
-            return ui.toast(format!("{what} can't be ended"));
-        };
-        let parts = load.parts.iter().filter(|part| pid.is_none_or(|pid| pid == part.pid));
-        let (mine, others): (Vec<_>, Vec<_>) = parts.partition(|part| part.mine);
-        if mine.is_empty() {
-            let text = format!("{name} belongs to the system, not to you: pulse can't end it");
-            return ui.toast(Toast { kind: ToastKind::Warning, text, ..Toast::default() });
+        if let Some(list) = ui.get_mut(self.parts.list) {
+            list.find();
         }
-        let targets: Vec<Target> = mine.iter().map(|part| (part.pid, part.started)).collect();
-        let what = match (pid, targets.len()) {
-            (Some(pid), _) => format!("Process {pid} of {name}."),
-            (None, 1) => format!("{name} is one process."),
-            (None, n) => format!("{name} is {n} processes, and all of them end."),
-        };
-        let mut modal = Modal::new(format!("End {name}?")).line(what);
-        if !others.is_empty() {
-            modal = modal.line(format!("{} more belong to the system and stay.", others.len()));
-        }
-        modal = modal.line("What it has not saved may be lost.");
-        let modal = ui.open(modal.chip("End it").chip("Force it").chip("Leave it"));
-        ui.on(modal, move |event| match event {
-            ModalEvent::Chip(0) => Some(Msg::End(modal, targets.clone(), name.clone(), How::Ask)),
-            ModalEvent::Chip(1) => Some(Msg::End(modal, targets.clone(), name.clone(), How::Force)),
-            ModalEvent::Moved => None,
-            _ => Some(Msg::Close(modal)),
-        });
-    }
-
-    fn end(&self, ui: &mut Ui<Self>, targets: &[Target], name: &str, how: How) {
-        let failed = targets.iter().filter_map(|&target| (self.ender)(target, how).err());
-        let failed: Vec<io::Error> = failed.collect();
-        let (kind, text) = match failed.first() {
-            None if how == How::Ask => (ToastKind::Success, format!("{name} was asked to end")),
-            None => (ToastKind::Success, format!("{name} was ended")),
-            Some(why) => (ToastKind::Error, format!("{name} could not be ended: {why}")),
-        };
-        ui.toast(Toast { kind, text, ..Toast::default() });
+        ui.focus(self.parts.list);
     }
 }
 
@@ -273,24 +281,57 @@ impl App for Pulse {
             Msg::Look(sample) => {
                 self.set_clock(ui.clock_mut().now().as_secs_f64(), sample.wall);
                 self.live_body().take(*sample);
+                self.remember();
+                self.ask();
             }
             Msg::Found(findings) => self.findings = findings,
+            Msg::Read => (self.courier)(Errand::Read),
+            Msg::Strip(event) => self.travel(ui, event),
             Msg::Glance(glance) => self.live_body().glance(glance),
-            Msg::List(ListEvent::End(row)) => self.ask_end(ui, row),
-            Msg::Field(FieldEvent::Choose(name)) => {
-                let room = (ui.rect(self.parts.list).h - 1).max(1) as usize;
-                if let Some(list) = ui.get_mut(self.parts.list) {
-                    list.choose(self, &name, room);
+            Msg::List(ListEvent::End) => self.act(ui, 'x'),
+            Msg::List(ListEvent::Offer) => self.unfold(ui, Some(On::Row)),
+            Msg::List(ListEvent::Answer(nth)) => self.answer(ui, nth),
+            Msg::List(ListEvent::About) => {
+                if self.pages.shown() != Some(Kind::About) {
+                    self.toggle(ui, Kind::About);
                 }
+            }
+            Msg::Field(FieldEvent::Away) => self.toggle(ui, Kind::Away),
+            Msg::Page(Act::Visit(at, name)) => self.visit(ui, at, name),
+            Msg::Page(Act::Travel(event)) => self.travel(ui, event),
+            Msg::Page(Act::Choose(name)) => self.choose(ui, &name),
+            Msg::Page(Act::Process(name, pid)) => self.choose_process(ui, &name, pid),
+            Msg::Page(Act::Answer(nth)) => self.answer(ui, nth),
+            Msg::Page(Act::Press(ch)) => {
+                let key = match ch {
+                    '\n' => KeyEvent::of(Key::Enter),
+                    ' ' => KeyEvent::of(Key::Space),
+                    ch => KeyEvent::of_char(ch),
+                };
+                ui.dispatch_key(self, &key);
+            }
+            Msg::Press(key) => {
+                ui.dispatch_key(self, &key);
+            }
+            Msg::Told(told) => self.hear(told),
+            Msg::Say(toast) => self.say(toast),
+            Msg::Field(FieldEvent::Choose(name)) => {
+                self.choose(ui, &name);
                 ui.focus(self.parts.list);
             }
-            Msg::List(ListEvent::Sort(order)) => self.body.set_order(order),
-            Msg::Filter(text) => {
-                if let Some(list) = ui.get_mut(self.parts.list) {
-                    list.set_filter(&text);
+            Msg::Field(FieldEvent::Offer(name)) => {
+                self.choose(ui, &name);
+                ui.focus(self.parts.list);
+                self.unfold(ui, Some(On::Field));
+            }
+            Msg::Field(FieldEvent::Answer(nth)) => self.answer(ui, nth),
+            Msg::Field(FieldEvent::About(name)) => {
+                self.choose(ui, &name);
+                if self.pages.wanted() != Some(Kind::About) {
+                    self.toggle(ui, Kind::About);
                 }
             }
-            Msg::ToList => ui.focus(self.parts.list),
+            Msg::List(ListEvent::Sort(order)) => self.body.set_order(order),
             Msg::Accent(Accent { color, fade }) => {
                 if let Some(earlier) = self.fading.take() {
                     ui.cancel(earlier);
@@ -312,35 +353,45 @@ impl App for Pulse {
                 let theme = Theme { accent, ..ui.theme().clone() };
                 ui.set_theme(theme);
             }
-            Msg::End(modal, targets, name, how) => {
-                ui.close(modal);
-                self.end(ui, &targets, &name, how);
+            Msg::End(targets, name, how) => self.signal(&targets, &name, how),
+            Msg::Hold(name, targets, limit) => {
+                (self.courier)(Errand::Hold { name, targets, limit });
             }
-            Msg::Close(modal) => ui.close(modal),
+            Msg::Answer(nth) => self.answer(ui, nth),
+            Msg::Deed(what) => self.deed(ui, what),
+            Msg::Nothing => {}
         }
     }
 
+    fn mouse_preview(&mut self, _ui: &mut Ui<Self>, _event: &MouseEvent) -> bool {
+        self.is_here();
+        false
+    }
+
     fn key_preview(&mut self, ui: &mut Ui<Self>, key: &KeyEvent) -> bool {
+        self.is_here();
         if key.is_ctrl('c') {
             ui.quit();
             return true;
         }
-        let typing = ui.focused() == Some(self.parts.filter.into());
-        if typing && matches!(key.key, Key::Escape | Key::Down) {
-            if key.key == Key::Escape {
-                if let Some(filter) = ui.get_mut(self.parts.filter) {
-                    filter.set_text("");
-                }
-                if let Some(list) = ui.get_mut(self.parts.list) {
-                    list.set_filter("");
-                }
-                ui.set_collapsed(self.parts.filter, true);
-            }
-            ui.focus(self.parts.list);
+        if self.answers(ui, key) || self.travels(ui, key) {
+            return true;
+        }
+        if key.key == Key::Space && !self.typing {
+            self.unfold(ui, None);
+            return true;
+        }
+        if let Some(list) = ui.get_mut(self.parts.list)
+            && key.key == Key::Escape
+            && list.show_all()
+        {
+            return true;
+        }
+        if key.key == Key::Escape && self.shut() {
             return true;
         }
         let away = self.then.is_some() || self.away;
-        if key.key != Key::Escape || typing || !away {
+        if key.key != Key::Escape || !away {
             return false;
         }
         self.to_now();
@@ -351,84 +402,27 @@ impl App for Pulse {
     }
 
     fn on_key(&mut self, ui: &mut Ui<Self>, key: &KeyEvent) {
+        if key.is_ctrl('f') {
+            return self.find(ui);
+        }
         match key.ch {
             'q' => ui.quit(),
-            '/' => {
-                ui.set_collapsed(self.parts.filter, false);
-                ui.focus(self.parts.filter);
-            }
+            '/' => self.find(ui),
             's' => self.body.set_order(self.body.order().next()),
             ',' => self.step(ui, -1.0),
             '.' => self.step(ui, 1.0),
-            'x' => {
-                let row = ui.get(self.parts.list).and_then(|list| list.chosen().cloned());
-                if let Some(row) = row {
-                    self.ask_end(ui, row);
-                }
-            }
+            '[' => self.go_to_event(ui, false),
+            ']' => self.go_to_event(ui, true),
+            '+' | '=' => self.look_closer(ui, true),
+            '-' => self.look_closer(ui, false),
+            't' => self.entry = Some(Entry::default()),
+            'i' => self.act(ui, 'i'),
+            'a' => self.toggle(ui, Kind::Away),
+            'b' => self.toggle(ui, Kind::Battery),
+            'g' => self.toggle(ui, Kind::Games),
+            '?' => self.toggle(ui, Kind::Keys),
+            'x' | 'p' | 'l' | 'w' => self.act(ui, key.ch),
             _ => {}
-        }
-    }
-}
-
-/// What the keys do, along the last row.
-struct Keys;
-
-impl Styled for Keys {}
-
-impl Widget<Pulse> for Keys {
-    type Event = ();
-
-    fn watch(&self, cx: &View<'_, Pulse>) -> u64 {
-        cx.app.then().map_or(u64::from(cx.app.away), |_| cx.app.look().to_bits())
-    }
-
-    fn paint(&mut self, cx: &View<'_, Pulse>, canvas: &mut Canvas<'_>) {
-        let theme = cx.theme();
-        canvas.fill(theme.panel_bg);
-        let colors = HintColors { fg: theme.text, bg: theme.panel_bg, cap_bg: theme.faint };
-        let ink = TextStyle { fg: theme.dim, bg: theme.panel_bg, bold: false };
-        let now = [
-            ("up", ""),
-            ("down", "choose"),
-            ("enter", "processes"),
-            ("x", "end it"),
-            ("s", "sort"),
-            ("/", "find"),
-            (",", "go back"),
-            ("q", "quit"),
-        ];
-        let then = [
-            ("esc", "back to now"),
-            (",", "earlier"),
-            (".", "later"),
-            ("up", ""),
-            ("down", "choose"),
-            ("s", "sort"),
-            ("/", "find"),
-            ("q", "quit"),
-        ];
-        let away = [("esc", "back to now")].into_iter().filter(|_| cx.app.away);
-        let keys: Vec<_> = match cx.app.then {
-            Some(_) => then.to_vec(),
-            None => away.chain(now).collect(),
-        };
-        let mut x = MARGIN;
-        let mut end = canvas.width();
-        if let Some(then) = cx.app.then().filter(|_| cx.app.small) {
-            let app = cx.app;
-            let time = when(app.zone.show(then.at), app.zone.show(app.seen()));
-            let accent = TextStyle { fg: theme.accent, ..ink };
-            canvas.text_right(0, &time, accent, MARGIN);
-            end -= MARGIN + width::of_text(&time);
-        }
-        for (key, what) in keys {
-            if x + width::of_text(key) + width::of_text(what) + 4 > end {
-                break;
-            }
-            x += canvas.key_hint(x, 0, key, colors) + 1;
-            // two keys that belong together stand together
-            x += canvas.text(x, 0, what, ink) + if what.is_empty() { 0 } else { 3 };
         }
     }
 }
@@ -454,10 +448,13 @@ impl Widget<Pulse> for Page {
         let least = if beside { FOR_GAME } else { FOR_GAME_BELOW };
         cx.app.for_game = if h < least { 0 } else { (h / 8).clamp(6, 8) };
         cx.app.bands = if h < least { 0 } else { 1 + ((h - least) / 8) as usize };
+        cx.app.make_room(&mut cx.ui);
+        cx.ui.set_collapsed(cx.app.parts.memory, h < FOR_FIELD);
+        let no_past = h < if beside { FOR_PAST } else { FOR_PAST_BELOW };
+        cx.app.no_past = no_past;
         let parts = &cx.app.parts;
-        cx.ui.set_collapsed(parts.field, cx.app.small);
-        cx.ui.set_collapsed(parts.memory, h < FOR_FIELD);
-        cx.ui.set_collapsed(parts.past, h < if beside { FOR_PAST } else { FOR_PAST_BELOW });
+        cx.ui.set_collapsed(parts.past, no_past);
+        cx.ui.set_collapsed(parts.strip, no_past);
         let set = |ui: &mut Ui<Pulse>, id: WidgetId, to: &dyn Fn(&mut Style)| {
             let mut style = ui.style(id).copied().unwrap_or_default();
             let was = style;
@@ -470,8 +467,12 @@ impl Widget<Pulse> for Page {
         };
         let across = if beside { Direction::Row } else { Direction::Column };
         set(&mut cx.ui, parts.upper.into(), &|style| style.direction = across);
+        // a high window has the day a little higher, and away from the graph
+        let high = strip::ROWS + i32::from(h >= FOR_MORE);
+        set(&mut cx.ui, parts.strip.into(), &|style| style.height = Some(high));
         set(&mut cx.ui, parts.side.into(), &|style| {
-            style.width = beside.then_some(LIST);
+            // a wide window has it wider: names are long
+            style.width = beside.then_some((w * 9 / 25).clamp(LIST[0], LIST[1]));
             style.grow = if beside { 0.0 } else { 1.0 };
         });
         let rows = (h / 5).clamp(4, 8);
@@ -481,7 +482,7 @@ impl Widget<Pulse> for Page {
     fn paint(&mut self, _cx: &View<'_, Pulse>, _canvas: &mut Canvas<'_>) {}
 }
 
-pub fn build(ui: &mut Ui<Pulse>, ender: Ender) -> Pulse {
+pub fn build(ui: &mut Ui<Pulse>, ender: Ender, courier: Courier) -> Pulse {
     let mut theme = Theme::very_vague();
     theme.key_hints = KeyHintStyle::Caps;
     ui.set_theme(theme);
@@ -499,28 +500,34 @@ pub fn build(ui: &mut Ui<Pulse>, ender: Ender) -> Pulse {
     let field = ui.add(upper, FieldView::default().grow(1.0));
     ui.on(field, |event| Some(Msg::Field(event)));
 
+    let page_view = ui.add(upper, PageView::default().grow(1.0));
+    ui.set_collapsed(page_view, true);
+    ui.on(page_view, |act| Some(Msg::Page(act)));
+
     let side = ui.add(upper, Container::column());
     let past = ui.add(side, PastView::default().height(11));
-    let filter = TextField::new().placeholder("find a program");
-    let filter = ui.add(side, filter.height(1));
-    ui.set_collapsed(filter, true);
-    ui.on(filter, |event| match event {
-        TextEvent::Changed(text) => Some(Msg::Filter(text)),
-        TextEvent::Submitted(_) => Some(Msg::ToList),
-    });
+    let strip = ui.add(side, StripView::default().height(strip::ROWS));
+    ui.on(strip, |event| Some(Msg::Strip(event)));
     let list = ui.add(side, ListView::default().grow(1.0));
     ui.on(list, |event| Some(Msg::List(event)));
     ui.focus(list);
 
     let memory = ui.add(page, MemoryView::default().height(2));
-    ui.add(page, Keys.height(1));
+    ui.on(memory, |()| Some(Msg::Press(KeyEvent::of_char('?'))));
 
     Pulse {
         body: Body::default(),
         heart: Heart::default(),
+        seen: Seen::default(),
         then: None,
         small: false,
         away: false,
+        sight: [0.0, 1.0],
+        over: None,
+        entry: None,
+        heard: None,
+        no_past: false,
+        offers: Offers::default(),
         for_game: 0,
         bands: 0,
         opened: 0.0,
@@ -528,12 +535,20 @@ pub fn build(ui: &mut Ui<Pulse>, ender: Ender) -> Pulse {
         looked: (0.0, 0.0),
         ahead: 0.0,
         chosen: None,
+        process: None,
+        typing: false,
         fading: None,
         ender,
+        courier,
+        listener: Box::new(|_| {}),
+        pages: Pages::default(),
+        line: Vec::new(),
         record: Shared::default(),
+        remembers: false,
+        began: None,
         zone: Zone::default(),
         findings: Vec::new(),
-        parts: Parts { upper, side, field, past, head, play, memory, list, filter },
+        parts: Parts { upper, side, field, page: page_view, past, strip, head, play, memory, list },
     }
 }
 
@@ -542,6 +557,8 @@ struct Keeper {
     folder: PathBuf,
     reading: Reading,
     recorder: Option<Recorder>,
+    /// The games that were played, which outlive the record.
+    book: Book,
     watch: Watch,
     /// Looks since it last read what is new.
     looks: u32,
@@ -550,7 +567,8 @@ struct Keeper {
 impl Keeper {
     fn new(folder: PathBuf, record: Shared) -> Self {
         let reading = Reading::new(folder.clone(), record);
-        Self { folder, reading, recorder: None, watch: Watch::default(), looks: 0 }
+        let book = Book::open(&folder);
+        Self { folder, reading, recorder: None, book, watch: Watch::default(), looks: 0 }
     }
 
     /// A record that can't be kept is no reason to show nothing: then the past is short. Answers
@@ -561,7 +579,16 @@ impl Keeper {
             if self.recorder.is_none() {
                 self.recorder = Recorder::open(&self.folder).ok().flatten();
             }
-            let _ = self.reading.look(sample.wall, |frame| over |= self.watch.take(frame));
+            let writes = self.recorder.is_some();
+            let _ = self.reading.look(sample.wall, |frame| {
+                over |= self.watch.take(frame);
+                // whoever writes the record writes this down as well
+                if writes {
+                    let _ = self.book.write(frame);
+                } else {
+                    self.book.take(frame);
+                }
+            });
         }
         self.looks += 1;
         if let Some(recorder) = &mut self.recorder
@@ -580,35 +607,73 @@ pub fn run(accent: Option<Color>) -> io::Result<()> {
     let terminal = PosixTerminal::new()?;
     say(NAMED)?;
     ui.connect(terminal)?;
-    let mut app =
-        build(&mut ui, Box::new(|(pid, started), how| end(Path::new("/proc"), pid, started, how)));
+    let variable = |name: &str| std::env::var(name).ok();
+    let (courier, errands) = mpsc::channel::<Errand>();
+    let mut app = build(
+        &mut ui,
+        Box::new(|(pid, started), how| end(Path::new("/proc"), pid, started, how)),
+        Box::new(move |errand| {
+            let _ = courier.send(errand);
+        }),
+    );
     app.zone = Zone::here();
+    let home = Home::of(Path::new("/proc"), std::process::id(), variable);
+    app.line.clone_from(&home.line);
+    let folder = record::folder(variable);
+    let sender = ui.sender();
+    let post = move |msg| {
+        sender.post(msg);
+        true
+    };
+    let mut runner = Runner::new("/proc".into(), folder.clone(), app.record.clone(), post);
+    (runner.xic, runner.xiq) = (xic::socket(variable), tell::socket(variable));
+    runner.sys = Some("/sys".into());
+    runner.home = variable("HOME").filter(|home| home.len() > 1);
+    let wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    app.is_back(runner.last_here(), wall.unwrap_or_default().as_secs_f64());
+    std::thread::Builder::new().name("pulse-errand".into()).spawn(move || runner.run(&errands))?;
+    if let Some(socket) = tell::socket(variable) {
+        let (to, beats) = mpsc::channel::<Beat>();
+        app.listener = Box::new(move |beat| {
+            let _ = to.send(*beat);
+        });
+        let own = std::process::id();
+        std::thread::Builder::new().name("pulse-tell".into()).spawn(move || {
+            for beat in beats {
+                let said = Said { from: own, drive: beat.drive, gap: Some(beat.gap) };
+                let _ = xic::ask(&socket, &said.to_string());
+            }
+        })?;
+    }
     let sender = ui.sender();
     if let Some(accent) = accent {
         sender.post(Msg::Shade(accent));
-    } else if let Some(socket) = xic::socket(|name| std::env::var(name).ok()) {
+    } else if let Some(socket) = xic::socket(variable) {
         let sender = ui.sender();
         std::thread::Builder::new().name("pulse-accent".into()).spawn(move || {
-            accent::follow(&socket, |accent| {
+            accent::follow(&socket, Eye::new(home), |accent| {
                 sender.post(Msg::Accent(accent));
                 true
             });
         })?;
     }
-    let folder = record::folder(|name| std::env::var(name).ok());
     let record = app.record.clone();
     std::thread::Builder::new().name("pulse-read".into()).spawn(move || {
-        let mut reader = Reader::here(Duration::from_secs(1));
+        let mut reader = Reader::here(Duration::from_secs(1)).with_flows();
         sender.post(Msg::Look(Box::new(reader.read())));
         // two looks make the first figures: they are there at once
         std::thread::sleep(EVERY / 4);
         let mut keeper = folder.map(|folder| Keeper::new(folder, record));
         let mut next = Instant::now();
+        let mut first = true;
         loop {
             let sample = reader.read();
             sender.post(Msg::Look(Box::new(sample.clone())));
             if let Some(findings) = keeper.as_mut().and_then(|keeper| keeper.take(&sample)) {
                 sender.post(Msg::Found(findings));
+            }
+            if std::mem::take(&mut first) {
+                sender.post(Msg::Read);
             }
             for glance in 0..GLANCES {
                 if glance > 0 {

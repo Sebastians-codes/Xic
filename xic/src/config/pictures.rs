@@ -2,6 +2,18 @@
 
 use super::{Keep, Privileged, SCREEN_CAPTURE, Way};
 
+/// The program that runs, whatever has been installed since under its name.
+pub const OURSELVES: &str = "/proc/self/exe";
+/// What this same program is called where programs are listed while it does
+/// one of these, by its first argument.
+pub const HELPERS: [(&str, &str); 5] = [
+    ("portal", "xic-portal"),
+    ("shot", "xic-shot"),
+    ("clip", "xic-grec"),
+    ("record", "xic-rec"),
+    ("sound", "xic-sound"),
+];
+
 /// Started with a session that has a D-Bus session bus of its own, for the day
 /// ours fails: `xic-portals.conf` asks it for nothing. `-r` takes the bus name
 /// from one left over.
@@ -19,28 +31,28 @@ pub const PORTAL: Privileged = Privileged {
 /// `own`.
 pub const SCREENCAST: Privileged = Privileged {
     name: "xic's own screen-share portal",
-    argv: &["/proc/self/exe", "portal"],
+    argv: &[OURSELVES, "portal"],
     enabled: SCREEN_CAPTURE,
     keep: Keep::Running,
     way: Way::Listening,
 };
 /// Saves a screenshot and puts it on the clipboard: this same program, told
 /// the picture's size and which part of it to take, the pixels its input.
-pub const SHOT: &[&str] = &["/proc/self/exe", "shot"];
+pub const SHOT: &[&str] = &[OURSELVES, "shot"];
 /// Keeps a game's last seconds and saves them: this same program, told the
 /// connector, how many seconds, how many megabits each, how many pictures each,
 /// whose sound, whether with the microphone, and the game's app id, process and
 /// title.
-pub const CLIP: &[&str] = &["/proc/self/exe", "clip"];
+pub const CLIP: &[&str] = &[OURSELVES, "clip"];
 /// Records anything until it is told to end: this same program, told the
 /// connector, what it is of, how many megabits and pictures a second, whose
 /// sound, whether with the microphone, and the window's app id, process and
 /// title.
-pub const RECORD: &[&str] = &["/proc/self/exe", "record"];
+pub const RECORD: &[&str] = &[OURSELVES, "record"];
 /// Keeps the last seconds of all sound, or records it, with no pictures: this
 /// same program, told `keep` and how many seconds, or `record`, and whether
 /// with the microphone.
-pub const SOUND: &[&str] = &["/proc/self/exe", "sound"];
+pub const SOUND: &[&str] = &[OURSELVES, "sound"];
 /// Tells the user of a clip, or of a setting that did not work. Critical, or it would be held back until the game
 /// is over; it goes by itself.
 pub const CLIP_TELLER: &[&str] = &["notify-send", "-a", "xic", "-u", "critical", "-t", "3000"];

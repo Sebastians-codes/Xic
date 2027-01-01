@@ -82,7 +82,8 @@ impl Anim {
         (self.value - self.target).abs() > self.eps || self.vel.abs() > self.eps
     }
 
-    /// Advance by `dt` seconds. Returns true if still animating.
+    /// Advance by `dt` seconds. Returns whether it moved, which is to be drawn:
+    /// true also of the step that arrives.
     pub fn step(&mut self, dt: f32) -> bool {
         if !self.is_active() {
             self.value = self.target;
@@ -101,7 +102,10 @@ impl Anim {
             self.vel += a * h;
             self.value += self.vel * h;
         }
-        self.is_active()
+        if !self.is_active() {
+            self.set(self.target);
+        }
+        true
     }
 }
 
@@ -184,6 +188,7 @@ impl Tween {
         self.t < 1.0
     }
 
+    /// Advance by `dt` seconds. Returns whether it moved, as [`Anim::step`].
     pub fn step(&mut self, dt: f32) -> bool {
         if self.t >= 1.0 {
             return false;
@@ -192,7 +197,7 @@ impl Tween {
         let dt = dt.min(0.05);
         self.t = (self.t + dt / self.dur).min(1.0);
         self.value = self.from + (self.to - self.from) * self.ease.apply(self.t);
-        self.is_active()
+        true
     }
 }
 
@@ -219,6 +224,26 @@ mod tests {
         assert!(!active, "must eventually settle");
         assert!((a.value() - 1.0).abs() < 0.001, "lands on target, got {}", a.value());
         assert!(frames < 120, "settles within ~2s, took {frames} frames");
+    }
+
+    /// Whoever draws a frame for each step that moved ends on the target: a
+    /// panel that rolls up would else keep its last strip on the screen.
+    #[test]
+    fn the_step_that_arrives_is_told_and_none_after_it() {
+        fn drawn(mut step: impl FnMut() -> (bool, f32)) -> (f32, bool) {
+            let mut seen = 1.0;
+            while let (true, now) = step() {
+                seen = now;
+            }
+            (seen, step().0)
+        }
+        for dt in [1.0 / 60.0, 1.0 / 165.0, 0.05] {
+            let (mut tween, mut spring) = (Tween::new(1.0, 0.32), Anim::new(1.0));
+            tween.to(0.0);
+            spring.to(0.0);
+            assert_eq!(drawn(|| (tween.step(dt), tween.value())), (0.0, false), "{dt}");
+            assert_eq!(drawn(|| (spring.step(dt), spring.value())), (0.0, false), "{dt}");
+        }
     }
 
     #[test]

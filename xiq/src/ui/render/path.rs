@@ -535,7 +535,7 @@ pub enum Icon {
     SpeakerMuted,
     /// A sun (screen brightness).
     Sun,
-    /// Wi-Fi (arcs over a dot), and a wired network (three linked boxes).
+    /// Wi-Fi (arcs over a dot), and a wired network (the port its plug goes into).
     Wifi,
     Ethernet,
     /// Bluetooth's rune.
@@ -742,15 +742,18 @@ pub fn fill_icon(buf: &mut Buf, icon: Icon, x: f32, y: f32, s: f32, color: [u8; 
                 arc_band(cx, cy, s * 0.68, s * 0.78, a0, a1),
             ]
         }
-        Icon::Ethernet => vec![
-            rect_poly(x + s * 0.34, y + s * 0.06, s * 0.32, s * 0.28),
-            rect_poly(x + s * 0.45, y + s * 0.34, s * 0.1, s * 0.12),
-            rect_poly(x + s * 0.14, y + s * 0.46, s * 0.72, s * 0.09),
-            rect_poly(x + s * 0.14, y + s * 0.55, s * 0.09, s * 0.11),
-            rect_poly(x + s * 0.77, y + s * 0.55, s * 0.09, s * 0.11),
-            rect_poly(x + s * 0.03, y + s * 0.66, s * 0.31, s * 0.28),
-            rect_poly(x + s * 0.66, y + s * 0.66, s * 0.31, s * 0.28),
-        ],
+        Icon::Ethernet => {
+            // A round frame, as one line out around it and back inside, and in
+            // it the hole for the plug with the step for its latch.
+            let p = |a: f32, b: f32| (x + s * a, y + s * b);
+            let square = |at: f32, r: f32| rounded(&[p(at, at), p(1.0 - at, at), p(1.0 - at, 1.0 - at), p(at, 1.0 - at)], s * r);
+            let (mut frame, mut inside) = (square(0.05, 0.2), square(0.15, 0.12));
+            frame.push(frame[0]);
+            inside.push(inside[0]);
+            frame.extend(inside.into_iter().rev());
+            let hole = [(0.25, 0.45), (0.37, 0.45), (0.37, 0.32), (0.63, 0.32), (0.63, 0.45), (0.75, 0.45), (0.75, 0.74), (0.25, 0.74)];
+            vec![frame, rounded(&hole.map(|(a, b)| p(a, b)), s * 0.03)]
+        }
         Icon::Bluetooth => {
             let p = |a: f32, b: f32| (x + s * a, y + s * b);
             // The stave, then the line that goes from one arm over the top,
@@ -1161,7 +1164,7 @@ mod tests {
 
     #[test]
     fn icons_draw_inside_their_box() {
-        for icon in [Icon::Play, Icon::Pause, Icon::Prev, Icon::Next, Icon::Notes, Icon::Check, Icon::Bell, Icon::Bluetooth, Icon::Grip, Icon::Mark, Icon::MarkBehind, Icon::Heart, Icon::Lock, Icon::Moon, Icon::LogOut, Icon::Restart, Icon::Power] {
+        for icon in [Icon::Play, Icon::Pause, Icon::Prev, Icon::Next, Icon::Notes, Icon::Check, Icon::Bell, Icon::Bluetooth, Icon::Ethernet, Icon::Grip, Icon::Mark, Icon::MarkBehind, Icon::Heart, Icon::Lock, Icon::Moon, Icon::LogOut, Icon::Restart, Icon::Power] {
             let mut fb = Framebuf::new(40, 40);
             fill_icon(&mut fb.view(), icon, 10.0, 10.0, 20.0, [255, 255, 255, 255]);
             assert!(fb.count_where(|p| p != 0) > 40, "{icon:?} has ink");

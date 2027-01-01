@@ -41,26 +41,29 @@ impl Recorder {
         Ok(Some(Self { folder, _lock: lock, file: None, body, last: None }))
     }
 
-    /// Writes a frame if it is time for the next.
-    pub fn take(&mut self, sample: &Sample) -> io::Result<()> {
+    /// Writes a frame if it is time for the next, and answers it.
+    pub fn take(&mut self, sample: &Sample) -> io::Result<Option<Frame>> {
         let first = self.last.is_none();
         // a look comes a little early or late: half of one is no reason to wait for the next
         let early = Duration::from_millis(500);
         if self.last.is_some_and(|last| sample.at.saturating_sub(last) + early < EVERY) {
-            return Ok(());
+            return Ok(None);
         }
         self.last = Some(sample.at);
         self.body.take(sample.clone());
         if first {
-            return Ok(());
+            return Ok(None);
         }
-        self.write(&Frame::of(&self.body, sample.wall))
+        let frame = Frame::of(&self.body, sample.wall);
+        self.write(&frame)?;
+        Ok(Some(frame))
     }
 
-    /// Writes for as long as it runs. `reader` is to be one of its own.
-    pub fn run(mut self, mut reader: Reader) -> io::Result<()> {
+    /// Writes for as long as it runs, and hands each frame to `each`. `reader` is to be one of
+    /// its own.
+    pub fn run(mut self, mut reader: Reader, mut each: impl FnMut(&Frame)) -> io::Result<()> {
         loop {
-            self.take(&reader.read())?;
+            self.take(&reader.read())?.iter().for_each(&mut each);
             std::thread::sleep(EVERY);
         }
     }
