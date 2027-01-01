@@ -14,6 +14,8 @@ mod link;
 pub mod pam;
 pub mod secret;
 mod session;
+#[cfg(test)]
+mod tests;
 mod view;
 
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
@@ -32,7 +34,7 @@ use wayland_client::protocol::wl_seat::{self, WlSeat};
 use wayland_client::protocol::wl_shm::{self, WlShm};
 use wayland_client::protocol::wl_shm_pool::WlShmPool;
 use wayland_client::protocol::wl_surface::WlSurface;
-use wayland_client::{Connection, Dispatch, QueueHandle, WEnum};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_manager_v1::ExtSessionLockManagerV1;
 use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1};
 use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_v1::{self, ExtSessionLockV1};
@@ -48,6 +50,9 @@ use view::{Hit, Song, Status, View};
 
 /// One output's lock surface.
 struct Screen {
+    /// The output's global: what its events are told apart by, as outputs
+    /// come and go.
+    global: u32,
     output: WlOutput,
     name: String,
     surface: Option<WlSurface>,
@@ -94,8 +99,8 @@ struct State {
     fonts: FontSet,
     wallpapers: serde_json::Value,
     pointer: Option<WlPointer>,
-    /// The screen under the pointer and where on it.
-    ptr: Option<(usize, f64, f64)>,
+    /// The screen under the pointer (its global) and where on it.
+    ptr: Option<(u32, f64, f64)>,
     hover: Option<Hit>,
     /// The song playing (MPRIS) and its art.
     mpris: Option<crate::services::mpris::Mpris>,
@@ -192,45 +197,19 @@ pub fn run(args: &[String]) -> i32 {
     };
     let Ok((globals, mut queue)) = registry_queue_init::<State>(&conn) else { return 1 };
     let qh = queue.handle();
-    let mut st = State {
-        compositor: None,
-        shm: None,
-        seat: None,
-        keyboard_proxy: None,
-        manager: None,
-        lock: None,
-        screens: Vec::new(),
-        locked: false,
-        finished: false,
-        keyboard: Keyboard::default(),
-        password,
-        status: Status::Idle,
-        wrong_at: None,
-        checking: None,
-        unlock: false,
-        fonts: FontSet::new(mono, sans),
-        wallpapers,
-        pointer: None,
-        ptr: None,
-        hover: None,
-        mpris: crate::services::mpris::Mpris::connect(),
-        np: Default::default(),
-        art_loader: crate::bar::art::ArtLoader::spawn(crate::bar::art::Reach::Disk),
-        art: None,
-        sessions: if boot { session::choices() } else { Vec::new() },
-    };
+    let mut st = State::new(password, FontSet::new(mono, sans));
+    st.wallpapers = wallpapers;
+    st.mpris = crate::services::mpris::Mpris::connect();
+    st.art_loader = crate::bar::art::ArtLoader::spawn(crate::bar::art::Reach::Disk);
+    st.sessions = if boot { session::choices() } else { Vec::new() };
     st.refresh_song();
     for g in globals.contents().clone_list() {
         st.bind(globals.registry(), g.name, &g.interface, g.version, &qh);
     }
     let _ = queue.roundtrip(&mut st); // outputs' names
-    let Some(manager) = st.manager.clone() else {
+    if !st.ask_lock(&qh) {
         eprintln!("xiq lock: the compositor has no session lock (ext-session-lock-v1)");
         return 1;
-    };
-    st.lock = Some(manager.lock(&qh, ()));
-    for i in 0..st.screens.len() {
-        st.make_surface(i, &qh);
     }
 
     let mut announced = false;
@@ -305,6 +284,47 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 impl State {
+    fn new(password: Secret, fonts: FontSet) -> Self {
+        State {
+            compositor: None,
+            shm: None,
+            seat: None,
+            keyboard_proxy: None,
+            manager: None,
+            lock: None,
+            screens: Vec::new(),
+            locked: false,
+            finished: false,
+            keyboard: Keyboard::default(),
+            password,
+            status: Status::Idle,
+            wrong_at: None,
+            checking: None,
+            unlock: false,
+            fonts,
+            wallpapers: Default::default(),
+            pointer: None,
+            ptr: None,
+            hover: None,
+            mpris: None,
+            np: Default::default(),
+            art_loader: None,
+            art: None,
+            sessions: Vec::new(),
+        }
+    }
+
+    /// Asks for the session lock and covers every output. False where the
+    /// compositor has no session lock.
+    fn ask_lock(&mut self, qh: &QueueHandle<Self>) -> bool {
+        let Some(manager) = self.manager.clone() else { return false };
+        self.lock = Some(manager.lock(qh, ()));
+        for i in 0..self.screens.len() {
+            self.make_surface(i, qh);
+        }
+        true
+    }
+
     fn bind(&mut self, reg: &WlRegistry, name: u32, iface: &str, version: u32, qh: &QueueHandle<Self>) {
         match iface {
             "wl_compositor" => self.compositor = Some(reg.bind(name, version.min(5), qh, ())),
@@ -312,7 +332,7 @@ impl State {
             "wl_seat" if self.seat.is_none() => self.seat = Some(reg.bind(name, version.min(7), qh, ())),
             "wl_output" => {
                 let output: WlOutput = reg.bind(name, version.min(4), qh, name);
-                self.screens.push(Screen { output, name: String::new(), surface: None, lock_surface: None, size: None, bg: Vec::new(), colours: None, pool: None, dirty: true, hits: Vec::new() });
+                self.screens.push(Screen { global: name, output, name: String::new(), surface: None, lock_surface: None, size: None, bg: Vec::new(), colours: None, pool: None, dirty: true, hits: Vec::new() });
             }
             "ext_session_lock_manager_v1" => self.manager = Some(reg.bind(name, 1, qh, ())),
             _ => {}
@@ -326,15 +346,42 @@ impl State {
             return;
         }
         let surface = comp.create_surface(qh, ());
-        let ls = lock.get_lock_surface(&surface, &s.output, qh, i);
+        let ls = lock.get_lock_surface(&surface, &s.output, qh, s.global);
         s.surface = Some(surface);
         s.lock_surface = Some(ls);
     }
 
-    /// The main output (clock and password): the built-in panel if there
-    /// is one, else the first.
-    fn main_index(&self) -> usize {
-        self.screens.iter().position(|s| s.name.starts_with("eDP")).unwrap_or(0)
+    /// Output `global` is gone: its surfaces go with it. The lock stays; the
+    /// compositor keeps covered whatever comes in its place until that has a
+    /// surface of ours.
+    fn remove_output(&mut self, global: u32) {
+        let Some(at) = self.screens.iter().position(|s| s.global == global) else { return };
+        let s = self.screens.remove(at);
+        if let Some(ls) = s.lock_surface {
+            ls.destroy();
+        }
+        if let Some(surface) = s.surface {
+            surface.destroy();
+        }
+        if s.output.version() >= 3 {
+            s.output.release();
+        }
+        if self.ptr.is_some_and(|p| p.0 == global) {
+            self.ptr = None;
+            self.update_hover();
+        }
+    }
+
+    fn screen_mut(&mut self, global: u32) -> Option<&mut Screen> {
+        self.screens.iter_mut().find(|s| s.global == global)
+    }
+
+    /// Every output shows it all (the password box too): which of them is
+    /// lit, or stays, is not something a client can know.
+    fn redraw(&mut self) {
+        for s in &mut self.screens {
+            s.dirty = true;
+        }
     }
 
     fn tick_minute(&mut self) {
@@ -343,10 +390,7 @@ impl State {
         let mut l = LAST.lock().unwrap();
         if *l != c {
             *l = c;
-            let m = self.main_index();
-            if let Some(s) = self.screens.get_mut(m) {
-                s.dirty = true;
-            }
+            self.redraw();
         }
     }
 
@@ -375,10 +419,7 @@ impl State {
             }
             _ => {}
         }
-        let m = self.main_index();
-        if let Some(s) = self.screens.get_mut(m) {
-            s.dirty = true;
-        }
+        self.redraw();
     }
 
     fn poll_auth(&mut self) {
@@ -393,10 +434,7 @@ impl State {
                 self.checking = None;
                 self.status = Status::Wrong;
                 self.wrong_at = Some(Instant::now());
-                let m = self.main_index();
-                if let Some(s) = self.screens.get_mut(m) {
-                    s.dirty = true;
-                }
+                self.redraw();
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
             Err(_) => {
@@ -425,7 +463,7 @@ impl State {
                     if let Some(img) = img {
                         let n = 256;
                         self.art = Some((url, std::sync::Arc::new(crate::bar::art::cover_square(&img, n))));
-                        self.dirty_main();
+                        self.redraw();
                     }
                 }
             }
@@ -441,19 +479,19 @@ impl State {
             }
         }
         self.np = np;
-        self.dirty_main();
+        self.redraw();
     }
 
-    fn dirty_main(&mut self) {
-        let m = self.main_index();
-        if let Some(s) = self.screens.get_mut(m) {
-            s.dirty = true;
-        }
+    /// The click target under the pointer.
+    fn hit(&self) -> Option<Hit> {
+        let (global, x, y) = self.ptr?;
+        let (x, y) = (x as u32, y as u32);
+        let screen = self.screens.iter().find(|s| s.global == global)?;
+        screen.hits.iter().find(|(r, _)| x >= r.x && x < r.right() && y >= r.y && y < r.bottom()).map(|(_, h)| *h)
     }
 
     fn click(&mut self) {
-        let Some((i, x, y)) = self.ptr else { return };
-        let Some(hit) = self.screens.get(i).and_then(|s| s.hits.iter().find(|(r, _)| (x as u32) >= r.x && (x as u32) < r.right() && (y as u32) >= r.y && (y as u32) < r.bottom()).map(|(_, h)| *h)) else { return };
+        let Some(hit) = self.hit() else { return };
         let player = self.np.player.clone();
         match hit {
             Hit::Prev => self.mpris.iter().for_each(|m| m.previous(&player)),
@@ -468,10 +506,10 @@ impl State {
     }
 
     fn update_hover(&mut self) {
-        let h = self.ptr.and_then(|(i, x, y)| self.screens.get(i).and_then(|s| s.hits.iter().find(|(r, _)| (x as u32) >= r.x && (x as u32) < r.right() && (y as u32) >= r.y && (y as u32) < r.bottom()).map(|(_, h)| *h)));
+        let h = self.hit();
         if h != self.hover {
             self.hover = h;
-            self.dirty_main();
+            self.redraw();
         }
     }
 
@@ -480,7 +518,6 @@ impl State {
     }
 
     fn render(&mut self, qh: &QueueHandle<Self>) {
-        let main = self.main_index();
         let (clock, date) = now_strings();
         let shake = self.wrong_at.map_or(0.0, |t| {
             let s = t.elapsed().as_secs_f32();
@@ -494,7 +531,7 @@ impl State {
             let (Some((w, h)), true, Some(surface)) = (s.size, s.dirty, s.surface.clone()) else { continue };
             let Some(shm) = shm.as_ref() else { return };
             if s.pool.as_ref().is_none_or(|p| p.w != w || p.h != h) {
-                s.pool = Pool::new(shm, w, h, qh, i);
+                s.pool = Pool::new(shm, w, h, qh, s.global);
             }
             if s.bg.len() != (w * h) as usize {
                 let wallpaper = wallpaper_for(&self.wallpapers, &s.name);
@@ -510,7 +547,6 @@ impl State {
                 art: self.art.as_ref().filter(|(u, _)| *u == self.np.art_url).map(|(_, px)| (px, 256)),
             });
             let v = View {
-                main: i == main,
                 clock: &clock,
                 date: &date,
                 typed: self.password.count(),
@@ -537,7 +573,7 @@ impl State {
 }
 
 impl Pool {
-    fn new(shm: &WlShm, w: u32, h: u32, qh: &QueueHandle<State>, screen: usize) -> Option<Self> {
+    fn new(shm: &WlShm, w: u32, h: u32, qh: &QueueHandle<State>, screen: u32) -> Option<Self> {
         // Sealed and whole pages: a compositor may read it where it is.
         let size = ((w * h * 4) as usize * 2).next_multiple_of(crate::wl::shm::PAGE);
         let fd = crate::wl::shm::memory(size, true).ok()?;
@@ -549,17 +585,30 @@ impl Pool {
     }
 }
 
+impl Drop for Pool {
+    fn drop(&mut self) {
+        for b in &self.bufs {
+            b.destroy();
+        }
+        self._pool.destroy();
+    }
+}
+
 // --- Wayland events --------------------------------------------------------
 
 impl Dispatch<WlRegistry, GlobalListContents> for State {
     fn event(st: &mut Self, reg: &WlRegistry, ev: wl_registry::Event, _: &GlobalListContents, _: &Connection, qh: &QueueHandle<Self>) {
-        if let wl_registry::Event::Global { name, interface, version } = ev {
+        match ev {
             // A monitor plugged in while locked: lock it too.
-            st.bind(reg, name, &interface, version, qh);
-            if interface == "wl_output" && st.lock.is_some() {
-                let i = st.screens.len() - 1;
-                st.make_surface(i, qh);
+            wl_registry::Event::Global { name, interface, version } => {
+                st.bind(reg, name, &interface, version, qh);
+                if interface == "wl_output" && st.lock.is_some() {
+                    let i = st.screens.len() - 1;
+                    st.make_surface(i, qh);
+                }
             }
+            wl_registry::Event::GlobalRemove { name } => st.remove_output(name),
+            _ => {}
         }
     }
 }
@@ -584,11 +633,11 @@ impl Dispatch<ExtSessionLockV1, ()> for State {
     }
 }
 
-impl Dispatch<ExtSessionLockSurfaceV1, usize> for State {
-    fn event(st: &mut Self, ls: &ExtSessionLockSurfaceV1, ev: ext_session_lock_surface_v1::Event, i: &usize, _: &Connection, _: &QueueHandle<Self>) {
+impl Dispatch<ExtSessionLockSurfaceV1, u32> for State {
+    fn event(st: &mut Self, ls: &ExtSessionLockSurfaceV1, ev: ext_session_lock_surface_v1::Event, global: &u32, _: &Connection, _: &QueueHandle<Self>) {
         if let ext_session_lock_surface_v1::Event::Configure { serial, width, height } = ev {
             ls.ack_configure(serial);
-            if let Some(s) = st.screens.get_mut(*i) {
+            if let Some(s) = st.screen_mut(*global) {
                 s.size = Some((width.max(1), height.max(1)));
                 s.dirty = true;
             }
@@ -596,10 +645,10 @@ impl Dispatch<ExtSessionLockSurfaceV1, usize> for State {
     }
 }
 
-impl Dispatch<WlBuffer, (usize, usize)> for State {
-    fn event(st: &mut Self, _: &WlBuffer, ev: wl_buffer::Event, key: &(usize, usize), _: &Connection, _: &QueueHandle<Self>) {
+impl Dispatch<WlBuffer, (u32, usize)> for State {
+    fn event(st: &mut Self, _: &WlBuffer, ev: wl_buffer::Event, key: &(u32, usize), _: &Connection, _: &QueueHandle<Self>) {
         if let wl_buffer::Event::Release = ev {
-            if let Some(p) = st.screens.get_mut(key.0).and_then(|s| s.pool.as_mut()) {
+            if let Some(p) = st.screen_mut(key.0).and_then(|s| s.pool.as_mut()) {
                 p.busy[key.1] = false;
             }
         }
@@ -631,10 +680,7 @@ impl Dispatch<WlKeyboard, ()> for State {
             wl_keyboard::Event::Key { key, state: WEnum::Value(wl_keyboard::KeyState::Released), .. } => st.keyboard.release(key),
             wl_keyboard::Event::Modifiers { mods_depressed, mods_latched, mods_locked, group, .. } => {
                 st.keyboard.set_modifiers(mods_depressed, mods_latched, mods_locked, group);
-                let m = st.main_index();
-                if let Some(s) = st.screens.get_mut(m) {
-                    s.dirty = true; // (Caps Lock may have changed)
-                }
+                st.redraw(); // (Caps Lock may have changed)
             }
             wl_keyboard::Event::RepeatInfo { rate, delay } => st.keyboard.set_repeat(rate, delay),
             _ => {}
@@ -646,7 +692,7 @@ impl Dispatch<WlPointer, ()> for State {
     fn event(st: &mut Self, _: &WlPointer, ev: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match ev {
             wl_pointer::Event::Enter { surface, surface_x, surface_y, .. } => {
-                st.ptr = st.screens.iter().position(|s| s.surface.as_ref() == Some(&surface)).map(|i| (i, surface_x, surface_y));
+                st.ptr = st.screens.iter().find(|s| s.surface.as_ref() == Some(&surface)).map(|s| (s.global, surface_x, surface_y));
                 st.update_hover();
             }
             wl_pointer::Event::Motion { surface_x, surface_y, .. } => {

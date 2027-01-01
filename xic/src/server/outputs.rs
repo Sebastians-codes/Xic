@@ -93,6 +93,14 @@ impl Outputs {
         Some(self.list.remove(at).global)
     }
 
+    /// Whether that registry name was ever a monitor's, there still or gone:
+    /// a client may bind one it was told of before it hears it has gone.
+    pub fn announced(&self, global: u32) -> bool {
+        global
+            .checked_sub(OUTPUT_NAMES)
+            .is_some_and(|nth| nth < self.made)
+    }
+
     pub fn get(&self, global: u32) -> Option<&Output> {
         self.list.iter().find(|o| o.global == global)
     }
@@ -160,5 +168,21 @@ mod tests {
         assert_ne!(outputs.serial(), before, "a removal is a change");
         assert_eq!(outputs.remove("a"), None);
         assert_eq!(outputs.set(info("a", 2)), Change::Added(first + 1));
+    }
+
+    #[test]
+    fn a_name_given_counts_as_announced_after_its_monitor_has_gone() {
+        let mut outputs = Outputs::default();
+        outputs.set(info("a", 1));
+        outputs.remove("a");
+        assert!(outputs.announced(OUTPUT_NAMES));
+    }
+
+    #[test]
+    fn a_name_never_given_was_not_announced() {
+        let mut outputs = Outputs::default();
+        outputs.set(info("a", 1));
+        assert!(!outputs.announced(OUTPUT_NAMES + 1));
+        assert!(!outputs.announced(OUTPUT_NAMES - 1));
     }
 }

@@ -1,5 +1,5 @@
 //! What the lock screen draws: the output's xiq wallpaper, blurred, dimmed
-//! and vignetted; on the main output the date over a big clock, a frosted
+//! and vignetted; on every output the date over a big clock, a frosted
 //! glass password pill (a dot per typed character) with its status line,
 //! the song playing (art, title, controls) and, on the boot lock, a switch
 //! to the other compositor.
@@ -43,7 +43,6 @@ pub struct Song<'a> {
 
 /// Everything a frame shows (beyond the background).
 pub struct View<'a> {
-    pub main: bool,
     pub clock: &'a str,
     pub date: &'a str,
     pub typed: usize,
@@ -132,17 +131,14 @@ fn glass(items: &mut Vec<Item>, r: Rect, radius: f32, k: f32) {
     items.push(Item::Line { x0, y0: y, x1, y1: y, width: 1.0 * k, color: [255, 255, 255, 46] });
 }
 
-/// Draw a frame into `b` (`w`×`h` pixels): the background, then on the main
-/// output everything else. The click targets drawn.
+/// Draw a frame into `b` (`w`×`h` pixels): the background, then everything
+/// else. The click targets drawn.
 pub fn frame(b: &mut Buf, bg: &[u32], w: u32, h: u32, v: &View, fonts: &FontSet) -> Vec<(Rect, Hit)> {
     let n = (w * h) as usize;
     if bg.len() >= n && b.px.len() >= n {
         b.px[..n].copy_from_slice(&bg[..n]);
     }
     let mut hits = Vec::new();
-    if !v.main {
-        return hits;
-    }
     // Laid out for a 1080 px tall output, scaled to this one.
     let k = h as f32 / 1080.0;
     let px = |v: f32| (v * k).round() as u32;
@@ -258,7 +254,7 @@ mod tests {
     /// The pixel in the middle of the password pill's upper edge.
     fn edge(status: Status) -> [u32; 3] {
         let (w, h) = (1920, 1080);
-        let v = View { main: true, clock: "12:00", date: "FRIDAY", typed: 0, status, caps: false, shake: 0.0, song: None, sessions: &["Switch to niri"], hover: None };
+        let v = View { clock: "12:00", date: "FRIDAY", typed: 0, status, caps: false, shake: 0.0, song: None, sessions: &["Switch to niri"], hover: None };
         let mut px = vec![0u32; (w * h) as usize];
         let hits = frame(&mut Buf::new(&mut px, w, h, w), &vec![0xff000000; (w * h) as usize], w, h, &v, &crate::widgets::tests::fonts());
         assert_eq!(hits.len(), 1);

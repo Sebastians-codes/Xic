@@ -196,9 +196,7 @@ impl EventLoop {
         }
         let hardware = self.hardware.as_mut();
         if hardware.is_some_and(|h| std::mem::take(&mut h.displays)) {
-            self.rest.disturb();
-            self.rest.closed();
-            self.displays_changed();
+            self.displays_unsure();
         }
     }
 

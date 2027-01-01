@@ -145,7 +145,7 @@ impl AppState {
                 Ok(format!("{}%", (s.clamp(0.5, 3.0) * 100.0).round()))
             }
             Cmd::Backdrop => {
-                let out = self.outs.iter().position(|o| o.name == self.model.comp.focused_output).unwrap_or(0);
+                let out = self.focused_out();
                 if self.add_backdrop(out) { Ok("added".into()) } else { Err("three backdrops already on this monitor".into()) }
             }
             Cmd::Accent(c) => {

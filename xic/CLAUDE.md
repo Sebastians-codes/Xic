@@ -324,6 +324,36 @@ takes its waiting commits along when it goes (`forget_commits`).
 without, and both have to end the same: add new per-commit state to it. 16 of
 one surface wait or 256 of a client, then it is read no further.
 
+## Displays coming and going
+
+nvidia-drm only marks a connector as changed, and since Linux 6.12 nothing but
+the master's probe looks at it again, so a read without one is stale. A probe
+takes a tenth of a second and more, so the loop never makes one: a thread that
+lives for one round of them does (`drm/probe.rs`), and what it found is read
+when it says it is done. One is made after a device message, as xic starts and
+when the display is ours again (`drm/looks.rs` says when).
+
+A monitor with no input may drop its connection for a moment every few seconds
+and show nothing until its mode is set anew. So a probe follows the first
+message at once and another the last: one that sees the gap lets the display
+go, and the next finds it and sets it anew. Each such mode set may black the
+other screens out, so after `SETS` of one display since its messages began its
+screen is held, and probes are made `APART`, until they have been `QUIET`.
+Only a display a probe saw gone or new is ever set anew. A probe asks one
+connector after another, and only a detect begun in the gap sees it, so each
+burst of messages begins with the next shown one. A display we have dark keeps
+its screen whatever is found, and is probed a moment after it is lit.
+
+A display given up is let back if the kernel takes its mode set in a test, at a
+message, and a few times after it or after the giving up, at most `AGAIN`
+times until a flip of it is done or it is seen unplugged. A look that says
+something new is a line at info, every probe one with how long it took. A monitor that sends no hotplug
+interrupt as it is switched on sends no message, and nothing is looked at.
+
+A monitor's `wl_output` is the one global that goes away, and a client may bind
+it before it hears of that: a name ever given (`Outputs::announced`) binds to
+an object that says nothing, and what is asked of it finds no monitor.
+
 ## Displays switched off
 
 The shell switches displays off with nobody there (`zwlr_output_power_v1`,

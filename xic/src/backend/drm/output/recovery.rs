@@ -1,7 +1,8 @@
 //! Committing what the GPU drew, and what is done about a display whose
 //! commits the kernel refuses: tried again with a mode set, then in its usual
 //! mode if the user chose it another, and in the end left alone, as long as
-//! another shows. With none that does, that is the end.
+//! another shows; at a device message it may be tried again (`looks.rs`).
+//! With none that does, that is the end.
 
 use std::io;
 use std::time::Duration;
@@ -86,10 +87,10 @@ impl Drm {
                         self.replug = true;
                     }
                 }
-                Verdict::Leave if self.given_up.contains(&connector) => {}
+                Verdict::Leave if self.given_up.holds(connector) => {}
                 Verdict::Leave => {
                     crate::log!(Level::Error, "giving up on {}", screen.way());
-                    self.given_up.push(connector);
+                    self.given_up.give_up(connector);
                     self.replug = true;
                 }
             }
@@ -132,10 +133,39 @@ impl Drm {
     /// `plans` without the displays given up. One unplugged meanwhile is
     /// forgotten, to be tried anew when it comes back.
     pub(super) fn without_given_up(&mut self, mut plans: Vec<Plan>) -> Vec<Plan> {
-        self.given_up
-            .retain(|&c| plans.iter().any(|p| p.pipe.connector == c));
-        plans.retain(|p| !self.given_up.contains(&p.pipe.connector));
+        let connected: Vec<u32> = plans.iter().map(|p| p.pipe.connector).collect();
+        self.given_up.looked(&connected);
+        plans.retain(|p| !self.given_up.holds(p.pipe.connector));
         plans
+    }
+
+    /// Lets back each display given up that the kernel would now take a mode
+    /// set of: it may have been switched off and on since, or been ready
+    /// late. Only asked, so a refusal changes nothing on any display.
+    pub(super) fn try_given_up(&mut self, plans: &[Plan]) -> io::Result<()> {
+        for plan in plans {
+            let connector = plan.pipe.connector;
+            if !self.given_up.may_try(connector) {
+                continue;
+            }
+            let finished = self.gpu.renderer.finish();
+            finished.map_err(|e| failed("Vulkan", e))?;
+            // The number is no screen's: this one is never shown.
+            let taken = self.make(u32::MAX, plan).and_then(|screen| {
+                let taken = self.would_take(&screen);
+                screen.remove(&mut self.gpu, &self.card)?;
+                taken
+            });
+            let name = &plan.name;
+            match taken {
+                Ok(()) => {
+                    crate::log!(Level::Info, "{name}: tried once more");
+                    self.given_up.let_back(connector);
+                }
+                Err(error) => crate::log!(Level::Info, "{name}: still not taken: {error}"),
+            }
+        }
+        Ok(())
     }
 
     /// Asks the kernel, changing nothing, whether the mode sets due can all
@@ -174,8 +204,9 @@ impl Drm {
     /// Asks the kernel, changing nothing, whether `screen`, made for a display
     /// that shows in another mode, could take its place.
     pub(super) fn would_take(&self, screen: &Screen) -> io::Result<()> {
-        // It has the way of the one it is to follow.
-        let all: Vec<Pipe> = self.screens.iter().map(|s| s.plan.pipe).collect();
+        // It has the way of the one it is to follow, or one no screen has.
+        let mut all: Vec<Pipe> = self.screens.iter().map(|s| s.plan.pipe).collect();
+        all.push(screen.plan.pipe);
         match self.try_modesets(std::iter::once(screen), &all, false) {
             // No answer to the question: the display was just taken from us,
             // or a flip is on its way.

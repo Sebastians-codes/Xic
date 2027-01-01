@@ -675,8 +675,7 @@ impl AppState {
             WallCmd::Next => self.step_wallpaper(1, Some(self.focused_out())),
             WallCmd::Prev => self.step_wallpaper(-1, Some(self.focused_out())),
             WallCmd::Picker => {
-                let out = self.outs.iter().position(|o| o.name == self.model.comp.focused_output).unwrap_or(0);
-                self.toggle_carousel(out);
+                self.toggle_carousel(self.focused_out());
             }
             WallCmd::Set(p) => {
                 let p = PathBuf::from(p);
@@ -695,9 +694,11 @@ impl AppState {
         Ok(self.wall.current_for(&name).map(|p| p.display().to_string()).unwrap_or_default())
     }
 
-    /// The monitor with keyboard focus (else the first).
+    /// The monitor with keyboard focus (else the first there is). A monitor
+    /// that went keeps its slot and its name, and is never it.
     pub(super) fn focused_out(&self) -> usize {
-        self.outs.iter().position(|o| o.name == self.model.comp.focused_output).unwrap_or(0)
+        let there = |name: Option<&str>| self.outs.iter().position(|o| !o.gone && name.is_none_or(|n| o.name == n));
+        there(Some(&self.model.comp.focused_output)).or_else(|| there(None)).unwrap_or(0)
     }
 
 }
