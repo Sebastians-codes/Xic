@@ -5,6 +5,7 @@
 
 pub mod modes;
 mod placing;
+mod plugging;
 mod scales;
 mod scaling;
 pub mod screens;
@@ -322,51 +323,6 @@ impl Desktop {
             self.fit(at);
             self.settle_monitors();
         }
-    }
-
-    /// Plugs a monitor in, or changes a plugged one. False if there can be
-    /// no such monitor.
-    pub fn plug(&mut self, plug: &Plug) -> bool {
-        if !self.monitors.admits(plug) {
-            return false;
-        }
-        let fresh = Monitor::new(plug);
-        let at = match self.monitors.find(plug.number) {
-            Some(at) => {
-                // Another monitor on the same number: the old one went.
-                if self.monitors.list[at].name != fresh.name {
-                    self.disconnect(at);
-                    self.monitors.list[at] = fresh;
-                } else {
-                    let old = &mut self.monitors.list[at];
-                    (old.window, old.origin) = (fresh.window, fresh.origin);
-                    (old.given, old.refresh) = (fresh.given, fresh.refresh);
-                    old.size = Size::default();
-                }
-                at
-            }
-            None => {
-                self.monitors.list.push(fresh);
-                self.monitors.list.len() - 1
-            }
-        };
-        self.rescale(at);
-        self.settle_monitors();
-        true
-    }
-
-    /// A plugged monitor is gone; its workspaces move to another.
-    pub fn unplug(&mut self, number: u32) {
-        let Some(at) = self.monitors.find(number).filter(|_| number != OWN) else {
-            return;
-        };
-        if self.over == Some(number) {
-            self.lose_pointer();
-        }
-        self.disconnect(at);
-        self.monitors.list.remove(at);
-        self.monitors.offers_none(number);
-        self.settle_monitors();
     }
 
     fn disconnect(&mut self, at: usize) {

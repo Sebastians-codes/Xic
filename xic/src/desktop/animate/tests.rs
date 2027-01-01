@@ -1,10 +1,10 @@
 use std::time::Duration;
 
-use layout::Size;
+use layout::{MonitorId, Point, Size};
 
 use super::*;
 use crate::backend::Event;
-use crate::desktop::Options;
+use crate::desktop::{OWN, Options, Plug};
 use crate::render::cpu;
 use crate::render::scene::{Content, Element, Scene};
 use crate::server::{ClientId, Wish};
@@ -85,6 +85,30 @@ fn a_frame_of_a_motion_waits_for_clients_with_windows() {
     desktop.set_time(due);
     desktop.timeout();
     assert!(!desktop.frame_held() && desktop.dirty());
+}
+
+#[test]
+fn a_frame_is_held_by_the_rate_of_its_own_monitor_with_number_0_empty() {
+    let mut desktop = desktop(0);
+    let plug = |number, connector: &str, x, refresh| Plug {
+        number,
+        connector: connector.to_owned(),
+        id: MonitorId::new("make", "model", connector),
+        window: Size { w: 1000, h: 600 },
+        origin: Point { x, y: 0 },
+        scale: crate::render::scale::ONE,
+        refresh,
+    };
+    assert!(desktop.plug(&plug(OWN, "DP-1", 0, 60_000)));
+    assert!(desktop.plug(&plug(2, "DP-2", 1000, 144_000)));
+    desktop.unplug(OWN);
+    map(&mut desktop, client(1));
+    assert!(desktop.animating(), "growing in");
+    let now = desktop.now + FRAME;
+    desktop.handle_on(2, Event::Frame, now);
+    // Half a refresh of the 144 Hz one.
+    let due = now + Duration::from_nanos(3_472_222);
+    assert_eq!(desktop.deadline(), Some(due));
 }
 
 #[test]
