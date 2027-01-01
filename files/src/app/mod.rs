@@ -470,7 +470,7 @@ pub struct Files {
     /// What was copied in an archive: the archive, and what it calls them.
     held_inside: Option<(PathBuf, Vec<PathBuf>)>,
     /// Changes of permissions asked for while one was still being made, of whatever files.
-    mode_changes: VecDeque<ops::Op>,
+    mode_changes: VecDeque<(ops::Op, Option<(PathBuf, bool)>)>,
     renaming: Option<rename_many::RenameMany>,
     /// The file the preview or the viewer was last given, as it was then.
     previewing: Previewed,

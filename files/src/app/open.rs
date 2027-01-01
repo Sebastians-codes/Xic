@@ -167,8 +167,8 @@ impl Files {
     /// Opens a file as Enter, a double click and the menu do: in the viewer if it can show the
     /// kind, unless the settings leave it to the desktop's program.
     pub fn open_file(&mut self, ui: &mut Ui<Self>, path: PathBuf) {
-        // opening what lies in the trash or came out of an archive must not run it
-        let runs = self.shelf_kind() != Some(ShelfKind::Trash);
+        // opening what lies in the trash, however deep, must not run it
+        let runs = !self.is_trash(&path);
         self.choose(ui, path, self.settings.files == OpenFiles::Here, true, runs);
     }
 
@@ -331,10 +331,7 @@ impl Files {
     /// Makes the file executable, as a job that can be undone, and runs it once that is done.
     pub fn allow_run(&mut self, ui: &mut Ui<Self>, path: PathBuf, real: PathBuf, terminal: bool) {
         let op = Op::SetMode { paths: vec![real], set: 0o100, clear: 0, recursive: false };
-        self.start(ui, op);
-        if let Some(job) = self.jobs.last_mut() {
-            job.then_runs = Some((path, terminal));
-        }
+        self.change_mode(ui, op, Some((path, terminal)));
     }
 
     /// The menu of a row. It offers what can be run and, where Enter shows the file in the
@@ -346,13 +343,14 @@ impl Files {
         let Some((path, _)) = file else {
             return self.menu(ui, at, true, RowLooked::default());
         };
+        let may_run = !self.is_trash(&path);
         let viewed = self.settings.files == OpenFiles::Here && self.tab().shelf.is_none();
         let (dirs, sender) = (self.env.desktop.clone(), ui.sender());
         let types = self.types.clone();
         let (found, looked) = mpsc::channel();
         let asked = path.clone();
         std::thread::spawn(move || {
-            let runs = runs::look(&dirs, &asked);
+            let runs = may_run.then(|| runs::look(&dirs, &asked)).flatten();
             let is_viewed =
                 viewed && preview::kind_of(&asked, &types).is_some_and(|kind| kind.has_view());
             let program = is_viewed.then(|| program_for(&dirs, &asked)).flatten();
@@ -770,10 +768,48 @@ mod tests {
     #[test]
     fn a_text_named_as_an_appimage_and_a_library_are_never_run() {
         let files: [(&str, &[u8]); 1] = [("x.AppImage", b"\0not a program")];
-        let (mut ui, mut app, _) = among("open-fake", &files, "x.AppImage");
+        let (mut ui, mut app, home) = among("open-fake", &files, "x.AppImage");
         key(&mut ui, &mut app, Key::Enter);
         says(&mut ui, &mut app, "No program opens ");
         assert!(app.open.is_none());
+
+        // the C library has the bit and somewhere to start
+        let maps = fs::read_to_string("/proc/self/maps").unwrap();
+        let library = maps.split_whitespace().find(|word| word.contains("/libc.so")).unwrap();
+        std::os::unix::fs::symlink(library, home.join("libc.so.6")).unwrap();
+        until(&mut ui, &mut app, |app| app.listing().len() == 4);
+        go(&mut app, "libc.so.6");
+        key(&mut ui, &mut app, Key::Enter);
+        says(&mut ui, &mut app, "No program opens application/x-");
+    }
+
+    #[test]
+    fn a_program_in_a_trashed_folder_is_not_run() {
+        let (mut ui, mut app, home) = among("open-trashed", &[("note2", b"x")], "note2");
+        let folder = home.parent().unwrap().join("data/Trash/files/d");
+        fs::create_dir_all(&folder).unwrap();
+        testing::appimage(&folder.join("app.AppImage"), "/bin/false");
+        app.open(&mut ui, folder.clone());
+        until(&mut ui, &mut app, |app| {
+            app.tab().folder.path() == folder && app.listing().len() == 1
+        });
+        go(&mut app, "app.AppImage");
+        key(&mut ui, &mut app, Key::Enter);
+        says(&mut ui, &mut app, "No program opens ");
+    }
+
+    #[test]
+    fn making_a_file_runnable_waits_for_another_change_of_permissions() {
+        let (mut ui, mut app, home) = among("open-queued", &[("note2", b"x")], "note2");
+        let (script, ran) = (home.join("go.sh"), home.join("ran"));
+        testing::program(&script, "#!/bin/sh\necho ran > ran\n");
+        fs::set_permissions(&script, PermissionsExt::from_mode(0o644)).unwrap();
+        app.permissions.files = vec![(home.join("note2"), 0o644)];
+        app.permit(&mut ui, 0o020, true);
+        app.allow_run(&mut ui, script.clone(), script.clone(), false);
+        assert_eq!(app.mode_changes.len(), 1);
+        until(&mut ui, &mut app, |_| fs::read_to_string(&ran).is_ok_and(|all| all == "ran\n"));
+        assert_eq!((mode(&script), mode(&home.join("note2")) & 0o020), (0o744, 0o020));
     }
 
     #[test]

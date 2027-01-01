@@ -64,7 +64,8 @@ pub fn look(dirs: &Dirs, path: &Path) -> Option<Found> {
         return Some(Found { kind: Kind::Script, executable });
     }
     let elf = Elf::of(&file, head)?;
-    if !elf.is_program {
+    // some libraries say how to load them and have no name of their own
+    if !elf.is_program || elf.is_shared && !elf.is_pie && is_named_as_library(path) {
         return None;
     }
     let kind = match head.get(8..11) {
@@ -72,6 +73,14 @@ pub fn look(dirs: &Dirs, path: &Path) -> Option<Found> {
         _ => Kind::Compiled,
     };
     Some(Found { kind, executable })
+}
+
+/// Whether the name is `….so`, with or without a version.
+fn is_named_as_library(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().as_bytes();
+    let version = |byte: &u8| byte.is_ascii_digit() || *byte == b'.';
+    let end = name.len() - name.iter().rev().take_while(|byte| version(byte)).count();
+    name[..end].ends_with(b".so")
 }
 
 fn in_applications(dirs: &Dirs, path: &Path) -> bool {
@@ -93,6 +102,9 @@ fn read_upto(file: &File, into: &mut [u8], at: u64) -> usize {
 struct Elf {
     /// An executable with somewhere to start, not a library, an object or a core dump.
     is_program: bool,
+    /// Of the type position independent programs share with libraries.
+    is_shared: bool,
+    is_pie: bool,
     machine: u16,
     /// The loader it asks for.
     loader: Option<PathBuf>,
@@ -171,7 +183,7 @@ impl Elf {
             3 => entry != 0 && (is_pie || loader.is_some() && !has_name),
             _ => false,
         };
-        Some(Elf { is_program, machine, loader })
+        Some(Elf { is_program, is_shared: kind == 3, is_pie, machine, loader })
     }
 }
 
@@ -186,11 +198,12 @@ const MACHINES: &[u16] = &[];
 pub fn hindrance(path: &Path) -> Option<String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let mounted = rustix::fs::statvfs(path).ok()?;
-    if mounted.f_flag.contains(rustix::fs::StatVfsMountFlags::NOEXEC) {
-        return Some(format!("{name} is on a disk that runs no programs (noexec)"));
-    }
+    // an entry's own disk does not matter: only what it names is started
     if path.extension().is_some_and(|end| end == "desktop") {
         return None;
+    }
+    if mounted.f_flag.contains(rustix::fs::StatVfsMountFlags::NOEXEC) {
+        return Some(format!("{name} is on a disk that runs no programs (noexec)"));
     }
     let file = File::open(path).ok()?;
     let mut head = [0; 64];
@@ -331,6 +344,9 @@ mod tests {
         assert_eq!(kind("old-pie", &elf(3, &[(1, 1)], loader)), Some(Kind::Compiled));
         assert_eq!(kind("lib.so", &elf(3, &[NAMED], None)), None);
         assert_eq!(kind("libc.so", &elf(3, &[NAMED], loader)), None);
+        assert_eq!(kind("pam_cap.so", &elf(3, &[], loader)), None);
+        assert_eq!(kind("lib.so.2.0", &elf(3, &[], loader)), None);
+        assert_eq!(kind("pie.so", &elf(3, &[PIE], loader)), Some(Kind::Compiled));
         assert_eq!(kind("one.o", &elf(1, &[], None)), None);
         assert_eq!(kind("core", &elf(4, &[], None)), None);
         for magic in [1, 2] {
