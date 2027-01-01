@@ -8,6 +8,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
 use super::arrival::{Arrival, Field};
+use crate::config::{accents::Colours, Rgba};
 
 /// Thumbnail size (16:9).
 pub const THUMB_W: u32 = 512;
@@ -213,6 +214,23 @@ pub fn tones(accent: HueChroma, secondary: HueChroma, bg: [u8; 3]) -> ([u8; 3], 
     (a, s)
 }
 
+/// Less chroma than this is no colour to see.
+const GREY: f64 = 0.03;
+
+/// Two more to go with an accent that no wallpaper gave: as light and as
+/// colourful, a third of the way round the wheel each. A grey one has paler
+/// ones of itself.
+pub fn beside(accent: [u8; 3], bg: [u8; 3]) -> [[u8; 3]; 2] {
+    let (l, a, b) = oklab(accent);
+    let c = a.hypot(b);
+    if c < GREY {
+        let paler = |part: f32| std::array::from_fn(|k| (f32::from(accent[k]) + (f32::from(bg[k]) - f32::from(accent[k])) * part).round() as u8);
+        return [0.3, 0.55].map(paler);
+    }
+    let h = b.atan2(a).to_degrees();
+    [120.0, 240.0].map(|turn| from_lch(l, c, h + turn))
+}
+
 fn to_lin(c: u8) -> f64 {
     let c = c as f64 / 255.0;
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
@@ -280,11 +298,20 @@ fn decode(path: &Path) -> Option<crate::bar::art::Image> {
 }
 
 impl Palette {
-    /// The accent and the secondary xiq takes on with this wallpaper: the
-    /// one that was picked for it, else the first, as light as `bg` asks for.
-    pub fn taken(&self, picked: Option<u8>, bg: [u8; 3]) -> Option<([u8; 3], [u8; 3])> {
-        let accent = self.accents.get(usize::from(picked.unwrap_or(0))).or(self.accents.first())?;
-        Some(tones(*accent, self.secondary, bg))
+    /// What xiq is drawn in with this wallpaper: the accent that was picked
+    /// for it, else its first, and the two that are left, as light as `bg`
+    /// asks for; the secondary as see-through as `track` is.
+    pub fn taken(&self, picked: Option<u8>, [r, g, b, _]: Rgba, track: Rgba) -> Option<Colours> {
+        let at = Some(usize::from(picked.unwrap_or(0))).filter(|at| *at < self.accents.len()).unwrap_or(0);
+        let tone = |of: &HueChroma| tones(*of, self.secondary, [r, g, b]);
+        let solid = |[r, g, b]: [u8; 3]| [r, g, b, 255];
+        let (accent, [sr, sg, sb]) = tone(self.accents.get(at)?);
+        let mut all = Colours::with(solid(accent), [sr, sg, sb, track[3]]);
+        let left = self.accents.iter().enumerate().filter(|(k, _)| *k != at);
+        for (other, (_, left)) in all.others.iter_mut().zip(left) {
+            *other = solid(tone(left).0);
+        }
+        Some(all)
     }
 }
 
@@ -436,11 +463,36 @@ mod tests {
     fn a_wallpaper_s_picked_accent_is_taken_or_else_its_first() {
         let hue = |h| HueChroma { h, c: 0.15 };
         let palette = Palette { accents: vec![hue(30.0), hue(150.0), hue(260.0)], secondary: hue(30.0) };
-        let dark = [0x1c, 0x1c, 0x22];
-        let taken = |k: usize| Some(tones(palette.accents[k], palette.secondary, dark));
-        assert_eq!(palette.taken(None, dark), taken(0));
-        assert_eq!(palette.taken(Some(2), dark), taken(2));
-        assert_eq!(palette.taken(Some(9), dark), taken(0), "one it no longer offers");
+        let (dark, track) = ([0x1c, 0x1c, 0x22, 255], [1, 2, 3, 77]);
+        let tone = |k: usize| {
+            let ([r, g, b], _) = tones(palette.accents[k], palette.secondary, [0x1c, 0x1c, 0x22]);
+            [r, g, b, 255]
+        };
+        let taken = |picked| palette.taken(picked, dark, track).map(|c| (c.accent, c.others));
+        assert_eq!(taken(None), Some((tone(0), [tone(1), tone(2)])));
+        assert_eq!(taken(Some(1)), Some((tone(1), [tone(0), tone(2)])), "the others are those that are left");
+        assert_eq!(taken(Some(2)), Some((tone(2), [tone(0), tone(1)])));
+        assert_eq!(taken(Some(9)), taken(None), "one it no longer offers");
+        assert_eq!(palette.taken(None, dark, track).map(|c| c.track[3]), Some(77));
+    }
+
+    #[test]
+    fn two_more_are_as_light_as_the_accent_and_far_from_it_and_a_grey_one_has_greys() {
+        let hue = |c| {
+            let (_, a, b) = oklab(c);
+            b.atan2(a).to_degrees()
+        };
+        for accent in [[0xd8, 0x64, 0x7e], [0x8f, 0xb0, 0xe8], [0x7f, 0xc0, 0x6a]] {
+            let all = beside(accent, [0x1c, 0x1c, 0x22]);
+            let apart = |x: f64, y: f64| ((x - y + 540.0) % 360.0 - 180.0).abs();
+            for other in all {
+                assert!((oklab(other).0 - oklab(accent).0).abs() < 0.03, "{accent:?} {other:?}");
+                assert!(apart(hue(other), hue(accent)) > 90.0, "{accent:?} {other:?}");
+            }
+            assert!(apart(hue(all[0]), hue(all[1])) > 90.0);
+        }
+        let [one, two] = beside([0xe1; 3], [0x1c; 3]);
+        assert!(one[0] == one[1] && one[1] == one[2] && 0xe1 > one[0] && one[0] > two[0] && two[0] > 0x50, "{one:?} {two:?}");
     }
 
     #[test]

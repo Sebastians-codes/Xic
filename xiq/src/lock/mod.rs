@@ -37,6 +37,7 @@ use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_manager_v
 use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1};
 use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_v1::{self, ExtSessionLockV1};
 
+use crate::config::accents::Colours;
 use crate::launcher::Key;
 use crate::ui::render::fb::Buf;
 use crate::ui::render::font::{FontSet, Painter};
@@ -54,7 +55,7 @@ struct Screen {
     size: Option<(u32, u32)>,
     bg: Vec<u32>,
     /// Its wallpaper's accent and secondary, where xiq goes by them.
-    colours: Option<(crate::config::Rgba, crate::config::Rgba)>,
+    colours: Option<Colours>,
     /// Its buffers (two: one shown, one to draw) and which are free.
     pool: Option<Pool>,
     dirty: bool,
@@ -116,7 +117,7 @@ fn wallpaper_for(w: &serde_json::Value, name: &str) -> Option<PathBuf> {
 }
 
 /// The accent and secondary xiq has with this wallpaper, if it goes by it.
-fn colours_for(w: &serde_json::Value, path: &std::path::Path) -> Option<(crate::config::Rgba, crate::config::Rgba)> {
+fn colours_for(w: &serde_json::Value, path: &std::path::Path) -> Option<Colours> {
     use crate::services::wallpaper as walls;
     if !w["match_colours"].as_bool().unwrap_or(false) {
         return None;
@@ -124,10 +125,7 @@ fn colours_for(w: &serde_json::Value, path: &std::path::Path) -> Option<(crate::
     // (It was made small when it was put up.)
     let palette = walls::palette(&walls::small(path)?)?;
     let picked = w["accent_picks"][path.to_string_lossy().as_ref()].as_u64().map(|k| k.min(255) as u8);
-    let [r, g, b, _] = crate::config::bg();
-    let (accent, second) = palette.taken(picked, [r, g, b])?;
-    let solid = |[r, g, b]: [u8; 3], a| [r, g, b, a];
-    Some((solid(accent, 255), solid(second, crate::config::theme_track()[3])))
+    palette.taken(picked, crate::config::bg(), crate::config::theme_track())
 }
 
 /// "Only one of us" for this compositor: the lock file `name`, held for the

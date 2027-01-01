@@ -146,6 +146,7 @@ fn an_app_that_does_not_answer_has_its_menu_all_the_same() {
 #[ignore]
 fn dock_menu_preview() {
     let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+    crate::config::accents::of_preview();
     let load = |l: &[&str]| l.iter().find_map(|p| Painter::new(p).ok()).unwrap();
     let fonts = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
     let own = steam(More::new("k".into(), tray_menu(), Vec::new()), 1);

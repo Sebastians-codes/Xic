@@ -291,15 +291,15 @@ impl<'a> B<'a> {
     }
 
     /// A scrolling area graph of `values` in `r`.
-    pub fn graph(&mut self, r: Rect, values: Arc<Vec<f32>>, scroll: f32) {
+    pub fn graph(&mut self, r: Rect, values: Arc<Vec<f32>>, scroll: f32, color: [u8; 4]) {
         let step = r.w as f32 / (HIST - 2) as f32;
         self.out.push(Item::Graph {
             rect: r,
             values,
             step,
             shift: (1.0 - scroll.clamp(0.0, 1.0)) * step,
-            line: N::accent(),
-            fill: with_alpha(N::accent(), 0.13),
+            line: color,
+            fill: with_alpha(color, 0.13),
         });
     }
 
@@ -529,6 +529,7 @@ pub(crate) mod tests {
             Role::Background.set([0x2a, 0x10, 0x3a, 0xff]);
             Role::Text.set([0xff, 0xa0, 0xd0, 0xff]);
         }
+        N::accents::of_preview();
         let mut sampler = crate::services::sys::Sampler::default();
         let mut data = crate::app::wdata_for_preview();
         let worker = crate::services::sys::SysWorker::spawn().unwrap();

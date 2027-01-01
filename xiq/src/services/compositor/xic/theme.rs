@@ -9,6 +9,8 @@ use crate::config::{border, Rgba};
 pub const BORDER: [&str; 7] = ["focus-ring", "focus-ring-end", "focus-ring-angle", "focus-ring-opacity", "client-ring", "client-ring-width", EACH];
 /// The ring's two colours on each monitor, whose wallpapers may differ.
 pub const EACH: &str = "ring-colours";
+/// The three accents of each monitor, which xic hands on to programs.
+pub const ACCENTS: &str = "accents";
 /// How long a change of the colours takes, as long as xiq's own does.
 pub const FADE: &str = "colour-fade-ms";
 /// This one can be set by hand over the theme's.
@@ -19,7 +21,7 @@ pub const TITLEBAR: &str = "titlebar-colour";
 
 /// Whether a setting is the theme's alone: nothing else sets or saves it.
 pub fn owns(name: &str) -> bool {
-    BORDER.contains(&name) || [FADE, TITLEBAR].contains(&name)
+    BORDER.contains(&name) || [FADE, TITLEBAR, ACCENTS].contains(&name)
 }
 
 /// A shadow is the background's colour, but never lighter than this.
@@ -58,6 +60,10 @@ pub fn settings(theme: &Theme) -> Vec<(&'static str, String)> {
         let rings: Vec<_> = theme.each.iter().map(|(name, [from, to])| format!("{name}@{},{}", hex(*from), hex(*to))).collect();
         all.push((each, rings.join(";")));
     }
+    if !theme.accents.is_empty() {
+        let accents = theme.accents.iter().map(|(name, all)| format!("{name}@{}", all.map(hex).join(",")));
+        all.push((ACCENTS, accents.collect::<Vec<_>>().join(";")));
+    }
     all
 }
 
@@ -69,7 +75,7 @@ mod tests {
     const MARKS: [Rgba; 2] = [[0xd8, 0x64, 0x7e, 0x80], [0xd8, 0x86, 0x64, 0x80]];
 
     fn told(border: Option<Line>) -> Vec<String> {
-        let theme = Theme { border, marks: MARKS, each: Vec::new(), background: [0, 0, 0, 255] };
+        let theme = Theme { border, marks: MARKS, each: Vec::new(), accents: Vec::new(), background: [0, 0, 0, 255] };
         settings(&theme).into_iter().map(|(_, value)| value).collect()
     }
 
@@ -90,8 +96,12 @@ mod tests {
 
     #[test]
     fn each_monitor_s_ring_is_told_in_one() {
-        let theme = Theme { border: None, marks: MARKS, each: vec![("eDP-2".into(), MARKS), ("HDMI-A-1".into(), [[0, 0, 0xff, 0x80]; 2])], background: [0, 0, 0, 255] };
+        let mut theme = Theme { border: None, marks: MARKS, accents: Vec::new(), each: vec![("eDP-2".into(), MARKS), ("HDMI-A-1".into(), [[0, 0, 0xff, 0x80]; 2])], background: [0, 0, 0, 255] };
         assert_eq!(settings(&theme).pop(), Some((EACH, "eDP-2@d8647e,d88664;HDMI-A-1@0000ff,0000ff".into())));
+        let [one, two] = MARKS;
+        theme.accents = vec![("eDP-2".into(), [one, two, one]), ("HDMI-A-1".into(), [two; 3])];
+        assert_eq!(settings(&theme).pop(), Some((ACCENTS, "eDP-2@d8647e,d88664,d8647e;HDMI-A-1@d88664,d88664,d88664".into())));
+        assert!(owns(ACCENTS));
     }
 
     #[test]

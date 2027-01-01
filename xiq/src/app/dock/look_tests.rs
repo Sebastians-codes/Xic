@@ -269,6 +269,7 @@ fn length_grows_with_icons() {
 fn dock_preview() {
     use crate::ui::render::deco::{Cache, Deco};
     let Ok(path) = std::env::var("XIQ_PREVIEW") else { return };
+    crate::config::accents::of_preview();
     let number = |name: &str, or: f32| std::env::var(name).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(or);
     let edge = Edge::ALL[number("XIQ_EDGE", 0.0) as usize % 4];
     let (ext, sc, fonts) = (number("XIQ_EXT", 1.0), number("XIQ_SCALE", 1.0), fonts());

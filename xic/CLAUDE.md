@@ -641,8 +641,9 @@ A command says for itself whether it takes the pointer from a game
 `xic dump`, `xic windows`, `xic frames`, `xic set` and `xic reopen` talk to
 `$XDG_RUNTIME_DIR/xic-<wayland name>.sock` (owner only; `XIC_SOCKET` names it
 for what xic starts). It offers the dump, the windows' names and matched rules
-with the monitor and process of each, by which pulse finds the accent of the
-monitor it is on (its `home.rs`; `ring-colours` has one for each), the number the
+with the monitor and process of each, by which pulse and files find the accent of
+the monitor they are on (`desk/src/home.rs`; `ring-colours` has one for each, and
+`accents` two more that go with it, which xic only hands on), the number the
 shell calls each by (pulse hands it to xiq, which may go there: this socket may not), when the
 frames of games were shown (`game/pace.rs`, which pulse asks for too),
 live settings, `xic trace SECONDS frames|latency`, which has the running

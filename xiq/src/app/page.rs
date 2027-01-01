@@ -144,7 +144,7 @@ impl<'a, A: Copy + Into<Target>> Page<'a, A> {
         let line = Rect::new(r.x, r.y + r.h / 2 - 2, r.w, 4);
         let at = share.clamp(0.0, 1.0) * r.w as f32;
         self.panel(line, N::track(), 2.0);
-        self.panel(Rect { w: at.round() as u32, ..line }, N::accent(), 2.0);
+        self.panel(Rect { w: at.round() as u32, ..line }, N::level(), 2.0);
         let size = if self.over(act) { KNOB + 2.0 } else { KNOB };
         self.items.push(Item::Pill { x: r.x as f32 + at - size / 2.0, y: line.y as f32 + 2.0 - size / 2.0, w: size, h: size, color: N::fg() });
         self.hit(Rect::new(r.x.saturating_sub(8), r.y, r.w + 16, r.h), r, act);

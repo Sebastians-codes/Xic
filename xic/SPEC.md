@@ -784,6 +784,10 @@ they are changed; tests hold both against what the keys do.
   window's ring has the colours of the monitor it is on from the first moment
   the focus is there. A monitor's colours turn by themselves, when its own
   change; the focus going to another monitor changes none.
+- `accents` has three colours for each monitor: the accent in use there, and
+  two that go with it. Where the user wants fewer, the first is said again in
+  their place. xiq sends them, xic draws nothing in them, and programs read
+  them on the control socket, as pulse and files do.
 - `client-ring` gives clients' rings one colour of their own, for a border as
   faint as a line of the text's colour: the focus ring's colours also mark the
   chosen card, workspace and tile, which stay clear to see.

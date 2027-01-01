@@ -32,6 +32,14 @@ pub struct Homes {
     pub workspaces: Vec<usize>,
 }
 
+/// The accents a monitor's programs may mark things with, `0xRRGGBB`: the one in use there, and
+/// two more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Accents {
+    pub connector: String,
+    pub colours: [u32; 3],
+}
+
 /// Whether the user means this monitor by `name`.
 pub fn means(name: &str, monitor: &MonitorName) -> bool {
     name == monitor.connector || name == monitor.id.to_string()
@@ -135,6 +143,24 @@ pub fn show_rings<'a>(all: impl Iterator<Item = &'a Ring>) -> String {
     }))
 }
 
+/// CONNECTOR@RRGGBB,RRGGBB,RRGGBB: the accent in use on it, and two more.
+pub fn read_accents(value: &str) -> Option<Vec<Accents>> {
+    each(value, |connector, what| {
+        let all = what.split(',').map(|one| colour(one.trim()));
+        Some(Accents {
+            connector: connector.to_owned(),
+            colours: all.collect::<Option<Vec<_>>>()?.try_into().ok()?,
+        })
+    })
+}
+
+pub fn show_accents(all: &[Accents]) -> String {
+    shown(all.iter().map(|a| {
+        let [main, second, third] = a.colours;
+        format!("{}@{main:06x},{second:06x},{third:06x}", a.connector)
+    }))
+}
+
 /// A monitor's name, or `Some(None)` for the config's.
 pub fn read_primary(value: &str) -> Option<Option<String>> {
     match value {
@@ -234,6 +260,22 @@ mod tests {
             assert_eq!(read_rings(value), None, "{value:?}");
         }
         assert_eq!(read_rings("a@000000,000000;a@000000,000000"), None);
+    }
+
+    #[test]
+    fn accepts_three_accents_of_each_monitor_and_no_other_number() {
+        let all = read_accents("eDP-1@FF0000, 00ff00,0000ff;HDMI-A-1@#0a0b0c,0a0b0c,0a0b0c");
+        let all = all.expect("both have three");
+        assert_eq!(all[0].colours, [0xff_0000, 0x00_ff00, 0x00_00ff]);
+        let first = "eDP-1@ff0000,00ff00,0000ff";
+        let told = show_accents(&all);
+        assert_eq!(told, format!("{first}; HDMI-A-1@0a0b0c,0a0b0c,0a0b0c"));
+        assert_eq!(read_accents(&told), Some(all));
+        assert_eq!(read_accents("auto"), Some(Vec::new()));
+        let four = format!("{first},000000");
+        for value in ["", "a@000000,000000", "a@0,0,0", &four] {
+            assert_eq!(read_accents(value), None, "{value:?}");
+        }
     }
 
     #[test]

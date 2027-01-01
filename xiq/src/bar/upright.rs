@@ -58,7 +58,7 @@ impl Show<'_> {
             Part::NewWindows => match self.model.comp.floats_on(self.output) {
                 None => 0,
                 Some(floats) => {
-                    let (icon, color) = if floats { (Icon::Floating, N::accent()) } else { (Icon::Columns, N::fg()) };
+                    let (icon, color) = if floats { (Icon::Floating, N::mark()) } else { (Icon::Columns, N::fg()) };
                     let h = self.sign(out, y, at, icon, color, None);
                     out.push(panel(self.across(y, at, 6, h), None, 0.0, Some(Target::NewWindows)));
                     h
@@ -75,10 +75,10 @@ impl Show<'_> {
                 self.lines(out, y, at, Target::Date, lines.map(|text| Line { text, size: self.size.scaled(N::DATE_SIZE), family: Family::Sans, tracking: 1.0, color: N::dim() }))
             }
             Part::Tray => self.icons(out, y, at),
-            Part::Volume => self.column(out, y, at, self.look.vol, mix(N::accent(), N::ERROR, self.look.mute), Target::Volume),
+            Part::Volume => self.column(out, y, at, self.look.vol, mix(N::level(), N::ERROR, self.look.mute), Target::Volume),
             Part::Brightness if self.model.has_backlight => {
                 let icon = self.sign(out, y, at, Icon::Sun, N::fg(), None) + self.size.px(NEAR);
-                icon + self.column(out, y + icon, at, self.look.bright, mix(N::accent(), N::NIGHT_TINT, self.look.night), Target::Brightness)
+                icon + self.column(out, y + icon, at, self.look.bright, mix(N::mark(), N::NIGHT_TINT, self.look.night), Target::Brightness)
             }
             Part::Brightness => 0,
             Part::Sound => {
@@ -210,7 +210,7 @@ impl Show<'_> {
         let mut h = 0;
         if charging {
             let s = px(12);
-            out.push(Item::Icon { rect: self.across(y, at, s, s), icon: Icon::Bolt, color: fade(N::accent(), a) });
+            out.push(Item::Icon { rect: self.across(y, at, s, s), icon: Icon::Bolt, color: fade(N::mark(), a) });
             h += s + px(3);
         }
         let (bw, bh, inset) = (px(BAT_H), px(BAT_W), px(2));

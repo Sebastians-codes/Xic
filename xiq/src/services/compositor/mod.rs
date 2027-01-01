@@ -215,6 +215,9 @@ pub struct Theme {
     /// The same on each monitor by its name, for a compositor that can keep
     /// them apart ([`Backend::rings_apart`]).
     pub each: Vec<(String, [Rgba; 2])>,
+    /// The three accents of each monitor, the one in use first: for programs
+    /// that ask the compositor.
+    pub accents: Vec<(String, [Rgba; 3])>,
     pub background: Rgba,
 }
 
@@ -222,7 +225,7 @@ impl Theme {
     /// The theme now, with this accent (the wallpaper's, where it is).
     pub fn of(accent: Rgba) -> Self {
         use crate::config::{bg, border};
-        Theme { border: border::line_in(accent), marks: border::marks_in(accent), each: Vec::new(), background: bg() }
+        Theme { border: border::line_in(accent), marks: border::marks_in(accent), each: Vec::new(), accents: Vec::new(), background: bg() }
     }
 }
 

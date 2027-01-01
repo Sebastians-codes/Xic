@@ -189,7 +189,7 @@ pub fn frame(b: &mut Buf, bg: &[u32], w: u32, h: u32, v: &View, fonts: &FontSet)
     }
     let note = match (v.status, v.caps) {
         (Status::Wrong, _) => Some(("wrong password — try again", soft(N::ERROR, 0.95))),
-        (_, true) => Some(("caps lock is on", soft(N::accent(), 0.95))),
+        (_, true) => Some(("caps lock is on", soft(N::mark(), 0.95))),
         _ => None,
     };
     if let Some((s, c)) = note {

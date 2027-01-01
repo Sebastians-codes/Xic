@@ -19,7 +19,7 @@ use crate::ui::render::fb::Rect;
 use crate::ui::render::font::{Family, FontSet};
 use crate::ui::render::path::Icon;
 use crate::ui::scene::{Align, HAlign, Item, Style};
-use crate::widgets::W;
+use crate::widgets::{stats, W};
 
 pub mod equalizer;
 
@@ -236,7 +236,7 @@ impl B<'_> {
     }
 
     /// A stat row: LABEL ▬▬▬▬▬▬ value.
-    fn stat(&mut self, label: &str, frac: f32, value: &str, value_c: [u8; 4]) {
+    fn stat(&mut self, label: &str, frac: f32, value: &str, (fill_c, value_c): ([u8; 4], [u8; 4])) {
         let y = self.next(ROW);
         let (x, w) = (self.x, self.w);
         self.label(x, y, ROW, label);
@@ -244,7 +244,7 @@ impl B<'_> {
         self.rect(Rect::new(x + BAR_X, y + 9, tw, 6), N::track(), 3.0);
         let fill = (tw as f32 * frac.clamp(0.0, 1.0)).round() as u32;
         if fill > 0 {
-            self.rect(Rect::new(x + BAR_X, y + 9, fill, 6), N::accent(), 3.0);
+            self.rect(Rect::new(x + BAR_X, y + 9, fill, 6), fill_c, 3.0);
         }
         self.text(Rect::new(x + w - VALUE_W, y, VALUE_W, ROW), value, value_c, TEXT, Family::Mono, 0.0, HAlign::Right);
     }
@@ -522,7 +522,7 @@ fn lasting(minutes: u32) -> String {
 /// The battery: its charge, for how long, and how it is.
 fn battery(b: &mut B, v: &View) {
     let Some((charge, charging)) = v.stats.battery else { return };
-    b.stat("bat", charge, &format!("{}{}", if charging { "+" } else { "" }, pct(charge)), N::fg());
+    b.stat("bat", charge, &format!("{}{}", if charging { "+" } else { "" }, pct(charge)), (N::level(), N::fg()));
     let Some(more) = v.battery else { return };
     let time = more.minutes.map(lasting);
     match (more.state, time) {
@@ -550,11 +550,11 @@ fn machine(b: &mut B, v: &View, sections: &mut Vec<(W, u32, u32)>) {
     // Stats.
     let y0 = b.mark();
     if let Some((bat, charging)) = s.battery.filter(|_| !v.battery_apart) {
-        b.stat("bat", bat, &format!("{}{}", if charging { "+" } else { "" }, pct(bat)), N::fg());
+        b.stat("bat", bat, &format!("{}{}", if charging { "+" } else { "" }, pct(bat)), (stats::color("bat"), N::fg()));
     }
-    b.stat("cpu", s.cpu, &pct(s.cpu), N::fg());
-    b.stat("ram", s.ram, &pct(s.ram), N::fg());
-    b.stat("disk", s.disk, &pct(s.disk), N::fg());
+    for (name, share) in [("cpu", s.cpu), ("ram", s.ram), ("disk", s.disk)] {
+        b.stat(name, share, &pct(share), (stats::color(name), N::fg()));
+    }
     sections.push((W::Stats, y0, b.y));
 
     // fedup (only while `fedup serve` answers).
@@ -571,7 +571,7 @@ fn machine(b: &mut B, v: &View, sections: &mut Vec<(W, u32, u32)>) {
         }
         let synced = f.managed == f.desired;
         let frac = if f.desired > 0 { f.managed as f32 / f.desired as f32 } else { 0.0 };
-        b.stat("pkgs", frac, &format!("{}/{}", f.managed, f.desired), if synced { N::fg() } else { N::dim() });
+        b.stat("pkgs", frac, &format!("{}/{}", f.managed, f.desired), (N::level(), if synced { N::fg() } else { N::dim() }));
         // Updates pill: filled + clickable when pending, calm when synced.
         let y = b.next(ROW);
         let t = if f.updates > 0 {
@@ -582,13 +582,13 @@ fn machine(b: &mut B, v: &View, sections: &mut Vec<(W, u32, u32)>) {
         let pw = b.fonts.measure(Family::Sans, &t, 12.0, 0.0) + 24;
         let pill = Rect::new(x, y, pw, ROW);
         let hov = b.hover == Some(Target::SysUpdates);
-        let (bg, fg) = if f.updates > 0 { (N::accent(), N::on_accent()) } else if hov { (N::hover_tint(), N::dim()) } else { (N::track(), N::dim_on(&[N::track()])) };
+        let (bg, fg) = if f.updates > 0 { (N::mark(), N::on_mark()) } else if hov { (N::hover_tint(), N::dim()) } else { (N::track(), N::dim_on(&[N::track()])) };
         b.rect(pill, bg, 12.0);
         b.text(pill, &t, fg, 12.0, Family::Sans, 0.0, HAlign::Center);
         b.hit(pill, pill, Target::SysUpdates);
         for (name, n) in &f.managers {
             let y = b.next(ROW);
-            b.rect(Rect::new(x + 8, y + (ROW - 5) / 2, 5, 5), N::accent(), 2.5);
+            b.rect(Rect::new(x + 8, y + (ROW - 5) / 2, 5, 5), N::level(), 2.5);
             b.text(Rect::new(x + 22, y, w.saturating_sub(22 + 56), ROW), name, N::fg(), TEXT, Family::Sans, 0.0, HAlign::Left);
             b.text(Rect::new(x + w - 56, y, 48, ROW), &n.to_string(), N::fg(), TEXT, Family::Mono, 0.0, HAlign::Right);
         }
@@ -662,7 +662,7 @@ fn sound(b: &mut B, v: &View, sections: &mut Vec<(W, u32, u32)>) {
     b.hit(mute, mute, Target::SysMute);
     let sx = x + 32 + 14;
     let track = Rect::new(sx, y + 9, (x + w).saturating_sub(sx + 8 + VALUE_W), 6);
-    b.slider(track, v.vol, (N::track(), if v.muted { N::solid(N::dim()) } else { N::accent() }), y, Target::SysVolume);
+    b.slider(track, v.vol, (N::track(), if v.muted { N::solid(N::dim()) } else { N::level() }), y, Target::SysVolume);
     let says = if v.muted { "muted".to_string() } else { pct(v.vol) };
     b.text(Rect::new(x + w - VALUE_W, y, VALUE_W, ROW), &says, if v.muted { N::dim() } else { N::fg() }, TEXT, Family::Mono, 0.0, HAlign::Right);
     // A curve that is being changed has the place of all else.
@@ -704,7 +704,7 @@ fn night(b: &mut B, v: &View, sections: &mut Vec<(W, u32, u32)>) {
         let sx = x + BAR_X + TOGGLE_W + 12;
         let sw = (x + w).saturating_sub(sx + 8 + VALUE_W);
         let frac = (n.temp - N::NIGHT_MIN) as f32 / (N::NIGHT_MAX - N::NIGHT_MIN) as f32;
-        let (track_c, fill_c) = if n.enabled { (N::track(), N::accent()) } else { (N::sel_tint(), N::solid(N::dim())) };
+        let (track_c, fill_c) = if n.enabled { (N::track(), N::mark()) } else { (N::sel_tint(), N::solid(N::dim())) };
         b.slider(Rect::new(sx, y + 9, sw, 6), frac, (track_c, fill_c), y, Target::SysNightSlider);
         let vc = if n.enabled { N::fg() } else { N::dim() };
         b.text(Rect::new(x + w - VALUE_W, y, VALUE_W, ROW), &format!("{}K", n.temp), vc, TEXT, Family::Mono, 0.0, HAlign::Right);

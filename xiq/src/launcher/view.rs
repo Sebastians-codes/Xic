@@ -14,7 +14,7 @@
 //! accent colour, there's a real text cursor, and a long query scrolls to
 //! keep its end visible.
 
-use super::{Launcher, Mode, Row};
+use super::{Action, Launcher, Mode, Row};
 use crate::app::stand::{Apps, Panels, Place, Stand, Which};
 use crate::app::Hit;
 use crate::bar::syspanel;
@@ -213,6 +213,13 @@ fn text(rect: Rect, s: String, color: [u8; 4], size: f32, halign: HAlign) -> Ite
 
 /// A title with the matched characters (`hl`, char indices) in the accent
 /// colour; elided to `w` if needed.
+/// The colour of the letters that were typed.
+fn found() -> N::Rgba {
+    let (ink, text) = (N::quiet_ink(N::mark()), N::fg());
+    let differs = (0..3).any(|k| ink[k].abs_diff(text[k]) > 32);
+    if differs { ink } else { N::FOUND }
+}
+
 fn highlighted(out: &mut Vec<Item>, r: Rect, title: &str, hl: &[usize], fonts: &FontSet) {
     let shown = fonts.elide(Family::Sans, title, TITLE_SIZE, r.w);
     let chars: Vec<char> = shown.chars().collect();
@@ -227,7 +234,7 @@ fn highlighted(out: &mut Vec<Item>, r: Rect, title: &str, hl: &[usize], fonts: &
         let prefix: String = chars[..i].iter().collect();
         let seg: String = chars[i..j].iter().collect();
         let x = r.x + fonts.measure(Family::Sans, &prefix, TITLE_SIZE, 0.0);
-        let color = if on { N::ACCENT } else { N::fg() };
+        let color = if on { found() } else { N::fg() };
         out.push(text(Rect::new(x, r.y, r.right().saturating_sub(x), r.h), seg, color, TITLE_SIZE, HAlign::Left));
         i = j;
     }
@@ -355,8 +362,9 @@ fn picture(out: &mut Vec<Item>, row: &Row, at: Rect, icon: &mut impl FnMut(&str)
         // On a tile, as strong as the logos around it.
         let symbol = at.w * SYMBOL / ICON;
         let inset = (at.w - symbol) / 2;
-        out.push(Item::Panel { rect: at, style: Style::default().bg(N::accent()).radius(at.w as f32 * 6.0 / ICON as f32), tag: None });
-        out.push(Item::Icon { rect: Rect::new(at.x + inset, at.y + inset, symbol, symbol), icon: drawn, color: N::on_accent() });
+        let (tile, ink) = if matches!(row.action, Action::Power(_)) { (N::mark(), N::on_mark()) } else { (N::level(), N::on_level()) };
+        out.push(Item::Panel { rect: at, style: Style::default().bg(tile).radius(at.w as f32 * 6.0 / ICON as f32), tag: None });
+        out.push(Item::Icon { rect: Rect::new(at.x + inset, at.y + inset, symbol, symbol), icon: drawn, color: ink });
     } else if let Some(px) = icon(&row.icon) {
         out.push(Item::Image { rect: at, radius: 0.0, px });
     }
@@ -608,6 +616,7 @@ mod tests {
     #[ignore]
     fn launcher_preview() {
         let Ok(to) = std::env::var("XIQ_PREVIEW") else { return };
+        crate::config::accents::of_preview();
         let load = |l: &[&str]| l.iter().find_map(|p| crate::ui::render::font::Painter::new(p).ok()).unwrap();
         let f = FontSet::new(load(&N::MONO_FONTS), load(&N::SANS_FONTS));
         let (w, h) = (1440, 860);
@@ -655,7 +664,7 @@ mod tests {
         let segs: Vec<(String, bool)> = out
             .iter()
             .map(|i| match i {
-                Item::Text { text, color, .. } => (text.clone(), *color == N::ACCENT),
+                Item::Text { text, color, .. } => (text.clone(), *color == found()),
                 _ => unreachable!(),
             })
             .collect();

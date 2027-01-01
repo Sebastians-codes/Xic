@@ -12,6 +12,14 @@ fn layout(c: &mut Ctx, v: &View, m: &Mon) {
     c.also("theme accent background");
     c.push("Wallpaper", "colours can follow it", ("Choose\u{2026}", 110), Act::Wallpapers);
     c.also("background picture");
+    let count = N::accents::count();
+    let says = match count {
+        1 => "one colour for all that stands out",
+        2 => "another for levels, sliders and graphs",
+        _ => "a third for stars, marks and hints",
+    };
+    c.choose("Accents", says, &["One", "Two", "Three"], Some(count as usize - 1), &|k| Act::Accents(k as u8 + 1));
+    c.also("accent colours how many number second third wallpaper multiple");
 
     // One for all there is; an applet can only be without it.
     c.group("Border");
@@ -89,6 +97,10 @@ fn press(app: &mut AppState, act: Act, i: usize, name: &str) -> bool {
         Act::Frost(k) => {
             N::set_frost_accents(k >= 1);
             N::set_frost_contents(k >= 2);
+            drawn_anew(app);
+        }
+        Act::Accents(n) => {
+            N::accents::set_count(n);
             drawn_anew(app);
         }
         Act::FrostOnBlur => {

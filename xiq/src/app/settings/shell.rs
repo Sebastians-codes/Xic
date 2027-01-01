@@ -84,7 +84,7 @@ fn side(v: &View, h: u32, hover: Option<Target>, (fonts, anim): (&FontSet, &SetA
         items.push(rows::text(fonts, Rect::new(x + 12, y + 8, w - 12, SIDE_HEAD - 8), &name.to_uppercase(), N::small_on(&[under]), 11.0, 1.5, HAlign::Left));
         y += SIDE_HEAD;
         for p in pages {
-            let Sheet { icon, name, .. } = PAGES[p as usize];
+            let sheet = &PAGES[p as usize];
             let (r, t) = (Rect::new(x, y, w, row_h - 2), Act::Nav(v.sel as u8, p).target());
             let on = p == v.page && !v.find.on;
             let f = anim.get(key_switch(t), on as u8 as f32);
@@ -93,9 +93,11 @@ fn side(v: &View, h: u32, hover: Option<Target>, (fonts, anim): (&FontSet, &SetA
                 items.push(panel(r, bg, 10.0));
             }
             let plain = N::small_on(&[under]);
+            // Told apart by colour, where there is more than one.
+            let least = if N::accents::several() { 0.7 } else { 0.0 };
             let ink = mix(plain, N::small_fg_on(&[under, bg]), f.max((hover == Some(t)) as u8 as f32));
-            items.push(Item::Icon { rect: Rect::new(r.x + 12, r.y + (r.h - 16) / 2, 16, 16), icon, color: mix(plain, N::accent(), f) });
-            items.push(rows::text(fonts, Rect::new(r.x + 40, r.y, r.w - 46, r.h), name, ink, 14.0, 0.0, HAlign::Left));
+            items.push(Item::Icon { rect: Rect::new(r.x + 12, r.y + (r.h - 16) / 2, 16, 16), icon: sheet.icon, color: mix(plain, sheet.ink(), least + (1.0 - least) * f) });
+            items.push(rows::text(fonts, Rect::new(r.x + 40, r.y, r.w - 46, r.h), sheet.name, ink, 14.0, 0.0, HAlign::Left));
             hits.push(Hit { area: r, track: r, target: t });
             y += row_h;
         }

@@ -468,6 +468,7 @@ impl Desktop {
             Change::SwipeThrow(ms) => self.swipes.throw = Duration::from_millis(ms),
             // No picture shows it: the displays do.
             Change::Night(tune) => return self.night.tune(tune),
+            Change::Accents(accents) => return self.set_accents(accents),
             Change::Reopen(on) => return self.reopens = on,
             Change::NewWindowsFloat(on) => return self.clients.opens.float = on,
             Change::WorkspacesFloat(own) => return self.clients.opens.own = own,

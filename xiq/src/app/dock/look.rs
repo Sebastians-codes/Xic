@@ -419,10 +419,10 @@ impl Plan {
     }
 
     /// The marks by an icon `at` its place for its `windows`, three at most: in
-    /// the accent, softer where the app is not the `focused` one.
+    /// the accent for the `focused` app, in the softer second one for others.
     pub fn marks(&self, at: Rect, windows: usize, focused: bool) -> Vec<Item> {
         let n = windows.min(3);
-        let color = if focused { N::accent() } else { crate::widgets::with_alpha(N::accent(), 0.55) };
+        let color = if focused { N::accent() } else { crate::widgets::with_alpha(N::level(), if N::accents::several() { 0.7 } else { 0.55 }) };
         // Dots, or along a whole edge a line: longer for the focused app, in as
         // many parts as there are windows.
         let (long, thick, apart) = if self.stretches() {

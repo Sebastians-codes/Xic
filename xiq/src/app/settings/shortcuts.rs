@@ -398,7 +398,7 @@ fn card(c: &mut Ctx, group: &Group, (x, mut y): (u32, i32), w: u32) {
                 under(c, (x, y), w, c.lit(&line.does), target);
                 let end = if said { left + inner } else { pressed(c, &line.caps, *waits, (left + inner, y)) };
                 if line.changed() {
-                    let dot = Item::Pill { x: left as f32 - 9.0, y: y as f32 + LINE as f32 / 2.0 - 2.5, w: 5.0, h: 5.0, color: N::accent() };
+                    let dot = Item::Pill { x: left as f32 - 9.0, y: y as f32 + LINE as f32 / 2.0 - 2.5, w: 5.0, h: 5.0, color: N::mark() };
                     c.items.extend(c.vr(left - 9, y, 5, LINE).map(|_| dot));
                 }
                 if let Some(r) = c.vr(left, y, end.saturating_sub(left + 4), LINE) {
@@ -439,7 +439,7 @@ fn under(c: &mut Ctx, (x, y): (u32, i32), w: u32, lit: f32, target: Option<Targe
 /// The keys at the right end of a line, up to `end`; where they begin.
 fn pressed(c: &mut Ctx, caps: &[Cap], waits: bool, (mut end, y): (u32, i32)) -> u32 {
     if waits || caps.is_empty() {
-        let (words, ink) = if waits { (WAITS, N::accent()) } else { ("No key", N::dim()) };
+        let (words, ink) = if waits { (WAITS, N::mark()) } else { ("No key", N::dim()) };
         let w = c.fonts.measure(Family::Sans, words, 12.0, 0.0) + 2;
         if let Some(r) = c.vr(end - w, y, w, LINE) {
             c.text(r, words, ink, 12.0, 0.0, HAlign::Right);

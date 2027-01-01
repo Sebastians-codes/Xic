@@ -61,7 +61,7 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
             }
             let frac = ctx.live.bt.iter().find(|(m, _)| *m == d.mac).map_or(0.0, |(_, f)| *f);
             let (cx, cy) = ((r.x + cell / 2) as f32, (y + 26) as f32);
-            b.ring(cx, cy, 20.0, 4.0, frac, if d.connected { N::accent() } else { N::dim() });
+            b.ring(cx, cy, 20.0, 4.0, frac, if d.connected { N::level() } else { N::dim() });
             let v = d.battery.filter(|_| d.connected).map(|p| format!("{p}%")).unwrap_or_else(|| "\u{2013}".into());
             b.text(Rect::new(r.x, (cy - 9.0) as u32, cell, 18), &v, N::fg(), 11.0, Family::Mono, 0.0, HAlign::Center);
             let nc = if d.connected { N::fg() } else { N::dim() };
@@ -78,7 +78,7 @@ pub fn build(style: u8, body_w: u32, h: u32, ctx: &Ctx) -> (Vec<Item>, Vec<Hit>)
         }
         let frac = ctx.live.bt.iter().find(|(m, _)| *m == d.mac).map_or(0.0, |(_, f)| *f);
         let (cx, cy) = ((x + 14) as f32, (y + ROW_H / 2) as f32);
-        b.ring(cx, cy, 11.0, 3.0, frac, if d.connected { N::accent() } else { N::dim() });
+        b.ring(cx, cy, 11.0, 3.0, frac, if d.connected { N::level() } else { N::dim() });
         let nc = if d.connected { N::fg() } else { N::dim() };
         b.text(Rect::new(x + 36, y + 4, w - 36 - 60, 18), &d.name, nc, 13.0, Family::Sans, 0.0, HAlign::Left);
         let sub = if d.connected { "connected" } else { "paired" };
