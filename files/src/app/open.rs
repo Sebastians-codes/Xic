@@ -658,7 +658,7 @@ mod tests {
         app.settings.files = OpenFiles::Program;
         click(&mut ui, &mut app, row, 2);
         ui.frame(&mut app, &mut Vec::new());
-        place_of(&ui, "Open with…");
+        says(&mut ui, &mut app, "Open with…");
         assert!((0..30).all(|y| !ui.screen().row_text(y).contains("Open in Scribe")));
     }
 
