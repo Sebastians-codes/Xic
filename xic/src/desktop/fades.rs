@@ -11,8 +11,8 @@ use crate::server::WindowRef;
 
 mod rings;
 mod tint;
-pub use rings::Ring;
 use rings::Rings;
+pub use rings::{Colours, Ring};
 use tint::Tint;
 
 /// The size a window opens from and closes to, against its own.
@@ -137,10 +137,7 @@ impl Fades {
     /// `over` if at all.
     pub fn set_rings(&mut self, rings: Vec<Ring>, look: Look, (now, over): (Duration, Duration)) {
         let look = self.tinted(look, now);
-        let shown = |rings: &Rings, connector: &str| {
-            let look = rings.on(look, connector, now);
-            [look.focus_ring, look.focus_ring_end]
-        };
+        let shown = |rings: &Rings, connector: &str| Colours::of(&rings.on(look, connector, now));
         self.rings.set(rings, shown, (now, over));
     }
 

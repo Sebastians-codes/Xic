@@ -114,19 +114,21 @@ fn effects() -> Scene {
     let shadow = |blur, offset| Content::Shadow { blur, offset };
     add(shadow(12, 5), Rect::new(150, 130, 70, 40), 0, 10, 0.7);
     add(shadow(9, -3), Rect::new(20, 100, 40, 30), 0x60_0000, 0, 1.0);
-    let ring = |width, angle| Content::Gradient {
+    let ring = |width, middle, angle| Content::Gradient {
         width,
+        middle,
         end: 0xc4_a7e7,
         angle,
     };
     add(
-        ring(4, 135),
+        ring(4, None, 135),
         Rect::new(150, 130, 70, 40),
         0x8f_b0e8,
         14,
         0.9,
     );
-    add(ring(3, 0), Rect::new(20, 100, 40, 30), 0x8f_b0e8, 0, 1.0);
+    let over = ring(3, Some(0xb4_ba8e), 30);
+    add(over, Rect::new(20, 100, 40, 30), 0x8f_b0e8, 0, 1.0);
     Scene {
         fullscreen: false,
         wallpaper: 0,

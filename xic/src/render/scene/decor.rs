@@ -82,10 +82,12 @@ pub fn ring(look: &Look, rect: Rect, radius: i32, width: i32) -> Element {
 
 /// A frame of this width in the ring's colours.
 pub(super) fn ring_content(look: &Look, width: i32) -> Content {
-    match look.focus_ring_end == look.focus_ring {
+    let (one, middle) = (look.focus_ring, look.focus_ring_middle);
+    match look.focus_ring_end == one && middle.is_none_or(|middle| middle == one) {
         true => Content::Border(width),
         false => Content::Gradient {
             width,
+            middle,
             end: look.focus_ring_end,
             angle: look.ring_angle,
         },

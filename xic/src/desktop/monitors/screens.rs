@@ -6,7 +6,7 @@
 use layout::{MonitorName, Point, Rect};
 
 use crate::config;
-use crate::desktop::fades::Ring;
+use crate::desktop::fades::{Colours, Ring};
 use crate::desktop::settings::colour;
 use crate::render::scale;
 
@@ -125,21 +125,28 @@ pub fn show_places(all: &[Put]) -> String {
     }))
 }
 
-/// CONNECTOR@RRGGBB,RRGGBB: the two ends of its ring.
+/// CONNECTOR@RRGGBB,RRGGBB: the two ends of its ring, or CONNECTOR@RRGGBB,RRGGBB,RRGGBB with
+/// what it passes half way between them.
 pub fn read_rings(value: &str) -> Option<Vec<Ring>> {
     each(value, |connector, what| {
-        let (from, to) = what.split_once(',')?;
+        let all = what.split(',').map(|one| colour(one.trim()));
+        let (from, middle, end) = match all.collect::<Option<Vec<_>>>()?[..] {
+            [from, end] => (from, None, end),
+            [from, middle, end] => (from, Some(middle), end),
+            _ => return None,
+        };
         Some(Ring {
             connector: connector.to_owned(),
-            colours: [colour(from.trim())?, colour(to.trim())?],
+            colours: Colours { from, middle, end },
         })
     })
 }
 
 pub fn show_rings<'a>(all: impl Iterator<Item = &'a Ring>) -> String {
     shown(all.map(|r| {
-        let [from, to] = r.colours;
-        format!("{}@{from:06x},{to:06x}", r.connector)
+        let Colours { from, middle, end } = r.colours;
+        let middle = middle.map_or(String::new(), |middle| format!("{middle:06x},"));
+        format!("{}@{from:06x},{middle}{end:06x}", r.connector)
     }))
 }
 
@@ -249,14 +256,27 @@ mod tests {
 
     #[test]
     fn accepts_ring_colours_of_each_monitor_and_rejects_half_of_them() {
-        let all = read_rings("eDP-1@FF0000, 00ff00;HDMI-A-1@#0a0b0c,0a0b0c");
-        let all = all.expect("both have two");
-        assert_eq!(all[0].colours, [0xff_0000, 0x00_ff00]);
+        let all = read_rings("eDP-1@FF0000, 00ff00;HDMI-A-1@#0a0b0c,0000ff,0a0b0c");
+        let all = all.expect("one has two and one has three");
+        let of = |nth: usize| {
+            let Colours { from, middle, end } = all[nth].colours;
+            (from, middle, end)
+        };
+        assert_eq!(of(0), (0xff_0000, None, 0x00_ff00));
+        assert_eq!(of(1), (0x0a_0b0c, Some(0x00_00ff), 0x0a_0b0c));
         let told = show_rings(all.iter());
-        assert_eq!(told, "eDP-1@ff0000,00ff00; HDMI-A-1@0a0b0c,0a0b0c");
+        assert_eq!(told, "eDP-1@ff0000,00ff00; HDMI-A-1@0a0b0c,0000ff,0a0b0c");
         assert_eq!(read_rings(&told), Some(all));
         assert_eq!(read_rings("auto"), Some(Vec::new()));
-        for value in ["", "eDP-1", "eDP-1@ff0000", "eDP-1@ff0000,red", "@0,0"] {
+        let four = "eDP-1@000000,000000,000000,000000";
+        for value in [
+            "",
+            "eDP-1",
+            "eDP-1@ff0000",
+            "eDP-1@ff0000,red",
+            "@0,0",
+            four,
+        ] {
             assert_eq!(read_rings(value), None, "{value:?}");
         }
         assert_eq!(read_rings("a@000000,000000;a@000000,000000"), None);

@@ -157,10 +157,11 @@ fn a_shadow_is_four_strips_around_its_shape_with_its_blur_and_offset() {
 }
 
 #[test]
-fn a_gradient_carries_its_second_colour_and_its_direction() {
+fn a_gradient_carries_its_other_colours_and_its_direction() {
     let mut ring = fill(0, 0, 40, 30);
     ring.content = Content::Gradient {
         width: 2,
+        middle: Some(0x77_8899),
         end: 0x44_5566,
         angle: 90,
     };
@@ -172,6 +173,7 @@ fn a_gradient_carries_its_second_colour_and_its_direction() {
             (GRADIENT, [0, 0, 40, 30], 2 << 16)
         );
         assert_eq!(i.source, [0xff66_5544, 32767 << 16]);
+        assert_eq!(i.step, [0xff99_8877, 0]);
     }
 }
 

@@ -231,7 +231,11 @@ fn a_ring_told_again_goes_on_turning_as_it_was() {
     let mut fades = Fades::default();
     let ring = |connector: &str, colour| Ring {
         connector: connector.to_owned(),
-        colours: [colour; 2],
+        colours: Colours {
+            from: colour,
+            middle: None,
+            end: colour,
+        },
     };
     let look = Look {
         focus_ring: 0,
@@ -254,4 +258,30 @@ fn a_ring_told_again_goes_on_turning_as_it_was() {
     assert_eq!(shown(&fades, "a", 5000), 0xc8_0000);
     fades.set_rings(vec![ring("a", 1)], look, (at(6000), Duration::ZERO));
     assert!(!fades.active(), "at once");
+}
+
+#[test]
+fn a_ring_gets_a_middle_from_what_lay_there_and_loses_it_to_that() {
+    let mut fades = Fades::default();
+    let ring = |from, middle, end| Ring {
+        connector: "a".to_owned(),
+        colours: Colours { from, middle, end },
+    };
+    let (at, long) = (Duration::from_millis, Duration::from_millis(1000));
+    let [two, three] = [
+        ring(0, None, 0xc8_0000),
+        ring(0, Some(0x00_00c8), 0xc8_0000),
+    ];
+    let look = Look::default();
+    let middle = |fades: &Fades, ms| fades.look_on(look, "a", at(ms)).focus_ring_middle;
+    fades.set_rings(vec![two.clone()], look, (at(0), Duration::ZERO));
+    assert_eq!(middle(&fades, 0), None);
+    fades.set_rings(vec![three], look, (at(0), long));
+    let way = [0, 500, 1000].map(|ms| middle(&fades, ms));
+    assert_eq!(way, [Some(0x64_0000), Some(0x32_0064), Some(0x00_00c8)]);
+    fades.settle(at(1000), &mut Vec::new());
+    fades.set_rings(vec![two], look, (at(1000), long));
+    assert_eq!(middle(&fades, 2000), Some(0x64_0000));
+    fades.settle(at(2000), &mut Vec::new());
+    assert_eq!(middle(&fades, 2000), None);
 }

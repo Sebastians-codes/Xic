@@ -11,6 +11,8 @@ pub struct Look {
     pub focus_ring: u32,
     /// The ring's gradient runs to this one along `ring_angle` degrees.
     pub focus_ring_end: u32,
+    /// What it passes half way, where that is not what lies between the two.
+    pub focus_ring_middle: Option<u32>,
     pub ring_angle: i32,
     pub ring_opacity: f32,
     /// A client's ring is of this one colour, RRGGBBAA, not of those above:
@@ -78,6 +80,7 @@ impl Default for Look {
             background: config::BACKGROUND,
             focus_ring: config::FOCUS_RING,
             focus_ring_end: config::FOCUS_RING_END,
+            focus_ring_middle: None,
             ring_angle: config::RING_ANGLE,
             ring_opacity: config::RING_OPACITY,
             client_ring: None,

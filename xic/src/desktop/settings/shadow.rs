@@ -70,7 +70,7 @@ pub(super) const KEYS: [Key; 14] = [
     Key {
         name: "ring-colours",
         shape: "text",
-        takes: "auto (the focus ring's), or CONNECTOR@RRGGBB,RRGGBB of each monitor, parted by ;",
+        takes: "auto (the focus ring's), or CONNECTOR@RRGGBB,RRGGBB of each monitor, parted by ;, with a third between the two that it passes half way",
         read: |v| screens::read_rings(v).map(Change::Rings),
         show: |now| screens::show_rings(now.fades.rings()),
     },

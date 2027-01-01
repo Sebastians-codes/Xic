@@ -751,8 +751,8 @@ they are changed; tests hold both against what the keys do.
   blurred wallpaper is one picture for the monitor, made again only when the
   wallpaper changes. A fullscreen window has black behind it, and what lies
   on the bottom layer (applets) is not wallpaper.
-- Focus ring: a gradient of two colours along an angle, rounded with the
-  window, which moves to the newly focused window over 150 ms. A soft shadow
+- Focus ring: a gradient of two colours along an angle, through a third half way
+  if the monitor's `ring-colours` say one, rounded with the window, which moves to the newly focused window over 150 ms. A soft shadow
   around windows, stronger under the focused one, and stronger again under a
   floating one, whose shadow falls on the windows beneath it (a tile's falls on
   no window). Both are settings, both can be off, and at rest neither wakes xic.
@@ -779,14 +779,14 @@ they are changed; tests hold both against what the keys do.
   colours fades over in `colour-fade-ms`, which xiq sets to the time its own
   colours take, along the same curve: with a new wallpaper the bar, the
   applets and the windows' borders turn as one.
-- Each monitor may have ring colours of its own (`ring-colours`), as each may
+- Each monitor may have ring colours of its own, two or three (`ring-colours`), as each may
   have a wallpaper of its own: xiq sends every monitor's at once, so that a
   window's ring has the colours of the monitor it is on from the first moment
   the focus is there. A monitor's colours turn by themselves, when its own
   change; the focus going to another monitor changes none.
 - `accents` has three colours for each monitor: the accent in use there, and
-  two that go with it. Where the user wants fewer, the first is said again in
-  their place. xiq sends them, xic draws nothing in them, and programs read
+  two that go with it, as the bar shows them. Where the user wants fewer, the
+  first is said again in their place. xiq sends them, xic draws nothing in them, and programs read
   them on the control socket, as pulse and files do.
 - `client-ring` gives clients' rings one colour of their own, for a border as
   faint as a line of the text's colour: the focus ring's colours also mark the

@@ -54,13 +54,18 @@ impl Canvas<'_> {
         &mut self,
         element: &Element,
         width: i32,
-        (end, angle): (u32, i32),
+        (middle, end, angle): (Option<u32>, u32, i32),
         area: Rect,
     ) {
         let (shape, along) = (element.shape(), round::direction(angle));
         self.bordered(element, width, area, |x, y| {
             let t = round::along(shape, along, x, y);
-            blend(element.colour, end, (t * 256.0).round() as u32)
+            let mix = |from, to, t: f32| blend(from, to, (t * 256.0).round() as u32);
+            match middle {
+                None => mix(element.colour, end, t),
+                Some(middle) if t < 0.5 => mix(element.colour, middle, 2.0 * t),
+                Some(middle) => mix(middle, end, 2.0 * t - 1.0),
+            }
         });
     }
 
