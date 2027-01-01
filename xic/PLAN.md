@@ -245,7 +245,7 @@ and focus ring, the debug overlay).
 `xic dump` and `xic set` reach a running xic over its **control socket**,
 `$XDG_RUNTIME_DIR/xic-<its wayland name>.sock`: mode 0600, only its own user
 (`SO_PEERCRED`), one request per connection, and nothing but the dump, the
-list of windows (`xic windows`) and the settings: no privileged global, no other action. xic puts its path in
+list of windows (`xic windows`), the frames of games (`xic frames`) and the settings: no privileged global, no other action. xic puts its path in
 `XIC_SOCKET` for everything it starts; without it the tools take the socket of
 the `WAYLAND_DISPLAY` they are on, else the only xic running.
 Per-machine settings (monitors, workspace pins) are per-host sections in

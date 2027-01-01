@@ -154,6 +154,7 @@ impl Server {
         self.shared.composed = picture.into();
         let now = self.shared.now;
         self.shared.clocks.made(monitor.unwrap_or(0), picture, now);
+        self.note_frames(picture, monitor);
         self.on_beat(monitor, |cx| {
             cx.composed(picture, monitor.unwrap_or(0));
             Ok(())
@@ -163,14 +164,16 @@ impl Server {
     /// The display showed, or with `None` never showed, picture `picture` of
     /// `monitor`.
     pub fn answered(&mut self, picture: u32, shown: Option<Shown>, monitor: Option<u32>) {
+        let at = shown.map(|s| (s.at, s.refresh));
+        let on = monitor.unwrap_or(0);
+        self.shared.paces.answered(on, picture, at);
         if let Some(shown) = shown {
             // A rate that varies, or a picture shown without waiting for a
             // refresh, leaves none to aim at: one is shown once it is made.
-            let on = monitor.unwrap_or(0);
             let clocks = &mut self.shared.clocks;
             clocks.shown(on, picture, shown.at, shown.refresh, apart(shown));
         }
-        self.every_client(|cx| cx.answer(picture, shown, monitor.unwrap_or(0)));
+        self.every_client(|cx| cx.answer(picture, shown, on));
     }
 
     /// Runs `act` on every client with only the surfaces of `monitor` taking

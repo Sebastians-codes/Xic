@@ -2,6 +2,8 @@
 //! is quieted for it. Nothing here is kept: it follows from the windows as
 //! they are, so a restart or a crash leaves nothing to put back.
 
+pub mod pace;
+
 use std::time::Duration;
 
 use layout::WindowId;

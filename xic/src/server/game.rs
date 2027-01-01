@@ -1,5 +1,6 @@
 //! Which of the clients' windows are games (SPEC.md, Games).
 
+use std::fmt::Write;
 use std::os::fd::{AsFd, BorrowedFd};
 
 use super::{Server, WindowRef};
@@ -58,6 +59,47 @@ impl Server {
         };
         let ruled = Matched::of(self.shared.rules, &facts).set.game;
         ruled.unwrap_or_else(|| says_game(&client.resources.surfaces, x.surface))
+    }
+}
+
+/// The frames of games (`game/pace.rs`).
+impl Server {
+    /// Picture `picture` of `monitor`, by registry name, or of all there is,
+    /// was made: which frame of each game in sight it holds.
+    pub(super) fn note_frames(&mut self, picture: u32, monitor: Option<u32>) {
+        let mut paces = std::mem::take(&mut self.shared.paces);
+        let on = monitor.unwrap_or(0);
+        paces.keep(|window| {
+            let client = self.client(window.client);
+            client.is_some_and(|c| c.resources.shell.get(window.xdg).is_some())
+        });
+        for (client, c) in self.clients.iter() {
+            let surfaces = &c.resources.surfaces;
+            for (xdg, x) in c.resources.shell.iter() {
+                let (window, root) = (WindowRef { client, xdg }, x.surface);
+                let seen = surfaces.visible(root) && !surfaces.apart(root);
+                if seen && surfaces.answered_by(root, monitor) && self.is_game(window) {
+                    let frame = self.topmost(window);
+                    frame
+                        .iter()
+                        .for_each(|&(_, version)| paces.holds(on, picture, window, version));
+                }
+            }
+        }
+        paces.held(on, picture);
+        self.shared.paces = paces;
+    }
+
+    /// The games whose frames were shown, and when that was.
+    pub fn list_frames(&self) -> String {
+        let mut out = format!("now {}\n", self.shared.now.as_micros());
+        for window in self.shared.paces.games() {
+            let app_id = self.app_id(window).unwrap_or_default();
+            let title = self.title(window).unwrap_or_default();
+            let _ = writeln!(out, "game {app_id:?} {title:?}");
+            self.shared.paces.tell(window, &mut out);
+        }
+        out
     }
 }
 

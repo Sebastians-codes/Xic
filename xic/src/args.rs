@@ -34,6 +34,10 @@ pub const USAGE: &str =
        xic dump                       print a running xic's state
        xic windows                    list its windows' app ids and titles,
                                       and the rules that matched them
+       xic frames                     list its games and when their newest
+                                      frames were shown, in microseconds:
+                                      each one's wait for it, and xN if the
+                                      game drew N for it
        xic set [KEY VALUE]            change a setting of a running xic until
                                       it ends; alone, list the settings
        xic set scale [CONNECTOR] N    scale one monitor, or all without one
@@ -110,6 +114,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
             "replay" if demo == 0 => return replay(args),
             "dump" if demo == 0 => return alone(args, Request::Dump),
             "windows" if demo == 0 => return alone(args, Request::Windows),
+            "frames" if demo == 0 => return alone(args, Request::Frames),
             "reopen" if demo == 0 => return reopen(args),
             "set" if demo == 0 => return set(args),
             "trace" if demo == 0 => return trace(args),

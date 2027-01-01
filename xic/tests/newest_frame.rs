@@ -261,3 +261,69 @@ fn a_picture_waiting_for_a_newer_frame_is_made_at_once_when_the_game_is_left() {
     screen.c.roundtrip(&mut screen.server);
     assert!(!screen.server.holds_back(0));
 }
+
+impl Screen {
+    /// The window is a game's by the rules, which a made-up server lacks.
+    fn is_game(&mut self) {
+        let toplevel = self.window.toplevel;
+        self.server.input(Input::Rules);
+        self.c
+            .send(|o| xdg_toplevel::req::set_app_id(o, toplevel, "gamescope"));
+    }
+}
+
+/// What `xic frames` says once the window is a game's: the waits for the
+/// newest frames, in microseconds, and how many were drawn for each.
+fn told(screen: &mut Screen) -> Vec<(u64, u32)> {
+    let said = screen.server.list_frames();
+    let mut lines = said.lines();
+    assert!(lines.next().unwrap().starts_with("now "), "{said}");
+    assert_eq!(lines.next(), Some("game \"gamescope\" \"\""), "{said}");
+    let refresh = format!("refresh {}", screen.refresh.as_nanos());
+    assert_eq!(lines.next(), Some(&*refresh), "{said}");
+    let shown = lines.next().unwrap().strip_prefix("shown ").unwrap();
+    let frames = shown.split(' ').skip(1).map(|frame| {
+        let (after, drawn) = frame.split_once('x').unwrap_or((frame, "1"));
+        (after.parse().unwrap(), drawn.parse().unwrap())
+    });
+    assert_eq!(lines.next(), None, "{said}");
+    frames.collect()
+}
+
+#[test]
+fn what_a_game_drew_and_when_each_of_it_was_shown_is_told_to_who_asks() {
+    for (rate, wine) in [(300, false), (300, true), (60, false)] {
+        let mut screen = Screen::with(AT_165, SCANNED_OUT, wine);
+        screen.play(fps(rate), 20);
+        let none = screen.server.list_frames();
+        assert_eq!(none.lines().count(), 1, "not a game: {none}");
+        screen.is_game();
+        screen.play(fps(rate), 400);
+        let frames = told(&mut screen);
+        let time: u64 = frames.iter().map(|f| f.0).sum();
+        let drawn: u32 = frames[1..].iter().map(|f| f.1).sum();
+        let found = f64::from(drawn) * 1e6 / time as f64;
+        assert!(
+            (found / f64::from(rate) - 1.0).abs() < 0.02,
+            "{rate}: {found}"
+        );
+        let all = frames[1..].iter();
+        match rate {
+            300 => assert!(all.clone().all(|f| f.0.abs_diff(6061) <= 50), "{frames:?}"),
+            // Three refreshes or so for each, and none drawn in vain.
+            _ => assert!(all.clone().all(|f| f.0 > 12_000 && f.1 == 1), "{frames:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_game_that_hangs_for_a_moment_is_told_of_by_the_wait_for_its_next_frame() {
+    let mut screen = Screen::new(AT_165, SCANNED_OUT);
+    screen.is_game();
+    screen.play(fps(165), 100);
+    screen.play(Duration::from_secs(9), 20);
+    screen.play(fps(165), 100);
+    let frames = told(&mut screen);
+    let long: Vec<_> = frames.iter().filter(|f| f.0 > 20_000).collect();
+    assert!(matches!(long[..], [(120_000..135_000, 1)]), "{long:?}");
+}

@@ -79,6 +79,8 @@ pub struct Shared {
     /// A window there says something else of itself that decides whether, or as
     /// what, it is remembered.
     pub told_anew: bool,
+    /// When the frames of games were shown.
+    pub(super) paces: crate::game::pace::Paces,
     /// What clients may share as dmabufs; `None` without a renderer for it.
     pub dmabuf: Option<Offer>,
     /// What imports them ahead of being drawn; `None` without a GPU.

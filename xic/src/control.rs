@@ -1,5 +1,5 @@
-//! What `xic dump`, `windows`, `set`, `trace` and `reopen` say to a running xic over its control
-//! socket, and hear back. One request, a line, per connection; one reply, then
+//! What `xic dump`, `windows`, `frames`, `set`, `trace` and `reopen` say to a
+//! running xic over its control socket, and hear back. One request, a line, per connection; one reply, then
 //! the connection ends. Pure: text in, text out.
 
 /// The longest request line read.
@@ -38,6 +38,8 @@ pub enum Request {
     Dump,
     /// The open windows, and the rules that matched each.
     Windows,
+    /// The games, and when their newest frames were shown.
+    Frames,
     /// The settings and what they are.
     List,
     Set {
@@ -74,6 +76,7 @@ impl Request {
         let line = match self {
             Request::Dump => "dump".to_owned(),
             Request::Windows => "windows".to_owned(),
+            Request::Frames => "frames".to_owned(),
             Request::List => "set".to_owned(),
             Request::Reopen => "reopen".to_owned(),
             Request::ReopenSkip => "reopen skip".to_owned(),
@@ -95,6 +98,7 @@ impl Request {
         match (verb, rest.split_once(' ')) {
             ("dump", None) if rest.is_empty() => Ok(Request::Dump),
             ("windows", None) if rest.is_empty() => Ok(Request::Windows),
+            ("frames", None) if rest.is_empty() => Ok(Request::Frames),
             ("reopen", None) if rest.is_empty() => Ok(Request::Reopen),
             ("reopen", None) if rest == "skip" => Ok(Request::ReopenSkip),
             ("set", None) if rest.is_empty() => Ok(Request::List),
@@ -104,7 +108,9 @@ impl Request {
             }),
             ("set", None) => Err(format!("{rest} needs a value")),
             ("trace", Some((seconds, what))) => Request::trace(seconds, what),
-            _ => Err("only dump, windows, set, trace and reopen are offered here".to_owned()),
+            _ => {
+                Err("only dump, windows, frames, set, trace and reopen are offered here".to_owned())
+            }
         }
     }
 }
@@ -151,7 +157,7 @@ mod tests {
         };
         let set = set("presets", "0.5, 1");
         let reopen = [Request::Reopen, Request::ReopenSkip];
-        let others = [Request::Dump, Request::List, set, trace];
+        let others = [Request::Dump, Request::Frames, Request::List, set, trace];
         for request in others.into_iter().chain(reopen) {
             let line = request.line().unwrap();
             assert_eq!(Request::parse(line.trim_end_matches('\n')), Ok(request));
@@ -164,6 +170,7 @@ mod tests {
             "",
             "quit",
             "dump all",
+            "frames 5",
             "reopen now",
             "reopen skip it",
             "set gaps",

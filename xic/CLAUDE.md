@@ -632,9 +632,10 @@ A command says for itself whether it takes the pointer from a game
 
 ## Control socket
 
-`xic dump`, `xic windows`, `xic set` and `xic reopen` talk to
+`xic dump`, `xic windows`, `xic frames`, `xic set` and `xic reopen` talk to
 `$XDG_RUNTIME_DIR/xic-<wayland name>.sock` (owner only; `XIC_SOCKET` names it
 for what xic starts). It offers the dump, the windows' names and matched rules,
+when the frames of games were shown (`game/pace.rs`, which pulse asks for),
 live settings, `xic trace SECONDS frames|latency`, which has the running
 xic write that trace to its log and ends by itself (`event_loop/traced.rs`;
 60 s at most), and `xic reopen [skip]`, which starts only what xic itself

@@ -145,6 +145,11 @@ the M2 layout spec and the default `config.rs`.
   or a browser says neither.
 - A rule can say a window is a game, or that it is not, whatever it says.
 - Shipped as games: `gamescope`, and Steam's `steam_app_` ids.
+- `xic frames` lists the games in sight by app id and title, each with when its
+  newest thousand frames were shown: the time of the last, and how long each
+  came after the one before (0 for the first once it is in sight again), with
+  how many the game drew for it where that is more than one. pulse shows a
+  game's rate and its stutters by it.
 
 ### Game mode
 

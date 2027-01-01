@@ -78,6 +78,11 @@ impl EventLoop {
         self.server.list_windows()
     }
 
+    /// What `xic frames` says.
+    pub fn list_frames(&self) -> String {
+        self.server.list_frames()
+    }
+
     /// Puts on the look a run starts with, one input a setting, so that a
     /// recording holds it: call once recording, if at all, has begun.
     pub fn start_look(&mut self) {
@@ -104,6 +109,7 @@ impl EventLoop {
         match Request::parse(line.ok_or("not a request")?)? {
             Request::Dump => Ok(format!("xic {}\n{}", crate::VERSION, self.dump())),
             Request::Windows => Ok(self.list_windows()),
+            Request::Frames => Ok(self.list_frames()),
             Request::List => Ok(self.desktop.settings()),
             Request::Trace { seconds, what } => {
                 self.trace(seconds, what);

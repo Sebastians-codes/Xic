@@ -208,6 +208,7 @@ impl Server {
                 reading: false,
                 composed: 0,
                 clocks: Default::default(),
+                paces: Default::default(),
                 remains: Remains::default(),
                 popup_fades: popups::PopupFades::default(),
             },
