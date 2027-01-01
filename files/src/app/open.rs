@@ -11,11 +11,15 @@ use std::time::SystemTime;
 
 use qxtui::Point;
 use qxtui::core::{Id, Ui};
+use qxtui::widgets::{Modal, ModalEvent};
 
-use super::{Files, Msg};
+use super::places::ShelfKind;
+use super::{Files, Msg, jobs};
 use crate::desktop::apps::{self, Apps, Target};
 use crate::desktop::mime::MimeDb;
+use crate::desktop::runs;
 use crate::desktop::{self, recent, run};
+use crate::ops::Op;
 use crate::preview::{self, Preview, Viewer, ViewerEvent};
 use crate::read::{self, Category, Entry, Shown};
 use crate::settings::OpenFiles;
@@ -76,6 +80,13 @@ fn program_for(dirs: &desktop::Dirs, path: &Path) -> Option<Program> {
     let programs = Apps::load(dirs);
     let program = *programs.for_mime(&types, &types.of(path)).first()?;
     Some(Program { id: program.id.clone(), name: program.name.clone() })
+}
+
+/// What a look into the row's file found for its menu.
+#[derive(Debug, Default)]
+pub struct RowLooked {
+    pub program: Option<Program>,
+    pub runs: Option<runs::Found>,
 }
 
 /// What the viewer goes through from the file it is opened on.
@@ -156,17 +167,24 @@ impl Files {
     /// Opens a file as Enter, a double click and the menu do: in the viewer if it can show the
     /// kind, unless the settings leave it to the desktop's program.
     pub fn open_file(&mut self, ui: &mut Ui<Self>, path: PathBuf) {
-        self.choose(ui, path, self.settings.files == OpenFiles::Here, true);
+        // opening what lies in the trash or came out of an archive must not run it
+        let runs = self.shelf_kind() != Some(ShelfKind::Trash);
+        self.choose(ui, path, self.settings.files == OpenFiles::Here, true, runs);
+    }
+
+    /// [`Files::open_file`] for a copy taken out of an archive.
+    pub fn open_taken(&mut self, ui: &mut Ui<Self>, path: PathBuf) {
+        self.choose(ui, path, self.settings.files == OpenFiles::Here, true, false);
     }
 
     /// Shows a file in the viewer, whatever it is.
     pub fn view_file(&mut self, ui: &mut Ui<Self>, path: PathBuf) {
-        self.choose(ui, path, true, false);
+        self.choose(ui, path, true, false, false);
     }
 
     /// Has the file looked at: its kind is in its first bytes, and the programs' files are many,
     /// so all of it happens off the window's thread.
-    fn choose(&mut self, ui: &mut Ui<Self>, path: PathBuf, here: bool, hands_on: bool) {
+    fn choose(&mut self, ui: &mut Ui<Self>, path: PathBuf, here: bool, hands_on: bool, runs: bool) {
         let (dirs, sender) = (self.env.desktop.clone(), ui.sender());
         let types = self.types.clone();
         // the rows of disk use are none of the list's
@@ -176,6 +194,10 @@ impl Files {
         self.turn += 1;
         let turn = self.turn;
         std::thread::spawn(move || {
+            let is_program = |found: runs::Found| found.kind.opens_by_running();
+            if runs && runs::look(&dirs, &path).is_some_and(is_program) {
+                return sender.post(Msg::Run(path, false));
+            }
             let kind = here.then(|| preview::kind_of(&path, &types)).flatten();
             if kind.is_some_and(|kind| kind.has_view()) || !hands_on {
                 let is_read = |path: &Path| {
@@ -261,27 +283,85 @@ impl Files {
         ui.with(self, viewer, |viewer, cx| viewer.set_program(cx, name));
     }
 
-    /// The menu of a row. Where Enter shows the file in the viewer, the menu also has the
-    /// desktop's program for it, which takes a look into the file first.
+    /// Runs a program, a script or a desktop entry, asking first where it is not marked as one.
+    pub fn run_file(&mut self, ui: &mut Ui<Self>, path: PathBuf, in_terminal: bool) {
+        let (dirs, sender) = (self.env.desktop.clone(), ui.sender());
+        std::thread::spawn(move || {
+            let found = runs::look(&dirs, &path);
+            if found.is_some_and(|found| !found.executable) {
+                match runs::hindrance(&path) {
+                    Some(why) => sender.post(Msg::Say(why)),
+                    // the bit goes on the file a link leads to
+                    None => match path.canonicalize() {
+                        Ok(real) => sender.post(Msg::AskRun(path, real, in_terminal)),
+                        Err(error) => sender.post(Msg::Say(error.to_string())),
+                    },
+                }
+                return;
+            }
+            let failed = sender.clone();
+            let tell = move |said| failed.post(Msg::Say(said));
+            if let Err(error) = runs::start(&dirs, &path, in_terminal, tell) {
+                sender.post(Msg::Say(error));
+            }
+        });
+    }
+
+    pub fn ask_run(&mut self, ui: &mut Ui<Self>, path: PathBuf, real: PathBuf, in_terminal: bool) {
+        // Enter pressed twice
+        if self.asks_to_run.is_some_and(|modal| ui.get(modal).is_some()) {
+            return;
+        }
+        let modal = Modal::new(format!("Run “{}”?", jobs::shown(&path)))
+            .line("It is not marked as a program yet. Run only what you trust.")
+            .chip("No")
+            .chip("Make it executable and run");
+        let modal = ui.open(modal);
+        self.asks_to_run = Some(modal);
+        let mut asked = Some((path, real));
+        ui.on(modal, move |event| match event {
+            ModalEvent::Chip(1) => {
+                asked.take().map(|(path, real)| Msg::Allow(modal, path, real, in_terminal))
+            }
+            ModalEvent::Chip(_) => Some(Msg::Close(modal)),
+            _ => None,
+        });
+    }
+
+    /// Makes the file executable, as a job that can be undone, and runs it once that is done.
+    pub fn allow_run(&mut self, ui: &mut Ui<Self>, path: PathBuf, real: PathBuf, terminal: bool) {
+        let op = Op::SetMode { paths: vec![real], set: 0o100, clear: 0, recursive: false };
+        self.start(ui, op);
+        if let Some(job) = self.jobs.last_mut() {
+            job.then_runs = Some((path, terminal));
+        }
+    }
+
+    /// The menu of a row. It offers what can be run and, where Enter shows the file in the
+    /// viewer, the desktop's program for it: both take a look into the file first.
     pub fn row_menu(&mut self, ui: &mut Ui<Self>, at: Point) {
         let file = self.here().filter(|(_, is_folder)| !is_folder);
-        let file = file.filter(|_| self.settings.files == OpenFiles::Here && !self.in_archive());
-        let Some((path, _)) = file.filter(|_| self.tab().shelf.is_none()) else {
-            return self.menu(ui, at, true, None);
+        let file = file.filter(|_| !self.in_archive());
+        let file = file.filter(|_| self.shelf_kind().is_none_or(|kind| kind == ShelfKind::Recent));
+        let Some((path, _)) = file else {
+            return self.menu(ui, at, true, RowLooked::default());
         };
+        let viewed = self.settings.files == OpenFiles::Here && self.tab().shelf.is_none();
         let (dirs, sender) = (self.env.desktop.clone(), ui.sender());
         let types = self.types.clone();
         let (found, looked) = mpsc::channel();
         let asked = path.clone();
         std::thread::spawn(move || {
-            let is_viewed = preview::kind_of(&asked, &types).is_some_and(|kind| kind.has_view());
+            let runs = runs::look(&dirs, &asked);
+            let is_viewed =
+                viewed && preview::kind_of(&asked, &types).is_some_and(|kind| kind.has_view());
             let program = is_viewed.then(|| program_for(&dirs, &asked)).flatten();
-            let _ = found.send(program);
+            let _ = found.send(RowLooked { program, runs });
         });
         // a disk that doesn't answer must not keep the menu away
         std::thread::spawn(move || {
-            let program = looked.recv_timeout(MENU_WAITS).ok().flatten();
-            sender.post(Msg::RowMenu(at, path, program));
+            let looked = looked.recv_timeout(MENU_WAITS).unwrap_or_default();
+            sender.post(Msg::RowMenu(at, path, looked));
         });
     }
 
@@ -324,7 +404,7 @@ impl Files {
                 let viewer = open.viewer;
                 if let Some(path) = open.hands_on.take() {
                     ui.close(viewer);
-                    self.choose(ui, path, false, true);
+                    self.choose(ui, path, false, true, false);
                 }
             }
             ViewerEvent::Closed { standing, volume: (volume, heard) } => {
@@ -357,7 +437,8 @@ mod tests {
 
     use super::super::tests::{key, press, until, window};
     use super::*;
-    use crate::testing::pdf;
+    use crate::testing::{self, pdf};
+    use std::os::unix::fs::PermissionsExt;
 
     /// One dot.
     const DOT: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\
@@ -635,5 +716,91 @@ mod tests {
         ui.dispatch_key(&mut app, &KeyEvent::of(Key::Space));
         until(&mut ui, &mut app, |app| app.open.is_some());
         assert_eq!(way_of(&ui, &app), ["a.png", "bad.png"]);
+    }
+
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    fn picks(ui: &mut Ui<Files>, app: &mut Files, words: &str) {
+        says(ui, app, words);
+        let at = place_of(ui, words);
+        click(ui, app, at, 0);
+    }
+
+    /// The menu's "Run", which stands over "Run in terminal".
+    fn run(ui: &mut Ui<Files>, app: &mut Files) {
+        says(ui, app, "Run in terminal");
+        let (x, y) = place_of(ui, "Run in terminal");
+        click(ui, app, (x, y - 1), 0);
+    }
+
+    #[test]
+    fn enter_runs_a_program_and_asks_first_where_it_is_not_marked() {
+        let (mut ui, mut app, home) = among("open-run", &[("note2", b"x")], "note2");
+        let image = home.join("app.AppImage");
+        // it says that it ended badly, so it did run
+        testing::appimage(&image, "/bin/false");
+        until(&mut ui, &mut app, |app| app.listing().len() == 4);
+        go(&mut app, "app.AppImage");
+        key(&mut ui, &mut app, Key::Enter);
+        says(&mut ui, &mut app, "app.AppImage failed");
+        assert!(app.open.is_none());
+
+        fs::set_permissions(&image, PermissionsExt::from_mode(0o644)).unwrap();
+        let name = "renamed.bin";
+        fs::rename(&image, home.join(name)).unwrap();
+        until(&mut ui, &mut app, |app| {
+            app.listing()
+                .shown
+                .as_ref()
+                .is_some_and(|shown| shown.row_named(name.as_ref()).is_some())
+        });
+        go(&mut app, name);
+        key(&mut ui, &mut app, Key::Enter);
+        picks(&mut ui, &mut app, "No");
+        assert_eq!(mode(&home.join(name)), 0o644);
+        key(&mut ui, &mut app, Key::Enter);
+        picks(&mut ui, &mut app, "Make it executable and run");
+        says(&mut ui, &mut app, "renamed.bin failed");
+        assert_eq!(mode(&home.join(name)), 0o744);
+    }
+
+    #[test]
+    fn a_text_named_as_an_appimage_and_a_library_are_never_run() {
+        let files: [(&str, &[u8]); 1] = [("x.AppImage", b"\0not a program")];
+        let (mut ui, mut app, _) = among("open-fake", &files, "x.AppImage");
+        key(&mut ui, &mut app, Key::Enter);
+        says(&mut ui, &mut app, "No program opens ");
+        assert!(app.open.is_none());
+    }
+
+    #[test]
+    fn a_script_opens_as_text_and_runs_from_the_menu() {
+        let (mut ui, mut app, home) = among("open-script", &[("note2", b"x")], "note2");
+        testing::program(&home.join("go.sh"), "#!/bin/sh\necho ran >> ran\n");
+        until(&mut ui, &mut app, |app| app.listing().len() == 4);
+        go(&mut app, "go.sh");
+        key(&mut ui, &mut app, Key::Enter);
+        says(&mut ui, &mut app, "echo ran");
+        assert!(!home.join("ran").exists());
+        key(&mut ui, &mut app, Key::Escape);
+        until(&mut ui, &mut app, |app| app.open.is_none());
+
+        ui.frame(&mut app, &mut Vec::new());
+        let row = place_of(&ui, "go.sh");
+        click(&mut ui, &mut app, row, 2);
+        says(&mut ui, &mut app, "Run in terminal");
+        run(&mut ui, &mut app);
+        testing::arrives(&home.join("ran"), "ran\n");
+
+        fs::set_permissions(home.join("go.sh"), PermissionsExt::from_mode(0o644)).unwrap();
+        ui.frame(&mut app, &mut Vec::new());
+        click(&mut ui, &mut app, row, 2);
+        run(&mut ui, &mut app);
+        picks(&mut ui, &mut app, "Make it executable and run");
+        let ran = home.join("ran");
+        until(&mut ui, &mut app, |_| fs::read_to_string(&ran).is_ok_and(|all| all == "ran\nran\n"));
     }
 }

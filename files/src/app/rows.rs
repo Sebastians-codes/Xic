@@ -38,7 +38,7 @@ pub fn press(cx: &mut Cx<'_, Files, ()>, event: &MouseEvent, at: Option<usize>) 
             let point = Point::new(event.x, event.y);
             match at {
                 Some(_) => cx.app.row_menu(&mut cx.ui, point),
-                None => cx.app.menu(&mut cx.ui, point, false, None),
+                None => cx.app.menu(&mut cx.ui, point, false, Default::default()),
             }
         }
         _ => return false,

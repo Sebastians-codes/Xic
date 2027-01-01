@@ -13,6 +13,7 @@ pub mod network;
 pub mod places;
 pub mod recent;
 pub mod run;
+pub mod runs;
 pub mod terminal;
 pub mod uri;
 

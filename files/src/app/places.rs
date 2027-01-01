@@ -18,7 +18,7 @@ use super::inside;
 use super::jobs::shown;
 use super::sidebar::Role;
 use super::{Files, Msg, format};
-use crate::desktop::{bookmarks, drives, network, recent, uri};
+use crate::desktop::{bookmarks, drives, network, recent, runs, uri};
 use crate::ops::{self, Trashed};
 use crate::read::{Facts, Hit, Kind, Line, Look, Results, Sort};
 
@@ -374,7 +374,13 @@ impl Files {
     }
 
     /// The menu of a row on a shelf, or of the blank beside them.
-    pub(super) fn shelf_menu(&mut self, ui: &mut Ui<Self>, at: Point, on_row: bool) {
+    pub(super) fn shelf_menu(
+        &mut self,
+        ui: &mut Ui<Self>,
+        at: Point,
+        on_row: bool,
+        runs: Option<runs::Found>,
+    ) {
         let Some(shelf) = &self.tab().shelf else { return };
         let hint = self.key_hints(ui);
         let hinted = |label: &str, what: Option<Do>, msg: Msg| {
@@ -419,6 +425,10 @@ impl Files {
                 clear.enabled = !shelf.recent.is_empty();
                 items.push(clear);
             }
+        }
+        // only the recent ones are looked into
+        for (at, (said, msg)) in self.run_items(runs).into_iter().enumerate() {
+            items.insert(1 + at, MenuItem::new(said, msg));
         }
         if !on_row {
             let shown = self.tab().folder.path().to_owned();

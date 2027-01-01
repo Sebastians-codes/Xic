@@ -2,6 +2,9 @@
 
 use std::collections::HashSet;
 use std::fmt::Write;
+use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
 
 use qxtui::core::Picture;
 use qxtui::render::cell::Cell;
@@ -125,4 +128,32 @@ pub fn pdf(pages: &[&[&str]], chapters: &[(&str, usize)], extra: &str) -> String
     write!(out, "xref\n0 {size}\n0000000000 65535 f \n{places}").unwrap();
     write!(out, "trailer<</Size {size}/Root 1 0 R{extra}>>\nstartxref\n{from}\n%%EOF\n").unwrap();
     out
+}
+
+/// Writes a program from a process of its own: one this test still held open for writing, or a
+/// child forked meanwhile did, could not be started.
+pub fn program(at: &Path, text: &str) {
+    sh("printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", at, text);
+}
+
+/// Copies the program `from` and marks it as an AppImage.
+pub fn appimage(at: &Path, from: &str) {
+    let mark =
+        "cp \"$2\" \"$1\" && printf 'AI\\002' | dd of=\"$1\" bs=1 seek=8 conv=notrunc status=none";
+    sh(mark, at, from);
+}
+
+fn sh(script: &str, at: &Path, word: &str) {
+    let mut command = Command::new("sh");
+    command.args(["-c", script, "sh"]).arg(at).arg(word);
+    assert!(command.status().unwrap().success());
+}
+
+/// Waits until the file at `path` says `words`.
+pub fn arrives(path: &Path, words: &str) {
+    let limit = Instant::now() + Duration::from_secs(5);
+    while std::fs::read_to_string(path).ok().as_deref() != Some(words) {
+        assert!(Instant::now() < limit, "{words:?} did not come to {}", path.display());
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }

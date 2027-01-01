@@ -5,7 +5,8 @@ use super::run::Cmd;
 use super::{Dirs, lock, read_or_empty, replace, terminal};
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::io;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 /// One program, as its desktop entry tells it.
@@ -278,6 +279,15 @@ fn parse(dirs: &Dirs, id: String, file: PathBuf, text: &str) -> Option<App> {
         id,
         file,
     })
+}
+
+/// The entry in `file`, if it is one that starts a program.
+pub fn read(dirs: &Dirs, file: &Path) -> Option<App> {
+    let mut text = String::new();
+    // an entry is small: what is not is none
+    File::open(file).ok()?.take(1 << 20).read_to_string(&mut text).ok()?;
+    let id = file.file_name()?.to_string_lossy().into_owned();
+    parse(dirs, id, file.to_owned(), &text)
 }
 
 /// A desktop entry's `\s`, `\n`, `\t`, `\r` and `\\`.
