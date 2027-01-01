@@ -3624,7 +3624,9 @@ pub(super) mod tests {
         let mode =
             |name: &str| std::fs::metadata(home.join(name)).unwrap().permissions().mode() & 0o540;
         assert_eq!((mode("note"), mode("box")), (0o400, 0o400));
-        std::fs::set_permissions(home.join("box"), PermissionsExt::from_mode(0o755)).unwrap();
+        for name in ["box", "pack.zip"] {
+            std::fs::set_permissions(home.join(name), PermissionsExt::from_mode(0o755)).unwrap();
+        }
     }
 
     #[test]

@@ -2,10 +2,11 @@
 
 use std::collections::BTreeSet;
 use std::ffi::{CStr, OsStr, OsString};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, Write};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -347,13 +348,7 @@ impl Job<'_> {
         self.delete_at(&parent, &name, path, device)
     }
 
-    fn delete_at(
-        &mut self,
-        parent: &rustix::fd::OwnedFd,
-        name: &CStr,
-        path: &Path,
-        device: u64,
-    ) -> bool {
+    fn delete_at(&mut self, parent: &OwnedFd, name: &CStr, path: &Path, device: u64) -> bool {
         self.at(path);
         let folder = is_folder(path);
         let done = self.attempt(path, |job| {
@@ -361,22 +356,7 @@ impl Job<'_> {
                 rustix::fs::unlinkat(parent, name, AtFlags::empty())?;
                 return Ok(true);
             }
-            // opened through the parent's handle: a link put in its place meanwhile is refused
-            let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-            let handle = match rustix::fs::openat2(
-                parent,
-                name,
-                flags,
-                Mode::empty(),
-                ResolveFlags::NO_XDEV,
-            ) {
-                Err(Errno::XDEV) => return Err(io::Error::other("a mounted drive is not deleted")),
-                Err(Errno::NOSYS) => rustix::fs::openat(parent, name, flags, Mode::empty())?,
-                opened => opened?,
-            };
-            if rustix::fs::fstat(&handle)?.st_dev != device {
-                return Err(io::Error::other("a mounted drive is not deleted"));
-            }
+            let (handle, closed) = open_to_empty(parent, name, device)?;
             let mut names = Vec::new();
             for entry in rustix::fs::Dir::read_from(&handle)? {
                 let name = entry?.file_name().to_owned();
@@ -387,19 +367,61 @@ impl Job<'_> {
             let mut whole = true;
             for child in names {
                 if !job.control.go() {
-                    return Ok(false);
+                    whole = false;
+                    break;
                 }
                 let below = path.join(OsStr::from_bytes(child.as_bytes()));
                 whole &= job.delete_at(&handle, &child, &below, device);
             }
             if whole {
                 rustix::fs::unlinkat(parent, name, AtFlags::REMOVEDIR)?;
+            } else if let Some(mode) = closed {
+                rustix::fs::fchmod(&handle, mode)?;
             }
             Ok(whole)
         });
         self.progress.items_done += 1;
         done.unwrap_or(false)
     }
+}
+
+/// Opens the folder `name` to delete what is in it. One of the user's own that keeps its owner
+/// out, as caches and checkouts have them, is opened up for that, since it was said to go with
+/// all in it; the mode it had is handed back, for when something in it stays.
+fn open_to_empty(
+    parent: &OwnedFd,
+    name: &CStr,
+    device: u64,
+) -> io::Result<(OwnedFd, Option<Mode>)> {
+    // through the parent's handle: a link put in its place meanwhile is refused
+    let open = |how: OFlags| {
+        let flags = how | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        match rustix::fs::openat2(parent, name, flags, Mode::empty(), ResolveFlags::NO_XDEV) {
+            Err(Errno::NOSYS) => rustix::fs::openat(parent, name, flags, Mode::empty()),
+            opened => opened,
+        }
+    };
+    let mounted = || io::Error::other("a mounted drive is not deleted");
+    let (handle, refused) = match open(OFlags::RDONLY) {
+        Err(Errno::XDEV) => return Err(mounted()),
+        // a handle that can only name it, which takes no permission
+        Err(Errno::ACCESS) => (open(OFlags::PATH)?, true),
+        opened => (opened?, false),
+    };
+    let found = rustix::fs::fstat(&handle)?;
+    if found.st_dev != device {
+        return Err(mounted());
+    }
+    let mode = Mode::from_raw_mode(found.st_mode);
+    let own = found.st_uid == rustix::process::geteuid().as_raw();
+    if mode.contains(Mode::RWXU) || !own {
+        return if refused { Err(Errno::ACCESS.into()) } else { Ok((handle, None)) };
+    }
+    // by the handle, so that nothing put in its place meanwhile is changed
+    let this = format!("/proc/self/fd/{}", handle.as_raw_fd());
+    fs::set_permissions(this, Permissions::from_mode((mode | Mode::RWXU).bits()))?;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    Ok((rustix::fs::openat(&handle, c".", flags, Mode::empty())?, Some(mode)))
 }
 
 fn device_of(path: &Path) -> io::Result<u64> {

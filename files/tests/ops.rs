@@ -315,6 +315,65 @@ fn delete_never_follows_a_link() {
 }
 
 #[test]
+fn a_folder_that_keeps_its_owner_out_is_deleted_with_all_in_it() {
+    let p = place("delete-closed");
+    let close = |name: &str, mode| {
+        fs::set_permissions(p.at(name), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let mode = |name: &str| fs::metadata(p.at(name)).unwrap().permissions().mode() & 0o777;
+    p.file("beside/f", "1");
+    p.file("alone/f", "2");
+    for name in ["d/locked/in/f", "d/unlisted/f", "d/no-entry/f", "d/no-writing/f"] {
+        p.file(name, "3");
+    }
+    symlink(p.at("beside"), p.at("d/no-writing/link")).unwrap();
+    close("d/locked/in", 0o500);
+    for (name, mode) in
+        [("locked", 0o000), ("unlisted", 0o300), ("no-entry", 0o615), ("no-writing", 0o555)]
+    {
+        close(&format!("d/{name}"), mode);
+    }
+    close("beside", 0o555);
+    close("alone", 0o555);
+    p.done(Op::Delete(vec![p.at("d")]));
+    assert!(!p.at("d").exists());
+    // what only a link leads to keeps its mode, as it keeps what is in it
+    assert_eq!((p.read("beside/f").as_str(), mode("beside")), ("1", 0o555));
+
+    // a file alone, picked out of a folder that keeps it, is not worth opening that for
+    let (summary, asked) = p.answering(Op::Delete(vec![p.at("alone/f")]), Answer::Skip);
+    assert_eq!((asked, summary.failed.len()), (1, 1));
+    assert_eq!((p.read("alone/f").as_str(), mode("alone")), ("2", 0o555));
+    close("beside", 0o755);
+    close("alone", 0o755);
+}
+
+#[test]
+fn a_closed_folder_is_closed_again_when_deleting_it_is_called_off() {
+    let p = place("delete-closed-stopped");
+    p.file("d/sub/f", "1");
+    p.file("d/sub/g", "2");
+    fs::set_permissions(p.at("d"), fs::Permissions::from_mode(0o500)).unwrap();
+    let control = Control::default();
+    let mode = || fs::metadata(p.at("d")).unwrap().permissions().mode() & 0o777;
+    let mut opened = false;
+    // what is missing is asked about, and time passes: from then on each step is told of
+    let both = vec![p.at("missing"), p.at("d")];
+    let summary = run(Op::Delete(both), &p.dirs, &control, |event| {
+        if !matches!(event, Event::Progress(_)) {
+            control.answer(Answer::Skip, false);
+        } else if !opened && mode() == 0o700 {
+            opened = true;
+            control.cancel();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    });
+    assert!(opened && summary.cancelled);
+    assert_eq!(mode(), 0o500);
+    fs::set_permissions(p.at("d"), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
 fn what_cannot_be_done_is_asked_about_and_named() {
     let p = place("problem");
     let (summary, asked) = p.answering(Op::Trash(vec![p.at("missing")]), Answer::Skip);
