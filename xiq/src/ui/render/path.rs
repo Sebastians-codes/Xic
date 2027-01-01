@@ -587,6 +587,8 @@ pub enum Icon {
     /// the one it leans over.
     Mark,
     MarkBehind,
+    /// A heart that a beat goes through (pulse).
+    Heart,
 }
 
 /// The four sides of a frame `t` thick, which do not lie over each other.
@@ -615,6 +617,26 @@ fn stroke(a: P, b: P, t: f32) -> Vec<P> {
     let l = (dx * dx + dy * dy).sqrt().max(1e-3);
     let (nx, ny) = (-dy / l * t / 2.0, dx / l * t / 2.0);
     vec![(a.0 + nx, a.1 + ny), (b.0 + nx, b.1 + ny), (b.0 - nx, b.1 - ny), (a.0 - nx, a.1 - ny)]
+}
+
+/// A heart's upper and lower edge at `a`, 0 to 1 across its box: two circles,
+/// and under them a tip with a right angle.
+fn heart(a: f32) -> (f32, f32) {
+    // The circles' radius, and how far out and down their middles are.
+    const R: f32 = 0.255;
+    const OUT: f32 = 0.225;
+    const DOWN: f32 = 0.355;
+    let out = (a - 0.5).abs();
+    let round = (R * R - (out - OUT).powi(2)).max(0.0).sqrt();
+    let touch = R * std::f32::consts::FRAC_1_SQRT_2;
+    (DOWN - round, if out < OUT + touch { DOWN + OUT + 2.0 * touch - out } else { DOWN + round })
+}
+
+/// Where a line through these points, each right of the last, is at `a`.
+fn height_at(line: &[P], a: f32) -> f32 {
+    let ends = line.windows(2).find(|ends| a <= ends[1].0).unwrap_or(&line[line.len() - 2..]);
+    let (from, to) = (ends[0], ends[1]);
+    from.1 + (to.1 - from.1) * (a - from.0) / (to.0 - from.0)
 }
 
 /// A full circle polygon.
@@ -931,6 +953,18 @@ pub fn fill_icon(buf: &mut Buf, icon: Icon, x: f32, y: f32, s: f32, color: [u8; 
                 vec![shape(piece), shape(piece.map(|(a, down)| (1.0 - a, 1.0 - down)))]
             }
         }
+        Icon::Heart => {
+            // The beat is the gap between its two pieces: these are its edges.
+            const ABOVE: [P; 6] = [(0.0, 0.453), (0.263, 0.453), (0.407, 0.203), (0.555, 0.559), (0.611, 0.453), (1.0, 0.453)];
+            const BELOW: [P; 6] = [(0.0, 0.547), (0.317, 0.547), (0.393, 0.417), (0.545, 0.781), (0.669, 0.547), (1.0, 0.547)];
+            let across = || (0..=48).map(|i| 0.02 + 0.96 * i as f32 / 48.0);
+            let piece = |edge: &[P], of: fn(f32, f32) -> (f32, f32)| {
+                let cut = across().map(|a| (a, of(a, height_at(edge, a)))).filter(|(_, (from, to))| from < to);
+                let (upper, lower): (Vec<P>, Vec<P>) = cut.map(|(a, (from, to))| ((x + s * a, y + s * from), (x + s * a, y + s * to))).unzip();
+                upper.into_iter().chain(lower.into_iter().rev()).collect::<Vec<P>>()
+            };
+            vec![piece(&ABOVE, |a, edge| (heart(a).0, heart(a).1.min(edge))), piece(&BELOW, |a, edge| (heart(a).0.max(edge), heart(a).1))]
+        }
         Icon::Check => {
             // Two strokes of width t: short down-right, long up-right.
             let t = s * 0.15;
@@ -1127,7 +1161,7 @@ mod tests {
 
     #[test]
     fn icons_draw_inside_their_box() {
-        for icon in [Icon::Play, Icon::Pause, Icon::Prev, Icon::Next, Icon::Notes, Icon::Check, Icon::Bell, Icon::Bluetooth, Icon::Grip, Icon::Mark, Icon::MarkBehind, Icon::Lock, Icon::Moon, Icon::LogOut, Icon::Restart, Icon::Power] {
+        for icon in [Icon::Play, Icon::Pause, Icon::Prev, Icon::Next, Icon::Notes, Icon::Check, Icon::Bell, Icon::Bluetooth, Icon::Grip, Icon::Mark, Icon::MarkBehind, Icon::Heart, Icon::Lock, Icon::Moon, Icon::LogOut, Icon::Restart, Icon::Power] {
             let mut fb = Framebuf::new(40, 40);
             fill_icon(&mut fb.view(), icon, 10.0, 10.0, 20.0, [255, 255, 255, 255]);
             assert!(fb.count_where(|p| p != 0) > 40, "{icon:?} has ink");

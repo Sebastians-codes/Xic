@@ -285,6 +285,15 @@ pointed at (`Laid::hours`).
 
 The bar begins with xic's mark (`Part::Launcher`), which opens the launcher on
 its monitor; it is moved and hidden as the other parts are.
+
+The heart (`Part::Pulse`, `app/heart.rs`) is there where pulse is installed: the
+accent while the machine is at rest, over amber to red under load. Nothing is
+read for it, as the bar takes the machine's stats every 5 s anyway, and it goes by
+five steps (`bar/heart.rs`), each left only well below where it began: the bar is
+drawn again when one is reached and not with every look. A click goes to the
+window called `pulse`, as pulse names its own, or opens one in the terminal that
+was chosen. Where a side has too little room it goes before the levels do.
+
 The dock's size (`app/dock/size.rs`) is each monitor's own as well. Its heights
 and widths are the bar's, so that the same choice has the two match; every
 other measure of a look goes by the height, and by the icons' share of it.

@@ -160,6 +160,7 @@ impl AppState {
         if self.sampled_at.is_none_or(|at| now.duration_since(at) > Duration::from_secs(1)) {
             self.sampled_at = Some(now);
             self.sys_stats = self.sampler.sample();
+            self.heart_follows();
             self.dirty();
         }
     }
@@ -242,6 +243,7 @@ impl AppState {
             }
             if s != self.sys_stats {
                 self.sys_stats = s;
+                self.heart_follows();
                 self.dirty_drop(Kind::Sys);
             }
         }

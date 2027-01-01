@@ -14,7 +14,7 @@ mod tests;
 mod then;
 mod vitals;
 
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
@@ -577,7 +577,9 @@ impl Keeper {
 /// that has one to tell.
 pub fn run(accent: Option<Color>) -> io::Result<()> {
     let mut ui = Ui::new(80, 24);
-    ui.connect(PosixTerminal::new()?)?;
+    let terminal = PosixTerminal::new()?;
+    say(NAMED)?;
+    ui.connect(terminal)?;
     let mut app =
         build(&mut ui, Box::new(|(pid, started), how| end(Path::new("/proc"), pid, started, how)));
     app.zone = Zone::here();
@@ -619,5 +621,17 @@ pub fn run(accent: Option<Color>) -> io::Result<()> {
         }
     })?;
     ui.run(&mut app);
-    Ok(())
+    drop(ui);
+    say(UNNAMED)
+}
+
+/// The window is called `pulse` while it is open, as the heart in xiq's bar goes to the window
+/// of that name; then it has its own name again, where the terminal keeps one.
+const NAMED: &str = "\x1b[22;2t\x1b]2;pulse\x1b\\";
+const UNNAMED: &str = "\x1b[23;2t";
+
+fn say(words: &str) -> io::Result<()> {
+    let mut out = io::stdout();
+    out.write_all(words.as_bytes())?;
+    out.flush()
 }

@@ -5,6 +5,7 @@
 pub mod art;
 pub mod calendar;
 pub mod full;
+pub mod heart;
 pub mod notch;
 pub mod nowplaying;
 pub mod parts;

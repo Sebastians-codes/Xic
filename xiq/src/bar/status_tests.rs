@@ -13,6 +13,7 @@ struct Bar {
     stats: Stats,
     snap: Snapshot,
     tray: Vec<TrayIcon>,
+    warm: f32,
     lit: [f32; Part::ALL.len()],
     pinned: Option<Part>,
     size: Size,
@@ -21,7 +22,7 @@ struct Bar {
 fn laptop() -> Bar {
     use crate::services::compositor::Workspace;
     let ws = |id: i64| Workspace { id, idx: id, name: String::new(), output: "A".into(), active: id == 2, urgent: false };
-    let mut model = BarModel { has_backlight: true, vol: 0.4, clock: "21:30".into(), date: "FRI \u{b7} DEC 25".into(), ..Default::default() };
+    let mut model = BarModel { has_backlight: true, has_pulse: true, vol: 0.4, clock: "21:30".into(), date: "FRI \u{b7} DEC 25".into(), ..Default::default() };
     model.comp.workspaces = (1..=4).map(ws).collect();
     let snap = Snapshot {
         nets: vec![Net { ssid: "Home".into(), connected: true, ..Default::default() }],
@@ -31,13 +32,13 @@ fn laptop() -> Bar {
     };
     let stats = Stats { battery: Some((0.84, true)), route: "wlan0".into(), ..Default::default() };
     let icon = |title: &str| TrayIcon { px: None, title: title.into() };
-    Bar { model, stats, snap, tray: vec![icon("a"), icon("b")], lit: Default::default(), pinned: None, size: Size::default() }
+    Bar { model, stats, snap, tray: vec![icon("a"), icon("b")], warm: 0.0, lit: Default::default(), pinned: None, size: Size::default() }
 }
 
 impl Bar {
     fn show<T>(&self, style: u8, how: impl FnOnce(&Show) -> T) -> T {
         let ws = Default::default();
-        let look = Look { alpha: 1.0, ws: &ws, vol: 0.4, bright: 0.7, mute: 0.0, night: 0.0, lit: self.lit };
+        let look = Look { alpha: 1.0, ws: &ws, vol: 0.4, bright: 0.7, mute: 0.0, night: 0.0, warm: self.warm, lit: self.lit };
         let title = (style != crate::app::STYLE_NOTCH).then_some("a window with a rather long title, as they are");
         how(&Show { model: &self.model, look: &look, output: "A", stats: &self.stats, snap: &self.snap, tray: &self.tray, title, style, size: self.size, at: ScreenEdge::Top, pinned: self.pinned, fonts: &fonts() })
     }
@@ -71,7 +72,7 @@ fn icons(items: &[Item]) -> Vec<Icon> {
     items.iter().filter_map(|it| if let Item::Icon { icon, .. } = it { Some(*icon) } else { None }).collect()
 }
 
-const ALL: [&str; 10] = ["Tray(0", "Tray(1", "Sound", "Volume", "Brightness", "Net", "Bluetooth", "Battery", "84%", "System"];
+const ALL: [&str; 11] = ["Tray(0", "Tray(1", "Sound", "Volume", "Brightness", "Net", "Bluetooth", "Battery", "84%", "Pulse", "System"];
 
 #[test]
 fn a_side_shows_what_there_is_in_the_order_it_was_put_in() {
@@ -86,13 +87,14 @@ fn a_side_shows_what_there_is_in_the_order_it_was_put_in() {
     let left = said(&bar.items(&parts, Side::Left, 2000).0);
     assert_eq!(left[..4], ["Launcher", "Net", "Home", "Workspace(1"]);
     assert!(left.last().unwrap().starts_with("a window"));
-    assert_eq!(said(&bar.items(&parts, Side::Right, 2000).0), ["System", "Sound", "Brightness", "Bluetooth", "Battery", "84%"]);
+    assert_eq!(said(&bar.items(&parts, Side::Right, 2000).0), ["System", "Sound", "Brightness", "Bluetooth", "Battery", "84%", "Pulse"]);
 }
 
 #[test]
-fn a_machine_without_them_has_no_battery_backlight_or_bluetooth() {
+fn a_machine_without_them_has_no_battery_backlight_bluetooth_or_pulse() {
     let mut bar = laptop();
     (bar.stats.battery, bar.model.has_backlight, bar.snap.bt_on) = (None, false, None);
+    bar.model.has_pulse = false;
     bar.tray.clear();
     let (items, whole) = bar.items(&Parts::usual(crate::app::STYLE_FULL), Side::Right, 2000);
     assert_eq!(said(&items), ["Sound", "Volume", "Net", "System"]);
@@ -125,7 +127,7 @@ fn with_less_room_what_tells_least_goes_first() {
         room -= 1;
     }
     let gone: Vec<Vec<String>> = steps.windows(2).map(|w| w[0].iter().filter(|s| !w[1].contains(s)).cloned().collect()).collect();
-    let expected: [&[&str]; 9] = [&["84%"], &["Tray(0", "Tray(1"], &["Brightness"], &["Volume"], &["Sound"], &["Net"], &["Bluetooth"], &["Battery"], &["System"]];
+    let expected: [&[&str]; 10] = [&["84%"], &["Tray(0", "Tray(1"], &["Pulse"], &["Brightness"], &["Volume"], &["Sound"], &["Net"], &["Bluetooth"], &["Battery"], &["System"]];
     assert_eq!(gone, expected);
 }
 
@@ -162,6 +164,19 @@ fn the_launchers_mark_is_first_and_lit_as_it_opens() {
     assert_eq!(bar.items(&parts, Side::Left, 2000).0.len(), items.len() + 1);
     // Of what has too little room it goes last.
     assert_eq!(said(&bar.items(&parts, Side::Left, 18).0), ["Launcher"]);
+}
+
+#[test]
+fn the_heart_is_an_icon_in_the_colour_of_the_load_and_lit_under_the_pointer() {
+    let mut bar = laptop();
+    let heart = |bar: &Bar| {
+        let items = bar.items(&Parts::usual(crate::app::STYLE_FULL), Side::Right, 2000).0;
+        let color = items.iter().find_map(|it| if let Item::Icon { icon: Icon::Heart, color, .. } = it { Some(*color) } else { None });
+        (color.expect("the heart"), items.len())
+    };
+    let (rest, items) = heart(&bar);
+    (bar.warm, bar.lit[Part::Pulse as usize]) = (1.0, 1.0);
+    assert_eq!((rest, heart(&bar)), (N::accent(), (N::ERROR, items + 1)));
 }
 
 #[test]
@@ -242,6 +257,7 @@ fn bars_preview() {
     let mut bar = laptop();
     bar.lit[Part::Net as usize] = 1.0;
     bar.lit[Part::System as usize] = 1.0;
+    let warmth = [0.0, 0.5, 1.0];
     bar.model.comp.opens = Some(Opens::default());
     bar.pinned = Some(Part::Net);
     let mut texts = Parts::usual(STYLE_FULL);
@@ -258,6 +274,7 @@ fn bars_preview() {
     let fonts = fonts();
     for (i, (style, size, parts)) in rows.into_iter().enumerate() {
         bar.size = size;
+        bar.warm = warmth[i % 3];
         bar.model.comp.opens = Some(Opens { float: i % 3 == 2, own: None });
         let mut items = bar.show(style, |s| {
             if style != STYLE_NOTCH {

@@ -18,6 +18,8 @@ pub enum Target {
     Workspace(i64),
     /// The bar's icon of the launcher: click opens or closes that.
     Launcher,
+    /// The bar's heart: click opens pulse, or goes to one that is open.
+    Pulse,
     /// Whether windows float or are tiled on this workspace: click changes it.
     NewWindows,
     /// Volume level: drag sets, click toggles mute, wheel nudges.
@@ -439,6 +441,8 @@ pub struct BarModel {
     pub muted: bool,
     pub bright: f32,
     pub has_backlight: bool,
+    /// pulse, which the bar's heart opens, is installed.
+    pub has_pulse: bool,
     /// Cached clock ("HH:MM") and date ("TUE · NOV 24"); only reformatted when
     /// the value changes.
     pub clock: String,
@@ -456,6 +460,7 @@ impl Default for BarModel {
             muted: false,
             bright: 0.0,
             has_backlight: false,
+            has_pulse: false,
             clock: String::new(),
             date: String::new(),
             recording: None,

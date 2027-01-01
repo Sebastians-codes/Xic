@@ -91,6 +91,7 @@ impl AppState {
         match self.hit_at()?.target {
             Target::Open(part) => Some(part),
             Target::Launcher => Some(Part::Launcher),
+            Target::Pulse => Some(Part::Pulse),
             _ => None,
         }
     }

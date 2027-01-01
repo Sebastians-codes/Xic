@@ -413,6 +413,10 @@ impl AppState {
             self.dock_apps = crate::launcher::desktop::scan();
             self.dock_found = Found::default();
             self.dock_scan = Some(Instant::now());
+            let pulse = super::heart::installed(&self.dock_apps);
+            if std::mem::replace(&mut self.model.has_pulse, pulse) != pulse {
+                self.dirty();
+            }
         }
         &self.dock_apps
     }

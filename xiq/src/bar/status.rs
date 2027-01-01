@@ -10,6 +10,7 @@
 //! middle is left out, what tells least first ([`Show::fit`]).
 
 use crate::bar::full::{self, net_kind, Net, CLOCK_GAP, CLOCK_SIZE};
+use crate::bar::heart;
 use crate::bar::notch::{fade, mix, Look};
 use crate::bar::parts::{Part, Parts, Side, Slot};
 use crate::bar::size::Size;
@@ -114,7 +115,7 @@ impl Show<'_> {
 
     /// Those of a side's parts that fit, and how long the title may be. What
     /// does not fit goes, one after the other: the title, the texts beside the
-    /// icons, the tray (the system popup has it too), the levels, the date, and
+    /// icons, the tray (the system popup has it too), the heart, the levels, the date, and
     /// then the icons from the middle on (of the middle, from its right). The
     /// clock is the last.
     pub(super) fn fit(&self, parts: &Parts, side: Side, room: u32) -> Fitting {
@@ -130,7 +131,7 @@ impl Show<'_> {
             Side::Right => all.iter().position(is),
         };
         while self.reach(&all, 0) > room {
-            let gone = [Part::Tray, Part::Brightness, Part::Volume, Part::Date];
+            let gone = [Part::Tray, Part::Pulse, Part::Brightness, Part::Volume, Part::Date];
             if let Some(i) = inner(&all, &|s| s.text && s.part.has_text()) {
                 all[i].text = false;
             } else if let Some(i) = gone.iter().find_map(|p| all.iter().position(|s| s.part == *p)) {
@@ -203,17 +204,19 @@ impl Show<'_> {
                 Some((color, device)) => self.told(out, x, at, Icon::Bluetooth, color, device.filter(|_| slot.text)),
             },
             Part::Battery => self.battery(out, x, at, slot.text),
+            Part::Pulse if self.model.has_pulse => self.icon(out, x, at, Icon::Heart, heart::color(self.look.warm)),
+            Part::Pulse => 0,
             Part::System => self.dot(out, x, at),
         };
-        if w > 0 && (slot.part.popup().is_some() || slot.part == Part::Launcher) {
-            self.opener(out, from, slot.part, Rect::new(x, at.y, w, at.h));
+        if let Some(target) = slot.part.opens().filter(|_| w > 0) {
+            self.opener(out, from, slot.part, target, Rect::new(x, at.y, w, at.h));
         }
         w
     }
 
-    /// Makes what is drawn from `from` on the icon of a popup, or of the launcher: a target, lit
+    /// Makes what is drawn from `from` on the icon something opens from: a target, lit
     /// while that is open, with a line below while it stays open.
-    fn opener(&self, out: &mut Vec<Item>, from: usize, part: Part, at: Rect) {
+    fn opener(&self, out: &mut Vec<Item>, from: usize, part: Part, target: Target, at: Rect) {
         let lit = self.look.lit[part as usize];
         if lit > 0.0 && part != Part::System {
             let (more, h) = (self.size.px(7), at.h.saturating_sub(10).min(self.size.px(28)));
@@ -226,7 +229,6 @@ impl Show<'_> {
             let r = Rect::new(at.x + (at.w - w) / 2, at.bottom() - 4, w, 2);
             out.push(panel(r, Some(fade(N::accent(), self.look.alpha)), 1.0, None));
         }
-        let target = if part == Part::Launcher { Target::Launcher } else { Target::Open(part) };
         out.push(panel(Rect::new(at.x, at.y + at.h / 2 - 3, at.w, 6), None, 0.0, Some(target)));
     }
 

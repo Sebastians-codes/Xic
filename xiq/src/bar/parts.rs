@@ -5,6 +5,7 @@
 //! Pure: `bar::status` draws them, `app::scale` keeps them.
 
 use crate::app::{STYLE_NOTCH, STYLE_FULL};
+use crate::model::Target;
 
 /// A popup of the bar's, and the icon it hangs under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,11 +47,13 @@ pub enum Part {
     Net,
     Bluetooth,
     Battery,
+    /// A heart that is warmer the harder the machine works: a click opens pulse.
+    Pulse,
     System,
 }
 
 impl Part {
-    pub const ALL: [Part; 14] = [
+    pub const ALL: [Part; 15] = [
         Part::Launcher,
         Part::Workspaces,
         Part::Title,
@@ -64,6 +67,7 @@ impl Part {
         Part::Net,
         Part::Bluetooth,
         Part::Battery,
+        Part::Pulse,
         Part::System,
     ];
 
@@ -83,6 +87,7 @@ impl Part {
             Part::Net => "network",
             Part::Bluetooth => "bluetooth",
             Part::Battery => "battery",
+            Part::Pulse => "pulse",
             Part::System => "system",
         }
     }
@@ -103,6 +108,7 @@ impl Part {
             Part::Net => "Network",
             Part::Bluetooth => "Bluetooth",
             Part::Battery => "Battery",
+            Part::Pulse => "Pulse",
             Part::System => "System",
         }
     }
@@ -120,7 +126,16 @@ impl Part {
             Part::Sound => Some(Popup::Sound),
             Part::Battery => Some(Popup::Battery),
             Part::System => Some(Popup::System),
-            Part::Launcher | Part::Workspaces | Part::NewWindows | Part::Title | Part::Clock | Part::Date | Part::Tray | Part::Volume | Part::Brightness => None,
+            Part::Launcher | Part::Workspaces | Part::NewWindows | Part::Title | Part::Clock | Part::Date | Part::Tray | Part::Volume | Part::Brightness | Part::Pulse => None,
+        }
+    }
+
+    /// What its icon is to the pointer, where something opens from it.
+    pub fn opens(self) -> Option<Target> {
+        match self {
+            Part::Launcher => Some(Target::Launcher),
+            Part::Pulse => Some(Target::Pulse),
+            _ => self.popup().map(|_| Target::Open(self)),
         }
     }
 
@@ -295,7 +310,7 @@ mod tests {
         p.put(Part::Net, Side::Left, None);
         assert_eq!(on(&p, Side::Left), [Part::Launcher, Part::Battery, Part::Workspaces, Part::Title, Part::Net]);
         p.put(Part::System, Side::Right, Some(Part::Sound));
-        assert_eq!(on(&p, Side::Right), [Part::Tray, Part::NewWindows, Part::System, Part::Sound, Part::Volume, Part::Brightness, Part::Bluetooth]);
+        assert_eq!(on(&p, Side::Right), [Part::Tray, Part::NewWindows, Part::System, Part::Sound, Part::Volume, Part::Brightness, Part::Bluetooth, Part::Pulse]);
         let before = p;
         p.put(Part::System, Side::Right, Some(Part::System));
         assert_eq!(p, before, "before itself is where it is");
@@ -326,7 +341,7 @@ mod tests {
         let p = Parts::from_json(&kept, STYLE_NOTCH).unwrap();
         assert_eq!(on(&p, Side::Left), [Part::Launcher, Part::Workspaces, Part::Battery, Part::Title]);
         assert!(!p.shows(Part::Battery) && p.of(Part::Battery).text);
-        assert_eq!(on(&p, Side::Right).len(), 8);
+        assert_eq!(on(&p, Side::Right).len(), 9);
         assert_eq!(Parts::from_json(&serde_json::json!(null), STYLE_NOTCH), None, "never arranged");
         assert_eq!(Parts::from_json(&serde_json::json!([]), STYLE_NOTCH), Some(Parts::usual(STYLE_NOTCH)));
     }
@@ -347,6 +362,20 @@ mod tests {
     }
 
     #[test]
+    fn the_heart_comes_after_the_battery_in_an_arrangement_from_before_it() {
+        for style in [STYLE_NOTCH, STYLE_FULL] {
+            let mut kept = Parts::usual(style);
+            kept.put(Part::Battery, Side::Right, Some(Part::Sound));
+            let mut json = kept.to_json();
+            json.as_array_mut().unwrap().retain(|s| s["part"] != "pulse");
+            let read = Parts::from_json(&json, style).unwrap();
+            let right = on(&read, Side::Right);
+            let battery = right.iter().position(|p| *p == Part::Battery).unwrap();
+            assert!(right[battery + 1] == Part::Pulse && read.shows(Part::Pulse), "{right:?}");
+        }
+    }
+
+    #[test]
     fn the_icon_of_tiling_moves_beside_the_sound_unless_it_was_put_elsewhere() {
         let old = |change: fn(&mut Parts)| {
             let mut p = Parts::usual(STYLE_FULL);
@@ -361,7 +390,7 @@ mod tests {
             p.change(Part::NewWindows, |s| s.shown = false);
         });
         let moved = own.moved_on();
-        assert_eq!(on(&moved, Side::Right)[6..], [Part::System, Part::NewWindows, Part::Sound]);
+        assert_eq!(on(&moved, Side::Right)[6..], [Part::Pulse, Part::System, Part::NewWindows, Part::Sound]);
         assert!(!moved.shows(Part::NewWindows));
         // No longer where it was: the user's choice.
         for own in [old(|p| p.put(Part::NewWindows, Side::Left, None)), old(|p| p.put(Part::NewWindows, Side::Right, None))] {

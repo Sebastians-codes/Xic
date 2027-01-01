@@ -49,14 +49,14 @@ const DOWN: f64 = PART_H as f64;
 fn a_part_is_dragged_within_its_side_and_to_the_other() {
     use Part::*;
     let mut app = open();
-    assert_eq!((on(&app, Side::Left), on(&app, Side::Right)), (vec![Launcher, Workspaces], vec![Tray, NewWindows, Sound, Volume, Brightness, Net, Bluetooth, Battery, System]));
-    drag(&mut app, System, (0.0, -8.0 * DOWN));
-    assert_eq!(on(&app, Side::Right), [System, Tray, NewWindows, Sound, Volume, Brightness, Net, Bluetooth, Battery]);
+    assert_eq!((on(&app, Side::Left), on(&app, Side::Right)), (vec![Launcher, Workspaces], vec![Tray, NewWindows, Sound, Volume, Brightness, Net, Bluetooth, Battery, Pulse, System]));
+    drag(&mut app, System, (0.0, -9.0 * DOWN));
+    assert_eq!(on(&app, Side::Right), [System, Tray, NewWindows, Sound, Volume, Brightness, Net, Bluetooth, Battery, Pulse]);
     drag(&mut app, Tray, (0.0, 3.0 * DOWN));
-    assert_eq!(on(&app, Side::Right), [System, NewWindows, Sound, Volume, Tray, Brightness, Net, Bluetooth, Battery]);
+    assert_eq!(on(&app, Side::Right), [System, NewWindows, Sound, Volume, Tray, Brightness, Net, Bluetooth, Battery, Pulse]);
     let across = -((Columns::below(0, STYLE_NOTCH).w + APART) as f64);
     drag(&mut app, Sound, (across, -2.0 * DOWN));
-    assert_eq!((on(&app, Side::Left), on(&app, Side::Right).len()), (vec![Sound, Launcher, Workspaces], 8));
+    assert_eq!((on(&app, Side::Left), on(&app, Side::Right).len()), (vec![Sound, Launcher, Workspaces], 9));
     // Far below the last of a side: at its end.
     drag(&mut app, Net, (across, 50.0 * DOWN));
     assert_eq!(on(&app, Side::Left), [Sound, Launcher, Workspaces, Net]);
@@ -181,5 +181,5 @@ fn what_is_in_the_middle_is_there_again_after_a_while_with_the_notch() {
     drag(&mut app, System, (0.0, -2.0 * DOWN));
     app.settings_press(Act::BarStyle(STYLE_FULL).target());
     assert_eq!(on(&app, Side::Middle), [Tray, Clock, Date]);
-    assert_eq!(on(&app, Side::Right).last(), Some(&Battery));
+    assert_eq!(on(&app, Side::Right).last(), Some(&Pulse));
 }

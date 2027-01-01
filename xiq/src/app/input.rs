@@ -518,6 +518,7 @@ impl AppState {
                 self.toggle_new_windows(&output);
             }
             Target::Launcher if left => self.launcher_from(p.out),
+            Target::Pulse if left => self.heart_press(),
             Target::CalPrev if left => self.cal_shift(-1),
             Target::CalNext if left => self.cal_shift(1),
             Target::Tray(i) if matches!(p.kind, Kind::Sys | Kind::Bar) => self.tray_press(i, left, p.out, p.kind, p.x, p.y),

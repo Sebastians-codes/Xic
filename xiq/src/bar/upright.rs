@@ -10,6 +10,7 @@
 use crate::app::Hit;
 use crate::bar::along::stretches;
 use crate::bar::full::{self, body, frame, panel, Laid, CLOCK_SIZE, PAD};
+use crate::bar::heart;
 use crate::bar::notch::{fade, mix, REC_DOT};
 use crate::bar::parts::{Part, Parts, Side, Slot};
 use crate::bar::status::{mark, percent, Place, Show, BAT_H, BAT_W, ICON, MARK, NEAR, TEXT, TRAY_GAP};
@@ -91,6 +92,8 @@ impl Show<'_> {
             }
             Part::Bluetooth => self.bluetooth().map_or(0, |(color, _)| self.sign(out, y, at, Icon::Bluetooth, color, None)),
             Part::Battery => self.charge(out, y, at, slot.text),
+            Part::Pulse if self.model.has_pulse => self.sign(out, y, at, Icon::Heart, heart::color(self.look.warm), None),
+            Part::Pulse => 0,
             Part::System => {
                 let s = self.size.px(N::SYS_DOT);
                 let color = mix(N::dot(), N::accent(), self.look.lit[Part::System as usize]);
@@ -98,15 +101,15 @@ impl Show<'_> {
                 s
             }
         };
-        if h > 0 && (slot.part.popup().is_some() || slot.part == Part::Launcher) {
-            self.opens(out, from, slot.part, (y, h), at);
+        if let Some(target) = slot.part.opens().filter(|_| h > 0) {
+            self.opens(out, from, (slot.part, target), (y, h), at);
         }
         h
     }
 
     /// Makes what is drawn from `from` on, `h` high at `y`, open something: lit
     /// while that is open, with a line at the screen's side while it stays.
-    fn opens(&self, out: &mut Vec<Item>, from: usize, part: Part, (y, h): (u32, u32), at: Place) {
+    fn opens(&self, out: &mut Vec<Item>, from: usize, (part, target): (Part, Target), (y, h): (u32, u32), at: Place) {
         let (lit, a) = (self.look.lit[part as usize], self.look.alpha);
         if lit > 0.0 && part != Part::System {
             let (more, w) = (self.size.px(6), at.h.saturating_sub(6).min(self.size.px(30)));
@@ -120,7 +123,6 @@ impl Show<'_> {
             let x = if self.at == crate::ui::scene::ScreenEdge::Left { at.y + at.h - 4 } else { at.y + 2 };
             out.push(panel(Rect::new(x, y + (h - long) / 2, 2, long), Some(fade(N::accent(), a)), 1.0, None));
         }
-        let target = if part == Part::Launcher { Target::Launcher } else { Target::Open(part) };
         out.push(panel(self.across(y, at, 6, h), None, 0.0, Some(target)));
     }
 

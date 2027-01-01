@@ -535,7 +535,7 @@ impl AppState {
             carry: self.settings_carry,
             missing: {
                 use crate::bar::parts::Part;
-                let none = [(Part::NewWindows, self.model.comp.opens.is_none()), (Part::Battery, self.sys_stats.battery.is_none()), (Part::Brightness, !self.model.has_backlight)];
+                let none = [(Part::NewWindows, self.model.comp.opens.is_none()), (Part::Battery, self.sys_stats.battery.is_none()), (Part::Brightness, !self.model.has_backlight), (Part::Pulse, !self.model.has_pulse)];
                 none.into_iter().filter(|(_, none)| *none).map(|(part, _)| part).collect()
             },
             panels: self.panels,

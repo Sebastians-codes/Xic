@@ -131,6 +131,8 @@ pub struct Look<'a> {
     pub mute: f32,
     /// 0 = normal brightness fill, 1 = night light on (warm tint).
     pub night: f32,
+    /// How warm the heart is (`bar::heart`): 0 = at rest, 1 = all the machine has.
+    pub warm: f32,
     /// Of each part (`Part as usize`): 0 = at rest, 1 = its popup is open.
     pub lit: [f32; Part::ALL.len()],
 }

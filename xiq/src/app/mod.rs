@@ -47,6 +47,7 @@ mod sys;
 mod password;
 mod pairing;
 mod popups;
+mod heart;
 mod equalizer;
 mod previews;
 mod fullbar;
@@ -205,6 +206,7 @@ pub struct AppState {
     pub vol_disp: crate::ui::anim::Tween,
     pub bright_disp: crate::ui::anim::Tween,
     pub mute_disp: crate::ui::anim::Tween,
+    heart: heart::Heart,
     /// The app launcher and its animation: unroll, eased body height,
     /// gliding selection highlight; the output it's on.
     pub launcher: crate::launcher::Launcher,
@@ -409,6 +411,7 @@ impl AppState {
             vol_disp: crate::ui::anim::Tween::out_cubic(0.0, N::FADE_S),
             bright_disp: crate::ui::anim::Tween::out_cubic(0.0, N::FADE_S),
             mute_disp: crate::ui::anim::Tween::out_cubic(0.0, N::FADE_S),
+            heart: heart::Heart::default(),
             launcher: crate::launcher::Launcher::new(),
             dock: dock::DockSettings::load(),
             bar_prefs: scale::BarPrefs::load(),
@@ -786,6 +789,7 @@ impl AppState {
         self.vol_disp.is_active()
             || self.bright_disp.is_active()
             || self.mute_disp.is_active()
+            || self.heart.is_active()
             || self.night_disp.is_active()
             || self.popups.is_active()
             || self.ws_anim.values().any(|a| a.active.is_active() || a.hover.is_active())
@@ -806,7 +810,7 @@ impl AppState {
             self.dirty_drop(Kind::Sys);
         }
         let mut looks =
-            [vol, self.bright_disp.step(dt), self.mute_disp.step(dt), self.night_disp.step(dt), self.step_popups(dt)]
+            [vol, self.bright_disp.step(dt), self.mute_disp.step(dt), self.night_disp.step(dt), self.heart.advance(dt), self.step_popups(dt)]
                 .contains(&true);
         let mut ws_moving = false;
         for a in self.ws_anim.values_mut() {
