@@ -101,7 +101,9 @@ impl Widget<Pulse> for HeadView {
     }
 
     fn animate(&mut self, cx: &mut Cx<'_, Pulse, ()>, _key: u32, _value: f32) {
-        let part = 1.0 - (-(cx.app.now - self.last).max(0.0) as f32 * 5.0).exp();
+        let seconds = (cx.app.now - self.last).clamp(0.0, 0.25) as f32;
+        cx.app.open_game(&mut cx.ui, seconds);
+        let part = 1.0 - (-seconds * 5.0).exp();
         self.last = cx.app.now;
         self.threads.resize(cx.app.body.threads.len(), 0.0);
         for (shown, share) in self.threads.iter_mut().zip(&cx.app.body.threads) {

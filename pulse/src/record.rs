@@ -15,6 +15,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use crate::body::{Body, Cause, Moment, Pace, UNKNOWN, Waiting, beats, rate};
+use crate::game::Spell;
 use crate::read::vitals::{Battery, Doing};
 use crate::read::{Held, Memory};
 
@@ -47,6 +48,8 @@ pub struct Frame {
     pub cards: Vec<(&'static str, Option<Doing>)>,
     pub battery: Option<Battery>,
     pub loads: Vec<Kept>,
+    /// The games that were played.
+    pub games: Vec<Spell>,
 }
 
 /// What is kept of a program.
@@ -69,6 +72,7 @@ impl Frame {
             let (name, count) = (load.name.clone(), load.count as u32);
             Kept { name, share: load.share, held: load.held, count, parts: load.busy.clone() }
         });
+        let played = body.games.iter().filter(|play| !play.away);
         Self {
             at,
             share: body.share,
@@ -81,6 +85,7 @@ impl Frame {
             cards: signs.cards.iter().map(|card| (card.maker, card.sign.now)).collect(),
             battery: signs.battery,
             loads: loads.collect(),
+            games: played.map(|play| Spell::of(play, at, EVERY.as_secs_f64())).collect(),
         }
     }
 
@@ -96,6 +101,7 @@ impl Frame {
             uneven: self.waiting.worst().0,
             tall: self.threads.iter().copied().fold(0.0, f32::max),
             causes: loads.iter().take(3).map(cause).collect(),
+            games: self.games.iter().map(|of| (of.name.clone(), of.stutter())).collect(),
         }
     }
 }

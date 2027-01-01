@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::game::{Asker, Game};
+use crate::xic;
 use vitals::{Teller, Vitals};
 
 /// Time since the start in the kernel's ticks, of one thread of the CPU or all of them.
@@ -124,6 +126,8 @@ pub struct Sample {
     pub memory: Memory,
     pub waits: Waits,
     pub vitals: Vitals,
+    /// Those xic knows.
+    pub games: Vec<Game>,
     pub procs: Vec<Proc>,
 }
 
@@ -140,7 +144,7 @@ struct Known {
 
 /// Looks after which a process's memory is read again though it seems the same: the kernel
 /// walks all of it for that, which takes milliseconds for a large one.
-const STALE: u32 = 10;
+const STALE: u32 = 20;
 
 pub struct Reader {
     root: PathBuf,
@@ -150,13 +154,16 @@ pub struct Reader {
     user: u32,
     known: HashMap<(i32, u64), Known>,
     teller: Teller,
+    asker: Asker,
 }
 
 impl Reader {
     /// Of this machine, for somebody who looks `every` so often.
     pub fn here(every: Duration) -> Self {
         let user = rustix::process::getuid().as_raw();
-        Self::new("/proc", "/sys", user).asking("nvidia-smi", every)
+        let asker = Asker::new(xic::socket(|name| std::env::var(name).ok()));
+        let reader = Self::new("/proc", "/sys", user).asking("nvidia-smi", every);
+        Self { asker, ..reader }
     }
 
     /// `user` is whose processes count as one's own.
@@ -169,6 +176,7 @@ impl Reader {
             user,
             known: HashMap::new(),
             teller: Teller::default(),
+            asker: Asker::default(),
         }
     }
 
@@ -187,16 +195,9 @@ impl Reader {
         let memory = Memory { packed: self.packed(), ..memory(&text("meminfo")) };
         let vitals = vitals::read(&self.root, &self.sys, &mut self.teller);
         let procs = self.procs();
-        Sample {
-            at: self.began.elapsed(),
-            wall: wall(),
-            all,
-            threads,
-            memory,
-            waits,
-            vitals,
-            procs,
-        }
+        let games = self.asker.ask(wall);
+        let (at, wall) = (self.began.elapsed(), wall());
+        Sample { at, wall, all, threads, memory, waits, vitals, games, procs }
     }
 
     pub fn glance(&self) -> Glance {
@@ -242,7 +243,7 @@ impl Reader {
         if grown || known.age > STALE {
             known.held = held(&folder);
             // not all of them in the same look the next time
-            (known.pages, known.age) = (Some(stat.pages), pid.unsigned_abs() % 4);
+            (known.pages, known.age) = (Some(stat.pages), pid.unsigned_abs() % 8);
         }
         Some(Proc {
             pid,

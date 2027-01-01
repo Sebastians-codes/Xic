@@ -1,6 +1,7 @@
 //! The vital signs beside the heartbeat, a row each: what the other parts of the machine do now,
 //! and what they did in the last seconds.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -12,8 +13,9 @@ use qxtui::render::{TextStyle, width};
 use super::Pulse;
 use super::head::MARGIN;
 use super::ink::{bytes, pace, warmth};
-use super::sketch::{At, Sketch};
-use crate::body::Signs;
+use super::play;
+use super::sketch::{At, Sketch, within};
+use crate::body::{LOOK, Signs};
 use crate::read::vitals::{Battery, Charge};
 
 const NAMES: i32 = 10;
@@ -37,7 +39,7 @@ enum Shows<'a> {
 }
 
 struct Row {
-    name: &'static str,
+    name: Cow<'static, str>,
     values: [(String, Color); 2],
 }
 
@@ -88,19 +90,30 @@ fn rows<'a>(signs: &'a Signs, app: &Pulse, theme: &Theme) -> Vec<(Row, Shows<'a>
     let mut rows = vec![
         (
             Row {
-                name: "processor",
+                name: "processor".into(),
                 values: [share(cpu, cpu), signs.heat.map_or_else(none, degrees)],
             },
             Shows::Threads,
         ),
         (
             Row {
-                name: "memory",
+                name: "memory".into(),
                 values: [share(memory, scarce(memory)), plain(bytes(app.body.memory.used()))],
             },
             Shows::Past(&signs.memory.trend, |used| used, scarce),
         ),
     ];
+    let games = &app.body.games;
+    for play in games.iter().filter(|_| app.for_game == 0).rev() {
+        let color = if play.away { theme.dim } else { play::color(theme, play.gait) };
+        let values = [(format!("{:.0} fps", play.rate), color), (play.gait.name().into(), color)];
+        // which one it is need not be said of the only one
+        let name = match games.len() {
+            1 => "game".into(),
+            _ => play::shortened(&play.name, NAMES - 1).into(),
+        };
+        rows.insert(1, (Row { name, values }, Shows::Nothing));
+    }
     let (network, disk) = (signs.network.now, signs.disk.now);
     let flows = [
         ("network", ["↓", "↑"], network, &signs.network.trend),
@@ -108,12 +121,12 @@ fn rows<'a>(signs: &'a Signs, app: &Pulse, theme: &Theme) -> Vec<(Row, Shows<'a>
     ];
     rows.extend(flows.map(|(name, [into, out], now, trend)| {
         let values = [told(into, now.into), told(out, now.out)];
-        (Row { name, values }, Shows::Past(trend, flow, |_| 0.0))
+        (Row { name: name.into(), values }, Shows::Past(trend, flow, |_| 0.0))
     }));
     rows.extend(signs.cards.iter().map(|card| {
         let Some(doing) = card.sign.now else {
             let values = [none(), ("asleep".to_owned(), theme.dim)];
-            return (Row { name: card.maker, values }, Shows::Nothing);
+            return (Row { name: card.maker.into(), values }, Shows::Nothing);
         };
         let busy = doing.busy.map(|busy| f32::from(busy) / 100.0);
         let heat = doing.heat.map(|heat| heat as f32 / 1000.0);
@@ -121,7 +134,10 @@ fn rows<'a>(signs: &'a Signs, app: &Pulse, theme: &Theme) -> Vec<(Row, Shows<'a>
         let values =
             [busy.map_or_else(awake, |busy| share(busy, busy)), heat.map_or_else(none, degrees)];
         let past = Shows::Past(&card.sign.trend, |busy| busy, |busy| busy);
-        (Row { name: card.maker, values }, if busy.is_some() { past } else { Shows::Nothing })
+        (
+            Row { name: card.maker.into(), values },
+            if busy.is_some() { past } else { Shows::Nothing },
+        )
     }));
     rows.extend(signs.battery.map(|battery| {
         let full = f32::from(battery.full) / 100.0;
@@ -131,7 +147,7 @@ fn rows<'a>(signs: &'a Signs, app: &Pulse, theme: &Theme) -> Vec<(Row, Shows<'a>
             _ => String::new(),
         };
         let values = [share(full, low(battery)), (left, theme.dim)];
-        (Row { name: "battery", values }, Shows::Full(full, low(battery)))
+        (Row { name: "battery".into(), values }, Shows::Full(full, low(battery)))
     }));
     rows
 }
@@ -149,7 +165,7 @@ pub fn paint(
     let (left, end) = (canvas.width() - wide, canvas.width() - MARGIN);
     let ink = |fg| TextStyle { fg, bg: theme.panel_bg, bold: false };
     for (y, (row, shows)) in (0..high).zip(rows(&app.body.signs, app, theme)) {
-        canvas.text(left, y, row.name, ink(theme.dim));
+        canvas.text(left, y, &row.name, ink(theme.dim));
         for ((text, color), end) in row.values.iter().zip([end - VALUE - 1, end]) {
             canvas.text(end - width::of_text(text), y, text, ink(*color));
         }
@@ -176,16 +192,7 @@ pub fn paint(
     }
 }
 
-/// The part of the way from `a` to `b` that is between `left` and `right`.
-fn within(a: At, b: At, [left, right]: At) -> Option<[At; 2]> {
-    if b[0] <= left || a[0] >= right || b[0] <= a[0] {
-        return None;
-    }
-    let at = |x: f32| [x, a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])];
-    Some([at(a[0].max(left)), at(b[0].min(right))])
-}
-
-/// One value a second, the newest coming in at the right.
+/// One value for each look, the newest coming in at the right.
 fn trace(
     sketch: &mut Sketch,
     trend: &VecDeque<f32>,
@@ -194,7 +201,7 @@ fn trace(
     look: impl Fn(f32) -> (f32, Color),
 ) {
     let [left, right] = across;
-    let pace = (right - left) / SECONDS;
+    let pace = (right - left) / SECONDS * LOOK as f32;
     let mut newer: Option<At> = None;
     for (back, &value) in trend.iter().rev().enumerate() {
         let (high, color) = look(value);
@@ -231,15 +238,6 @@ fn bars(sketch: &mut Sketch, threads: &[f32], [across, down]: [At; 2], theme: &T
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_trace_is_cut_where_its_place_ends() {
-        let cut = |from: f32, to: f32| within([from, 0.0], [to, to - from], [10.0, 20.0]);
-        assert_eq!(cut(12.0, 14.0), Some([[12.0, 0.0], [14.0, 2.0]]));
-        assert_eq!(cut(8.0, 12.0), Some([[10.0, 2.0], [12.0, 4.0]]));
-        assert_eq!(cut(18.0, 24.0), Some([[18.0, 0.0], [20.0, 2.0]]));
-        assert_eq!((cut(2.0, 9.0), cut(21.0, 25.0), cut(15.0, 15.0)), (None, None, None));
-    }
 
     #[test]
     fn a_flow_stands_as_high_as_it_has_digits() {

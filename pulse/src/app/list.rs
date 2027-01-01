@@ -16,8 +16,8 @@ use qxtui::{Color, Point, Rect};
 use super::Pulse;
 use super::head::MARGIN;
 use super::ink::{bytes, heat};
-use super::sketch::Sketch;
-use crate::body::{Load, MOST, Order, REST, TREND};
+use super::sketch::{Sketch, within};
+use crate::body::{LOOK, Load, MOST, Order, REST, TREND};
 
 /// The columns right of the names, from the right: the last minute, memory, CPU, beats.
 const TRENDS: i32 = 44;
@@ -192,6 +192,20 @@ fn right(canvas: &mut Canvas<'_>, end: i32, y: f32, text: &str, style: TextStyle
     put(canvas, end - width::of_text(text), y, text, style);
 }
 
+/// How much is seen of each row, by where it is: two that change places do not run through each
+/// other's letters. The one that is to be higher is seen, the other one makes way.
+fn clear(at: &[f32], whole: bool) -> Vec<f32> {
+    let seen = |(nth, y): (usize, &f32)| {
+        let off = at[..nth].iter().map(|other| (other - y).abs()).fold(1.0, f32::min);
+        match whole {
+            true => ((off - 0.35) / 0.5).clamp(0.0, 1.0),
+            // where a row is a row of cells there is one in each
+            false => f32::from(at[..nth].iter().all(|other| other.round() != y.round())),
+        }
+    };
+    at.iter().enumerate().map(seen).collect()
+}
+
 /// What the numbers of a row say.
 struct Figures {
     share: f32,
@@ -240,7 +254,14 @@ impl ListView {
     }
 
     /// The line of the last minute.
-    fn draw(&mut self, app: &Pulse, canvas: &Canvas<'_>, load: &Load, y: f32, columns: Columns) {
+    fn draw(
+        &mut self,
+        app: &Pulse,
+        canvas: &Canvas<'_>,
+        load: &Load,
+        (y, clear): (f32, f32),
+        columns: Columns,
+    ) {
         let (row, theme) = (canvas.units().row, canvas.theme());
         if columns.trends.w == 0 {
             return;
@@ -249,21 +270,22 @@ impl ListView {
         // at least a tenth of the way to the most, so that a quiet program is a quiet line
         let most = load.trend.iter().copied().fold(13.0, f32::max);
         let step = wide / (TREND - 2) as f32;
-        self.pace = step;
-        // it glides on between one second and the next
+        self.pace = step / LOOK as f32;
+        // it glides on between one look and the next
         let end = left + wide + (1.0 - app.since_look()) * step;
         let (foot, high) = ((y + 0.92) * row, row * 0.8);
-        let mut last: Option<[f32; 2]> = None;
+        let mut last: Option<([f32; 2], f32)> = None;
         for (back, &value) in load.trend.iter().rev().enumerate() {
             let x = end - back as f32 * step;
             let to = [x, foot - value / most * high];
-            if let Some(from) = last.replace(to)
-                && x >= left
-                && from[0] <= left + wide + 0.01
+            if let Some((from, newer)) = last.replace((to, value))
+                && let Some([to, from]) = within(to, from, [left, left + wide])
             {
                 let lit = 1.0 - back as f32 / TREND as f32 * 0.7;
-                let lit = lit * if value < 0.05 && load.beats() < 0.05 { 0.25 } else { 0.95 };
-                self.marks.stroke(to, from, 0.45, heat(theme, REST + value * 2.2), lit);
+                // one that is nearly at rest is no row of dashes, bright here and dark there
+                let does = value.max(newer).max(load.beats()) / 0.15;
+                let lit = lit * (0.25 + 0.7 * does.min(1.0));
+                self.marks.stroke(to, from, 0.45, heat(theme, REST + value * 2.2), lit * clear);
             }
         }
     }
@@ -425,16 +447,24 @@ impl Widget<Pulse> for ListView {
                 }
             }
             lines.push((y, row, *load, [current, hover], bg));
-            if matches!(row, Row::Load(_)) {
-                self.draw(app, canvas, load, y, columns);
+        }
+        let at: Vec<f32> = lines.iter().map(|line| line.0).collect();
+        let clear = clear(&at, canvas.has_shapes());
+        for ((y, row, load, ..), &clear) in lines.iter().zip(&clear) {
+            if matches!(row, Row::Load(_)) && clear > 0.0 {
+                self.draw(app, canvas, load, (*y, clear), columns);
             }
         }
         let still = Camera { x: 0.0, y: 0.0, zoom: 1.0 };
         let marks = (&self.marks.points, &self.marks.marks);
         canvas.drawing(Rect::new(0, 0, w, h), marks, still, theme.panel_bg);
 
-        for (y, row, load, [current, hover], bg) in lines {
-            let ink = |fg, bold| TextStyle { fg, bg, bold };
+        let ground = theme.overlay_ground();
+        for ((y, row, load, [current, hover], bg), clear) in lines.into_iter().zip(clear) {
+            if clear <= 0.0 {
+                continue;
+            }
+            let ink = |fg: Color, bold| TextStyle { fg: fg.faded(ground, 1.0 - clear), bg, bold };
             let name_end = columns.beats - BEATS;
             match row {
                 Row::Load(name) => {
@@ -495,4 +525,19 @@ fn cut(text: &str, columns: i32) -> String {
         out.push(ch);
     }
     out + "…"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn of_two_rows_that_pass_each_other_the_higher_one_is_seen() {
+        assert_eq!(clear(&[1.0, 2.0, 3.0], true), [1.0; 3]);
+        // the first comes up from below the other two
+        let [up, next, last] = clear(&[2.4, 2.0, 3.0], true)[..] else { panic!() };
+        assert!(up == 1.0 && next < 0.15 && (0.4..0.6).contains(&last), "{next} {last}");
+        // in a terminal of cells only one of them is in a row
+        assert_eq!(clear(&[2.4, 2.0, 3.0], false), [1.0, 0.0, 1.0]);
+    }
 }

@@ -258,3 +258,26 @@ fn along([a, b, c]: [At; 3], t: f32) -> At {
     let u = 1.0 - t;
     [0, 1].map(|i| u * u * a[i] + 2.0 * u * t * b[i] + t * t * c[i])
 }
+
+/// The part of the way from `a` to `b` that is between `left` and `right`.
+pub fn within(a: At, b: At, [left, right]: At) -> Option<[At; 2]> {
+    if b[0] <= left || a[0] >= right || b[0] <= a[0] {
+        return None;
+    }
+    let at = |x: f32| [x, a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])];
+    Some([at(a[0].max(left)), at(b[0].min(right))])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_trace_is_cut_where_its_place_ends() {
+        let cut = |from: f32, to: f32| within([from, 0.0], [to, to - from], [10.0, 20.0]);
+        assert_eq!(cut(12.0, 14.0), Some([[12.0, 0.0], [14.0, 2.0]]));
+        assert_eq!(cut(8.0, 12.0), Some([[10.0, 2.0], [12.0, 4.0]]));
+        assert_eq!(cut(18.0, 24.0), Some([[18.0, 0.0], [20.0, 2.0]]));
+        assert_eq!((cut(2.0, 9.0), cut(21.0, 25.0), cut(15.0, 15.0)), (None, None, None));
+    }
+}

@@ -4,7 +4,7 @@
 use std::sync::PoisonError;
 
 use super::{Pulse, Took};
-use crate::body::Body;
+use crate::body::{Body, LOOK};
 use crate::heart::Heart;
 use crate::record::Tape;
 
@@ -21,8 +21,8 @@ pub struct Then {
     pub held: bool,
     /// What was recorded around it.
     pub tape: Tape,
-    /// The whole second the figures are of.
-    second: f64,
+    /// The look the figures are of, by the clock on the wall.
+    look: f64,
     /// The machine now, which goes on meanwhile.
     body: Body,
     heart: Heart,
@@ -57,12 +57,19 @@ impl Pulse {
 
     /// The look the figures are of, by the clock on the wall.
     pub fn look(&self) -> f64 {
-        self.then.as_ref().map_or(self.looked.1, |then| then.second)
+        self.then.as_ref().map_or(self.looked.1, |then| then.look)
     }
 
     /// How much of the time to the next look has passed, of those that are shown.
     pub fn since_look(&self) -> f32 {
-        self.then.as_ref().map_or_else(|| self.since_live(), |then| then.at.fract() as f32)
+        self.then
+            .as_ref()
+            .map_or_else(|| self.since_live(), |then| ((then.at - then.look) / LOOK) as f32)
+    }
+
+    /// The time on the wall that is shown where things move along with it.
+    pub(super) fn shown(&self) -> f64 {
+        self.then.as_ref().map_or_else(|| self.seen(), |then| then.at)
     }
 
     /// Lets the heart go on to `now`, and the past as far.
@@ -107,7 +114,7 @@ impl Pulse {
                     at,
                     held: false,
                     tape: Tape::default(),
-                    second: f64::NAN,
+                    look: f64::NAN,
                     body: std::mem::replace(&mut self.body, body),
                     heart: std::mem::take(&mut self.heart),
                 });
@@ -141,11 +148,11 @@ impl Pulse {
         // it goes on where somebody recorded again
         let at = record.hole(then.at).map_or(then.at, |[_, to]| to);
         then.at = at.clamp(first, last);
-        let second = then.at.floor();
-        if second != then.second {
-            then.second = second;
-            then.tape = record.tape(second - BEFORE, second + AFTER);
-            self.body.recall(&then.tape, second);
+        let look = (then.at / LOOK).floor() * LOOK;
+        if look != then.look {
+            then.look = look;
+            then.tape = record.tape(look - BEFORE, look + AFTER);
+            self.body.recall(&then.tape, look);
         }
         self.heart = Heart::of(record.beats(then.at - BEFORE, then.at + 3.0));
     }

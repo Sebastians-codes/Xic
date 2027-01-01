@@ -2,6 +2,10 @@
 
 A resource manager for xic that shows the machine as a heartbeat. Rust, on the Rust QxTui.
 
+It lives in xic's repository and is installed with it, and its recorder is a service of the session.
+The rules here hold for this folder; those of `xic/CLAUDE.md` are for xic. It also runs without xic,
+then with no games and the accent of its theme.
+
 ## The heart is a reading, not decoration
 - **How fast** it beats is how much of the CPU is in use: 50 at rest, 180 with every thread busy, in
   a straight line. So the beats each program adds sum up to the whole, and "what raises it" is a sum
@@ -20,17 +24,28 @@ A resource manager for xic that shows the machine as a heartbeat. Rust, on the R
             it, and says what was at any moment between two frames
     diagnosis  frames in, what is not as it should be out. Pure
     clock   the time on the wall, by the system's time zone file
-    accent  the colour given with --accent, else xic's, asked on its control socket
+    xic     one question to xic's control socket, and its answer
+    accent  the colour given with --accent, else xic's
+    game    when each frame of each game was shown, as `xic frames` says it, in; how it runs out. Pure
+            but for the asking
     app     the only part that draws or knows QxTui
 
 - Memory of a program is its fair share of the RAM (what several share is split between them) and
   what it has in swap. Never the resident size, which counts shared code for each, and never
   without swap: most of an idle program is there.
-- No reading on the main thread.
+- No reading on the main thread. It looks twice a second (`LOOK`); what moves on the screen follows
+  the even clock of `Pulse::shown`, never the moment a look came.
 - A graphics card is never woken, nor kept awake: one that sleeps is not asked, and NVIDIA's tool runs
   only while a screen hangs on its card.
 - Tests never read the real /proc and never signal a real process: both are handed in.
 - A program is ended by its pidfd, after its start time was compared: a pid may be another's by now.
+
+## Games
+- Every game is followed, drawn, recorded and diagnosed by itself, in an order that does not change
+  while they run. What there is no room for is left out, those out of sight first.
+- A stutter is one frame that took much longer than is usual in that game (`Play::is_stutter`), never a
+  low rate. Pictures are counted where they were shown, by xic: nothing is loaded into a game.
+- An xic that does not know the question, or none at all, is no game and no error.
 
 ## The past
 - One pulse at a time writes the record, whichever has the lock; `pulse --record` does nothing else.
@@ -54,6 +69,8 @@ A resource manager for xic that shows the machine as a heartbeat. Rust, on the R
   painted, and a change glides from what is seen, never jumps. A red accent must not look like heat.
 - No solid background: the window may be see-through, over any picture. So lines fade by letting
   through, never by getting darker, and what is hidden is left out, not painted over.
+- What marks something in a graph is a fine line in the graph's own colours: no dots, bars or beads.
+- Two rows that change places glide, and the lower one makes way (`clear`): letters never cross.
 - No boxes either: a hover is free `Words`, and the lines make way for them (`Sketch::leave`, `open`).
   What is chosen lies in a light (`Sketch::beam`); dots, which have none, fill the row.
 - The graph's wheel looks closer at what lies under the pointer, which stays there (`Sight`).

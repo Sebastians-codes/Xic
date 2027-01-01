@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 
 use qxtui::Rect;
 use qxtui::core::canvas::Canvas;
@@ -15,12 +15,13 @@ use qxtui::render::{Anchor, TextStyle};
 use qxtui::terminal::{MouseEvent, MouseKind};
 
 use super::head::MARGIN;
-use super::ink::{ago, clock, heat, when};
+use super::ink::{ago, clock, heat, warmth, when};
+use super::play::{OPENS, shortened};
 use super::sight::Sight;
 use super::sketch::{At, Sketch, Words};
 use super::then::Rather;
 use super::{Pulse, Took};
-use crate::body::{MOST, Moment, REST, Zone};
+use crate::body::{MOST, Moment, REST, Zone, worst};
 use crate::record::{GAP, Record};
 
 /// How much more one sees at each step of the wheel, and how far along time one slides, as a
@@ -35,6 +36,8 @@ const NAMES: i32 = 9;
 const FINE: f32 = 0.8;
 /// And along the curve from one bend to the next.
 const BEND: f32 = 1.4;
+/// How wide half of a stutter's peak is, in units.
+const PEAK: f32 = 1.5;
 /// What lies under the curve: how far down to its foot each layer goes, and how dense it is.
 const FILL: [(f32, f32); 5] =
     [(1.0, 0.035), (0.75, 0.025), (0.5, 0.025), (0.3, 0.03), (0.14, 0.035)];
@@ -53,6 +56,9 @@ pub struct PastView {
     grain: f32,
     /// The moment that is shown hangs on the pointer.
     held: bool,
+    /// The games that have a line below the curve, and how many of those lines are open.
+    games: Vec<Arc<str>>,
+    lanes: f32,
 }
 
 impl Default for PastView {
@@ -66,6 +72,8 @@ impl Default for PastView {
             grain: FINE,
             last: 0.0,
             held: false,
+            games: Vec::new(),
+            lanes: 1.0,
         }
     }
 }
@@ -80,6 +88,8 @@ struct Point {
     rate: f32,
     /// The highest of them, and what made it so.
     top: Moment,
+    /// The games that were played in them, each with its longest stutter.
+    games: Vec<(Arc<str>, f32)>,
     /// Nobody recorded what was right before it.
     alone: bool,
 }
@@ -130,6 +140,21 @@ fn moments<'a>(
         .chain(seen.iter().skip_while(move |moment| moment.at < from))
 }
 
+/// How bad a stutter of so many seconds is, from what one just notices to what takes one out of
+/// the game: 0.3 to 1.
+fn bad(wait: f32) -> f32 {
+    ((wait / 0.025).log2() / 3.0).clamp(0.3, 1.0)
+}
+
+/// Those up to a time and the first one after it: the curve goes on to there.
+fn up_to<'a>(
+    moments: impl Iterator<Item = &'a Moment>,
+    until: f64,
+) -> impl Iterator<Item = &'a Moment> {
+    let mut beyond = false;
+    moments.take_while(move |moment| !std::mem::replace(&mut beyond, moment.at > until))
+}
+
 /// Puts together what is less than `every` seconds apart. Which ones those are does not depend on
 /// where the curve has moved to: it must not shimmer.
 fn gather<'a>(points: &mut Vec<Point>, moments: impl Iterator<Item = &'a Moment>, every: f64) {
@@ -142,14 +167,17 @@ fn gather<'a>(points: &mut Vec<Point>, moments: impl Iterator<Item = &'a Moment>
             (Some((of, _, many)), Some(point)) if of == part && !alone => {
                 point.rate += (moment.rate - point.rate) / (many + 1) as f32;
                 point.at = moment.at;
+                for (name, wait) in &moment.games {
+                    worst(&mut point.games, name, *wait);
+                }
                 if moment.rate > point.top.rate {
                     point.top = moment.clone();
                 }
                 last = Some((part, moment.at, many + 1));
             }
             _ => {
-                let top = moment.clone();
-                points.push(Point { at: moment.at, rate: moment.rate, top, alone });
+                let (top, games) = (moment.clone(), moment.games.clone());
+                points.push(Point { at: moment.at, rate: moment.rate, top, games, alone });
                 last = Some((part, moment.at, 1));
             }
         }
@@ -332,6 +360,62 @@ impl PastView {
         }
     }
 
+    /// How many lines for games there are to be: the first has a row that is empty without it.
+    fn rows(&self) -> f32 {
+        self.games.len().max(1) as f32
+    }
+
+    /// The games that are played in what is seen, in an order that time does not change.
+    fn find_games(&mut self, most: usize) {
+        self.games.clear();
+        for (name, _) in self.points.iter().flat_map(|point| &point.games) {
+            if !self.games.contains(name) {
+                self.games.push(name.clone());
+            }
+        }
+        self.games.sort_unstable();
+        self.games.truncate(most);
+    }
+
+    /// A fine line below the curve for as long as a game was played. It is as even as the game
+    /// was: a stutter is a small peak, higher the longer it was.
+    fn trail(&mut self, app: &Pulse, theme: &Theme, place: Place, foot: f32, game: &str) {
+        let then = app.then().map(|then| place.x(then.at));
+        let x = |point: &Point| place.x(point.at);
+        let wait = |point: &Point| {
+            point.games.iter().find(|(name, _)| **name == *game).map(|(_, wait)| *wait)
+        };
+        let late = self.points.iter().filter_map(|point| Some((x(point), wait(point)?)));
+        let late: Vec<At> =
+            late.filter(|(_, wait)| *wait > 0.0).map(|(x, wait)| [x, bad(wait)]).collect();
+        let mut near = 0;
+        for pair in self.points.windows(2) {
+            let played = !pair[1].alone && pair.iter().all(|point| wait(point).is_some());
+            let [from, to] = [x(&pair[0]).max(place.left), x(&pair[1]).min(place.right)];
+            if !played || to <= from {
+                continue;
+            }
+            let pieces = ((to - from) / (PEAK / 3.0)).ceil();
+            let mut last: Option<At> = None;
+            for piece in 0..=pieces as i32 {
+                let x = from + (to - from) * piece as f32 / pieces;
+                while late.get(near).is_some_and(|peak| peak[0] < x - 3.0 * PEAK) {
+                    near += 1;
+                }
+                let around = late[near..].iter().take_while(|peak| peak[0] < x + 3.0 * PEAK);
+                let high = around.map(|[at, bad]| bad * (-((x - at) / PEAK).powi(2)).exp());
+                let high = high.fold(0.0, f32::max);
+                let here = [x, foot - high * 3.0];
+                if let Some(last) = last.replace(here) {
+                    let color =
+                        theme.dim.mix(warmth(theme, 0.2 + 0.35 * high), high.min(0.5) * 2.0);
+                    let light = if then.is_some_and(|then| x > then + 0.1) { 0.35 } else { 1.0 };
+                    self.curve.stroke(last, here, 0.36, color, (0.6 + 0.35 * high) * light);
+                }
+            }
+        }
+    }
+
     /// The highest points say what made them.
     fn paint_peaks(&self, app: &Pulse, canvas: &mut Canvas<'_>, place: Place) {
         let theme = canvas.theme();
@@ -403,6 +487,14 @@ impl PastView {
             words.say(beats, heat(theme, REST + cause.beats * 2.2), true);
             words.say(name, if chosen { theme.accent } else { theme.text }, false);
         }
+        let worst = point.games.iter().max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((name, wait)) = worst.filter(|(_, wait)| *wait > 0.0) {
+            let of = if point.games.len() > 1 { format!("{name}: ") } else { String::new() };
+            let text = format!("{of}stutter of {:.0} ms   ", wait * 1e3);
+            if words.wide() + width::of_text(&text) + width::of_text(&when) <= room {
+                words.say(text, warmth(theme, 0.7), false);
+            }
+        }
         words.say(when, theme.dim, false);
         words
     }
@@ -471,7 +563,8 @@ impl Widget<Pulse> for PastView {
 
     /// It creeps: painting it for each frame would show the same picture many times.
     fn watch(&self, cx: &View<'_, Pulse>) -> u64 {
-        if self.sight.is_moving() || self.beyond(cx.rect().w).is_some() {
+        if self.sight.is_moving() || self.lanes != self.rows() || self.beyond(cx.rect().w).is_some()
+        {
             return cx.app.now.to_bits();
         }
         let creeps = (cx.app.now * f64::from(self.pace.max(0.05)) * 20.0) as u64;
@@ -487,6 +580,8 @@ impl Widget<Pulse> for PastView {
         self.grain = (FINE / pixel).round().max(1.0) * pixel;
         let seconds = (cx.app.now - self.last).clamp(0.0, 0.1);
         self.last = cx.app.now;
+        let step = seconds as f32 / OPENS;
+        self.lanes += (self.rows() - self.lanes).clamp(-step, step);
         let known = cx.app.known();
         self.sight.glide(seconds, known);
         if let Some(by) = self.beyond(cx.ui.rect().w) {
@@ -547,7 +642,7 @@ impl Widget<Pulse> for PastView {
         let (w, h) = (canvas.width(), canvas.height());
         let units = canvas.units();
         // under it the times, and an empty row
-        let place = self.place(app, units.of(w, h - 2));
+        let mut place = self.place(app, units.of(w, h - 2));
         self.pace = place.pace;
         let record = app.record.read().unwrap_or_else(PoisonError::into_inner);
         // a little more than is seen, for the line that comes in at the left
@@ -557,8 +652,11 @@ impl Widget<Pulse> for PastView {
         let moments = moments(&record, &app.live().0.history, from);
         // the newest comes in at the right, unless that is not where it is now
         let until = if self.sight.is_away() { place.now + every } else { f64::INFINITY };
-        gather(&mut self.points, moments.take_while(|moment| moment.at <= until), every);
+        gather(&mut self.points, up_to(moments, until), every);
         drop(record);
+        self.find_games(((h / 3 - 1).max(1) as usize).min(3));
+        // each game but the first takes a row of the curve's
+        place.height -= (self.lanes - 1.0) * units.row;
 
         self.curve.begin(canvas);
         let words = self.said(app, theme, w, units, place);
@@ -566,6 +664,14 @@ impl Widget<Pulse> for PastView {
             self.curve.leave(words.room(*at, units));
         }
         self.draw(app, canvas, place);
+        // in the empty row between the curve and the times, and those above it
+        let games = std::mem::take(&mut self.games);
+        let row = |at: usize| h as f32 - 1.0 - self.lanes + at as f32;
+        let rows: Vec<f32> =
+            (0..games.len()).map(row).take_while(|row| *row < h as f32 - 1.5).collect();
+        for (game, row) in games.iter().zip(&rows) {
+            self.trail(app, theme, place, (row + 0.7) * units.row, game);
+        }
         let still = Camera { x: 0.0, y: 0.0, zoom: 1.0 };
         let curve = (&self.curve.points, &self.curve.marks);
         canvas.drawing(Rect::new(0, 0, w, h), curve, still, theme.panel_bg);
@@ -583,6 +689,12 @@ impl Widget<Pulse> for PastView {
             let style = TextStyle { fg, bg: theme.panel_bg, bold: on };
             canvas.free_text([0.5, y], zone.name(), style, Anchor::Start);
         }
+        for (game, row) in games.iter().zip(&rows) {
+            let style = TextStyle { fg: theme.dim, bg: theme.panel_bg, bold: false };
+            let name = if games.len() > 1 { &shortened(game, NAMES - 1) } else { "game" };
+            canvas.free_text([0.5, *row], name, style, Anchor::Start);
+        }
+        self.games = games;
         Self::paint_times(app, canvas, Place { height: 0.0, ..place });
         self.paint_peaks(app, canvas, place);
         if let Some((words, at)) = words {
@@ -600,25 +712,42 @@ mod tests {
     use super::*;
 
     fn moment(at: f64, rate: f32) -> Moment {
-        Moment { at, rate, tall: 0.0, uneven: 0.0, causes: Vec::new() }
+        Moment { at, rate, tall: 0.0, uneven: 0.0, causes: Vec::new(), games: Vec::new() }
     }
 
     #[test]
     fn what_can_not_be_told_apart_is_one_point_that_keeps_its_peak() {
         let all: Vec<Moment> = (0..40)
-            .map(|n| moment(1000.0 + n as f64 * 5.0, if n == 13 { 170.0 } else { 60.0 }))
+            .map(|n| Moment {
+                games: match n {
+                    21 => vec![("Quake".into(), 0.2), ("Doom".into(), 0.0)],
+                    20..25 => vec![("Quake".into(), 0.0)],
+                    _ => Vec::new(),
+                },
+                ..moment(1000.0 + n as f64 * 5.0, if n == 13 { 170.0 } else { 60.0 })
+            })
             .collect();
         let mut points = Vec::new();
         gather(&mut points, all.iter(), 50.0);
         assert_eq!(points.len(), 4);
         assert_eq!((points[1].rate, points[1].top.rate), (71.0, 170.0));
         assert_eq!((points[0].rate, points[0].top.rate), (60.0, 60.0));
+        let played = [("Quake".into(), 0.2), ("Doom".into(), 0.0)];
+        assert_eq!(points.iter().map(|p| p.games.len()).collect::<Vec<_>>(), [0, 0, 2, 0]);
+        assert_eq!(points[2].games, played);
         // the same ones belong together wherever the first is
         gather(&mut points, all[3..].iter(), 50.0);
         assert_eq!((points.len(), points[1].rate), (4, 71.0));
         // closer up each is a point of its own
         gather(&mut points, all.iter(), 1.0);
         assert_eq!(points.len(), 40);
+    }
+
+    #[test]
+    fn the_curve_goes_on_to_the_first_moment_after_the_view() {
+        let all: Vec<Moment> = (0..5).map(|n| moment(n as f64 * 5.0, 60.0)).collect();
+        let last = |until: f64| up_to(all.iter(), until).last().map(|moment| moment.at);
+        assert_eq!([last(7.0), last(10.0), last(99.0)], [Some(10.0), Some(15.0), Some(20.0)]);
     }
 
     #[test]

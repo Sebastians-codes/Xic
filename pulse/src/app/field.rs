@@ -321,6 +321,9 @@ impl FieldView {
                     let more = format!("+{} in {}", bytes(more), long(minutes));
                     ("takes more and more memory", more, 0.45)
                 }
+                Kind::Stutters(times) => {
+                    ("stutters again and again", format!("{times} times in 5 min"), 0.6)
+                }
                 Kind::Restless(beats, minutes) => {
                     ("never rests", format!("+{beats:.0} for {}", long(minutes)), 0.3)
                 }
@@ -337,6 +340,11 @@ impl FieldView {
                 words.say(format!("{what}  "), theme.dim, false);
             }
             words.say(how, warmth(theme, hot), true);
+            if let Some(with) = &finding.with {
+                words.say("  while ", theme.dim, false);
+                words.say(format!("{with} "), theme.text, false);
+                words.say("is busy", theme.dim, false);
+            }
             if MARGIN + words.wide() <= canvas.width() {
                 self.told.push((Rect::new(MARGIN, row, words.wide(), 1), name.clone()));
                 lines.push((words, [MARGIN as f32, row as f32]));

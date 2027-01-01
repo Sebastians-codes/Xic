@@ -4,7 +4,8 @@
 use std::collections::{HashMap, VecDeque};
 
 use super::{Frame, GAP, Kept, Record};
-use crate::body::{Pace, TREND, Waiting};
+use crate::body::{LOOK, Pace, TREND, Waiting};
+use crate::game::{self, Play, Spell};
 use crate::heart::{Beat, Drive};
 
 /// Seconds from one beat to the next at most: at rest, and as late as one can be.
@@ -64,7 +65,22 @@ impl Tape {
             cards: near.cards.clone(),
             battery: near.battery,
             loads: Self::loads(from, to, part),
+            games: near.games.clone(),
         })
+    }
+
+    /// The games as they ran in the seconds before a moment, as far as they were played then.
+    pub fn games(&self, at: f64) -> Vec<Play> {
+        let Some(end) = self.0.len().checked_sub(1) else { return Vec::new() };
+        let next = self.0.partition_point(|frame| frame.at < at).min(end);
+        let first = self.0.partition_point(|frame| frame.at < at - game::KEPT).min(next);
+        let play = |name: &str| {
+            let of = |frame: &'_ Frame| frame.games.iter().position(|spell| *spell.name == *name);
+            let spells = self.0[first..=next].iter();
+            let spells = spells.filter_map(|frame| Some((frame.at, &frame.games[of(frame)?])));
+            Spell::play(spells, at)
+        };
+        self.0[next].games.iter().filter_map(|spell| play(&spell.name)).collect()
     }
 
     /// The programs of either of two frames.
@@ -95,14 +111,14 @@ impl Tape {
         loads
     }
 
-    /// A value a second up to a moment, the newest last, as far back as it was recorded.
+    /// A value for each look up to a moment, the newest last, as far back as it was recorded.
     pub fn trend(&self, at: f64, of: impl Fn(&Frame) -> f32) -> VecDeque<f32> {
         let values: Vec<f32> = self.0.iter().map(of).collect();
-        let seconds = (0..TREND).map_while(|back| {
-            let (index, part) = self.place(at - back as f64)?;
+        let looks = (0..TREND).map_while(|back| {
+            let (index, part) = self.place(at - back as f64 * LOOK)?;
             Some(mix(values[index], values.get(index + 1).copied().unwrap_or(values[index]), part))
         });
-        let mut trend: VecDeque<f32> = seconds.collect();
+        let mut trend: VecDeque<f32> = looks.collect();
         trend.make_contiguous().reverse();
         trend
     }

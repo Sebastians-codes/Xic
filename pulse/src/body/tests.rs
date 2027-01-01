@@ -15,7 +15,8 @@ fn sample(second: u64, busy: u64, procs: Vec<Proc>) -> Sample {
     let memory = Memory { total: 1000, available: 400, free: 100, ..Memory::default() };
     let (at, wall) = (Duration::from_secs(second), second as f64);
     let vitals = Vitals::default();
-    Sample { at, wall, all, threads: vec![all], memory, waits: Waits::default(), vitals, procs }
+    let (waits, games) = (Waits::default(), Vec::new());
+    Sample { at, wall, all, threads: vec![all], memory, waits, vitals, games, procs }
 }
 
 fn names(body: &Body) -> Vec<&str> {
@@ -170,4 +171,26 @@ fn a_card_keeps_its_past_while_it_sleeps() {
     assert_eq!((card.maker, card.sign.now), ("NVIDIA", awake(30)));
     assert_eq!(card.sign.trend, [0.5, 0.0, 0.3]);
     assert_eq!(body.signs.heat, Some(52.5));
+}
+
+#[test]
+fn a_stutter_is_noted_where_it_was_and_only_once() {
+    use crate::game::{Frame, Game};
+    let mut body = Body::default();
+    let waits = (1..900).map(|n| if n == 450 { 0.1 } else { 0.01 });
+    let mut at = 0.0;
+    let frames: Vec<(f64, Frame)> = waits
+        .map(|wait| {
+            at += f64::from(wait);
+            (at * 1e6, Frame { at, wait: Some(wait), drawn: 1 })
+        })
+        .collect();
+    for second in 1..8 {
+        let frames = frames.iter().copied().filter(|(_, f)| f.at <= second as f64).collect();
+        let games = vec![Game { name: "Quake".into(), refresh: 60.0, frames }];
+        body.take(Sample { games, ..sample(second, second * 50, Vec::new()) });
+    }
+    let told: Vec<(f64, f32)> = body.history.iter().map(|m| (m.at, m.games[0].1)).collect();
+    let late: Vec<_> = told.iter().filter(|(_, stutter)| *stutter > 0.0).collect();
+    assert_eq!(late, [&(5.0, 0.1)], "{told:?}");
 }

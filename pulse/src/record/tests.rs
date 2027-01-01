@@ -1,4 +1,5 @@
 use super::*;
+use crate::game::Gait;
 use crate::read::tests::Folder;
 use crate::read::vitals::Charge;
 
@@ -33,6 +34,19 @@ fn frame(at: f64, n: u64) -> Frame {
             kept(&format!("own {}", n / 2), 0.05, &[]),
             kept("ö ×", 0.0, &[]),
         ],
+        // not always, and its name is none of those the programs have
+        games: (0..n % 3 % 2)
+            .map(|_| Spell {
+                name: "Ö game".into(),
+                refresh: 164.5,
+                rate: n as f32,
+                low: 41.5,
+                usual: 0.01,
+                gait: Gait::Stutters,
+                stutters: n as u32,
+                waits: vec![0.01, 0.0, 0.25],
+            })
+            .collect(),
     }
 }
 
@@ -190,8 +204,8 @@ fn between_two_frames_it_was_between_both() {
     };
     assert!((own(1006.0) - 0.04).abs() < 1e-3 && own(1010.0) == 0.0, "{}", own(1006.0));
     let trend = tape.trend(1010.0, |frame| frame.share);
-    assert_eq!(trend.len(), 11, "as far back as there is something");
-    assert!((trend[10] - 0.2).abs() < 1e-3 && (trend[5] - 0.6).abs() < 1e-3);
+    assert_eq!(trend.len(), 21, "as far back as there is something");
+    assert!((trend[20] - 0.2).abs() < 1e-3 && (trend[10] - 0.6).abs() < 1e-3);
 }
 
 #[test]
@@ -218,4 +232,21 @@ fn a_moment_has_the_same_beats_whoever_comes_back_to_it() {
     assert_eq!(all.last().unwrap().gap, 3.0);
     let some = record.beats(1011.0, 1023.0);
     assert!(some.len() > 10 && some.iter().all(|beat| all.contains(beat)));
+}
+
+#[test]
+fn a_game_of_the_past_runs_as_it_did_and_only_while_it_was_played() {
+    let record = taped();
+    let tape = record.tape(1000.0, 1045.0);
+    // in every third frame from the second on, each of the five seconds before it
+    let game = |at: f64| tape.games(at).first().map(|play| (play.rate, play.gait, play.away));
+    assert_eq!(game(1004.0), Some((1.0, Gait::Stutters, false)));
+    assert_eq!([game(1006.0), game(1014.0)], [None; 2]);
+    assert_eq!(game(1016.0), Some((4.0, Gait::Stutters, false)));
+    assert_eq!(game(1045.0 + 60.0), None);
+    let late: Vec<f64> = tape.games(1020.0)[0].stutters(0.0).map(|(at, _)| at).collect();
+    assert!(late.len() == 1 && (1019.0..1020.0).contains(&late[0]), "{late:?}");
+    let stuttered = |moment: &&Moment| moment.games.iter().any(|(_, wait)| *wait == 0.25);
+    let marked = record.moments().iter().filter(stuttered).count();
+    assert_eq!(marked, 7);
 }

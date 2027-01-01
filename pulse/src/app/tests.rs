@@ -8,6 +8,7 @@ use qxtui::terminal::{MouseEvent, MouseKind};
 
 use super::*;
 use crate::diagnosis::Kind;
+use crate::game::{Frame as GameFrame, Game};
 use crate::read::tests::Folder;
 use crate::read::vitals::{Battery, Card, Charge, Doing, Flow, Vitals};
 use crate::read::{Held, Memory, Proc, Ticks, Waits};
@@ -23,12 +24,28 @@ struct Desk {
     app: Pulse,
     ended: Ended,
     second: u64,
+    /// The games that are played, and since which one.
+    plays: Vec<(&'static str, u64)>,
 }
 
 fn proc(pid: i32, name: &str, ticks: u64) -> Proc {
     let held = Held { ram: 200 << 20, swapped: 0 };
     let (name, mine) = (name.into(), name != "root's");
     Proc { pid, parent: 1, started: pid as u64 + 7, name, mine, ticks, held, threads: 1 }
+}
+
+const QUAKE: &str = "Quake II: a very long title for so small a window";
+
+/// A game that shows a hundred frames a second, and after three seconds one 90 ms late.
+fn game(name: &str, first: f64, now: f64) -> Game {
+    let frame = |n: u32| {
+        let late = if n < 300 { 0.0 } else { 0.09 };
+        let wait = (n > 0).then_some(if n == 300 { 0.1 } else { 0.01 });
+        let at = first + f64::from(n) * 0.01 + late;
+        (at * 1e6, GameFrame { at, wait, drawn: 1 })
+    };
+    let frames = (0..).map(frame).take_while(|(_, frame)| frame.at <= now).collect();
+    Game { name: name.into(), refresh: 165.0, frames }
 }
 
 impl Desk {
@@ -42,7 +59,7 @@ impl Desk {
             Ok(())
         });
         let app = build(&mut ui, ender);
-        let mut desk = Self { ui, app, ended, second: 0 };
+        let mut desk = Self { ui, app, ended, second: 0, plays: Vec::new() };
         (0..8).for_each(|_| desk.second());
         desk
     }
@@ -72,7 +89,10 @@ impl Desk {
             cards: cards.map(|(maker, doing)| Card { maker, doing }).to_vec(),
             battery: Some(Battery { full: 88, charge: Charge::Draining, left }),
         };
-        let sample = Sample { at, wall, all, threads: vec![all], memory, waits, vitals, procs };
+        let games = self.plays.iter().map(|(name, first)| game(name, WALL + *first as f64, wall));
+        let games = games.collect();
+        let sample =
+            Sample { at, wall, all, threads: vec![all], memory, waits, vitals, games, procs };
         self.app.update(&mut self.ui, Msg::Look(Box::new(sample)));
         (0..10).for_each(|_| self.frame());
     }
@@ -421,7 +441,7 @@ fn the_wheel_looks_closer_at_the_place_under_the_pointer() {
 #[test]
 fn what_is_wrong_is_said_above_the_field_and_leads_to_its_program() {
     let (mut desk, _folder) = with_a_past(104, 60);
-    let grows = Finding { name: "calm".into(), kind: Kind::Grows(3 << 30, 240) };
+    let grows = Finding { name: "calm".into(), kind: Kind::Grows(3 << 30, 240), with: None };
     desk.app.update(&mut desk.ui, Msg::Found(vec![grows]));
     desk.second();
     let field = desk.ui.rect(desk.app.parts.field);
@@ -435,4 +455,85 @@ fn what_is_wrong_is_said_above_the_field_and_leads_to_its_program() {
     // it is said of now, not of then
     desk.typed(",");
     assert!(desk.app.then().is_some() && !desk.text().contains("more and more"));
+}
+
+#[test]
+fn a_game_has_a_band_of_its_own_as_long_as_it_is_played() {
+    for (w, h) in [(104, 62), (210, 63), (80, 54)] {
+        let mut desk = Desk::new(w, h);
+        let before = desk.text();
+        assert!(!before.contains("fps"), "{before}");
+        desk.plays = vec![(QUAKE, desk.second)];
+        (0..3).for_each(|_| desk.second());
+        let text = desk.text();
+        let told = ["fps", "even  ", "1% low 100", "120", "30", "Quake II: a"];
+        assert!(told.iter().all(|told| text.contains(told)), "{w}x{h}:\n{text}");
+        assert!(!text.contains("stutter"), "{text}");
+        (0..3).for_each(|_| desk.second());
+        let text = desk.text();
+        assert!(text.contains("stutters  ") && text.contains("1% low 4"), "{w}x{h}:\n{text}");
+        assert!(text.contains("a stutter of 100 ms"), "{w}x{h}:\n{text}");
+        // it is out of sight: that stays for a while, and then the band goes
+        desk.plays.clear();
+        (0..3).for_each(|_| desk.second());
+        let text = desk.text();
+        assert!(text.contains("last seen 3 s ago"), "{w}x{h}:\n{text}");
+        if w == 104 {
+            (0..60).for_each(|_| desk.second());
+            assert!(!desk.text().contains("fps") && desk.rows().len() == 3);
+            assert_eq!(desk.ui.rect(desk.app.parts.play).h, 0);
+        }
+    }
+}
+
+#[test]
+fn without_room_for_a_band_a_game_is_a_vital_sign() {
+    let mut desk = Desk::new(118, 30);
+    desk.plays = vec![(QUAKE, desk.second)];
+    (0..3).for_each(|_| desk.second());
+    let text = desk.text();
+    let row = text.lines().find(|line| line.contains("game ")).unwrap_or_else(|| panic!("{text}"));
+    assert!(row.contains("100 fps") && row.contains("even"), "{row}");
+    assert!(!text.contains("1% low"), "{text}");
+}
+
+#[test]
+fn each_game_has_its_own_band_as_far_as_there_is_room() {
+    for (h, both) in [(62, true), (56, false)] {
+        let mut desk = Desk::new(104, h);
+        desk.plays = vec![("Quake", desk.second), ("Doom", desk.second + 2)];
+        (0..5).for_each(|_| desk.second());
+        let text = desk.text();
+        let rows: Vec<&str> = text.lines().filter(|line| line.contains("1% low")).collect();
+        assert!(rows[0].contains("Quake") && rows[0].contains("stutters"), "{text}");
+        assert_eq!(rows.get(1).is_some_and(|row| row.contains("Doom")), both, "{text}");
+        // the one that goes on is shown before the one that is out of sight
+        desk.plays.remove(0);
+        (0..2).for_each(|_| desk.second());
+        let text = desk.text();
+        let rows: Vec<&str> = text.lines().filter(|line| line.contains("1% low")).collect();
+        assert_eq!(rows.len(), 1 + usize::from(both), "{text}");
+        let doom = rows.iter().position(|row| row.contains("Doom"));
+        assert_eq!(doom, Some(usize::from(both)), "{text}");
+    }
+}
+
+#[test]
+fn of_two_games_each_is_told_by_its_name() {
+    let mut desk = Desk::new(80, 30);
+    desk.plays = vec![("Cyberpunk 2077", desk.second), ("Hades II", desk.second)];
+    (0..4).for_each(|_| desk.second());
+    let text = desk.text();
+    assert!(text.contains("Cyberpun…") && text.contains("Hades II"), "{text}");
+    // the past has a line for each, and goes back to one
+    let mut desk = Desk::new(104, 62);
+    desk.plays = vec![("Cyberpunk 2077", desk.second), ("Hades II", desk.second)];
+    (0..4).for_each(|_| desk.second());
+    let past = desk.ui.rect(desk.app.parts.past);
+    let starts = |desk: &Desk, name: &str| {
+        let rows = past.y..past.bottom();
+        rows.filter(|&y| desk.ui.screen().row_text(y).trim_start().starts_with(name)).count()
+    };
+    let told = ["resting", "Cyberpu…", "Hades II", "game"].map(|name| starts(&desk, name));
+    assert_eq!(told, [1, 1, 1, 0], "{}", desk.text());
 }

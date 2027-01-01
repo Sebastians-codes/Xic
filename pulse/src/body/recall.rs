@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{Body, Card, Load, Sign, Signs};
+use super::{Body, Card, LOOK, Load, Sign, Signs};
 use crate::record::{Frame, Kept, Tape};
 
 impl Load {
@@ -62,6 +62,8 @@ impl Body {
         } else {
             self.settle()
         }
+        // of a game the look after it is known as well: its line goes on to there
+        self.games = tape.games(at + LOOK);
         (self.share, self.threads) = (frame.share, frame.threads);
         (self.waiting, self.memory) = (frame.waiting, frame.memory);
     }

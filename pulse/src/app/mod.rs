@@ -5,6 +5,7 @@ mod head;
 mod ink;
 mod list;
 mod past;
+mod play;
 mod ridges;
 mod sight;
 mod sketch;
@@ -16,7 +17,7 @@ mod vitals;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use qxtui::Color;
 use qxtui::anim::{AnimId, Easing, Repeat, Transition};
@@ -32,29 +33,34 @@ use qxtui::terminal::{Key, KeyEvent, PosixTerminal};
 use qxtui::widgets::{Container, Modal, ModalEvent, TextEvent, TextField};
 
 use crate::accent::{self, Accent};
-use crate::body::{Body, KERNEL, Load};
+use crate::body::{Body, KERNEL, LOOK, Load};
 use crate::clock::Zone;
 use crate::diagnosis::{Finding, Watch};
 use crate::end::{How, end};
 use crate::heart::Heart;
 use crate::read::{Glance, Reader, Sample};
 use crate::record::{self, Reading, Recorder, Shared};
+use crate::xic;
 
 use field::{FieldEvent, FieldView};
 use head::{HeadView, MARGIN, MemoryView};
 use ink::when;
 use list::{ListEvent, ListView, Row};
 use past::PastView;
+use play::PlayView;
 use sight::Known;
 use then::{Rather, Then};
 
 /// The key of the one animation every living view has.
 const BEAT: u32 = 1;
 /// Between two looks at the machine.
-const EVERY: Duration = Duration::from_secs(1);
-/// How many times in between it only looks how much the CPU does: at one point a second the line
-/// of the past has corners.
-const GLANCES: u32 = 4;
+const EVERY: Duration = Duration::from_millis((LOOK * 1e3) as u64);
+/// How many times as often it looks how much the CPU does: the line of the past has corners
+/// with fewer points.
+const GLANCES: u32 = 2;
+/// Seconds that are shown behind what was read last: a look and what may make one late. So what
+/// moves along with time never has to wait for the next one.
+const BEHIND: f64 = LOOK + 0.15;
 /// Columns from which the list stands beside the field; else it is below it.
 const BESIDE: i32 = 118;
 const LIST: i32 = 60;
@@ -63,6 +69,9 @@ const LIST: i32 = 60;
 const FOR_PAST: i32 = 30;
 const FOR_PAST_BELOW: i32 = 46;
 const FOR_FIELD: i32 = 26;
+/// And for the game, if one is played. Without it the game is one of the vital signs.
+const FOR_GAME: i32 = 38;
+const FOR_GAME_BELOW: i32 = 54;
 
 /// A frame after the other, for as long as somebody sees them.
 fn endless() -> Transition {
@@ -110,10 +119,16 @@ pub struct Pulse {
     small: bool,
     /// The graph shows another time than now.
     away: bool,
+    /// Rows there are for a game, for how many of them, and how many of those bands are open.
+    for_game: i32,
+    bands: usize,
+    opened: f32,
     /// The clock of the screen, in seconds.
     pub now: f64,
     /// When the machine was last looked at, by that clock and by the one on the wall.
     looked: (f64, f64),
+    /// How far the one on the wall is ahead.
+    ahead: f64,
     /// The program that is chosen, in the list or on the field.
     chosen: Option<Arc<str>>,
     /// The change of the accent that is under way.
@@ -133,6 +148,7 @@ struct Parts {
     field: Id<FieldView>,
     past: Id<PastView>,
     head: Id<HeadView>,
+    play: Id<PlayView>,
     memory: Id<MemoryView>,
     list: Id<ListView>,
     filter: Id<TextField>,
@@ -141,13 +157,24 @@ struct Parts {
 impl Pulse {
     /// How much of the time to the next look has passed.
     fn since_live(&self) -> f32 {
-        ((self.now - self.looked.0) as f32 / EVERY.as_secs_f32()).clamp(0.0, 1.0)
+        // it goes on evenly when a look comes a little late or early: below 0 that one is not
+        // shown yet
+        let since = (self.seen() - self.looked.1) / LOOK + 1.0;
+        since.clamp(-1.0, 1.5) as f32
     }
 
-    /// The samples' clock as it goes on between two of them, one look behind: so the past moves
-    /// evenly, and its newest point comes in from the edge.
+    /// The time on the wall that is shown where things move along with it, a little before now.
     fn seen(&self) -> f64 {
-        self.looked.1 - EVERY.as_secs_f64() * f64::from(1.0 - self.since_live())
+        self.now + self.ahead - BEHIND
+    }
+
+    /// Hears what the clock on the wall said at a look. A look comes late by some milliseconds,
+    /// each time by others: time goes on evenly and only follows them.
+    fn set_clock(&mut self, now: f64, wall: f64) {
+        let off = wall - now - self.ahead;
+        // the first one, and one after the machine slept or the clock was set
+        self.ahead += if off.abs() > 0.3 { off } else { off * 0.05 };
+        self.looked = (now, wall);
     }
 
     /// A number that changes as often as something that moves by `pace` units a second is
@@ -244,7 +271,7 @@ impl App for Pulse {
     fn update(&mut self, ui: &mut Ui<Self>, msg: Msg) {
         match msg {
             Msg::Look(sample) => {
-                self.looked = (ui.clock_mut().now().as_secs_f64(), sample.wall);
+                self.set_clock(ui.clock_mut().now().as_secs_f64(), sample.wall);
                 self.live_body().take(*sample);
             }
             Msg::Found(findings) => self.findings = findings,
@@ -424,6 +451,9 @@ impl Widget<Pulse> for Page {
         let (w, h) = (cx.ui.rect().w, cx.ui.rect().h);
         let beside = w >= BESIDE;
         cx.app.small = !beside && h < FOR_FIELD;
+        let least = if beside { FOR_GAME } else { FOR_GAME_BELOW };
+        cx.app.for_game = if h < least { 0 } else { (h / 8).clamp(6, 8) };
+        cx.app.bands = if h < least { 0 } else { 1 + ((h - least) / 8) as usize };
         let parts = &cx.app.parts;
         cx.ui.set_collapsed(parts.field, cx.app.small);
         cx.ui.set_collapsed(parts.memory, h < FOR_FIELD);
@@ -463,6 +493,8 @@ pub fn build(ui: &mut Ui<Pulse>, ender: Ender) -> Pulse {
 
     let page = ui.root(Page.styled(|style| style.direction = Direction::Column));
     let head = ui.add(page, HeadView::default().height(8));
+    let play = ui.add(page, PlayView::default().height(0));
+    ui.set_collapsed(play, true);
     let upper = ui.add(page, Container::row().grow(1.0));
     let field = ui.add(upper, FieldView::default().grow(1.0));
     ui.on(field, |event| Some(Msg::Field(event)));
@@ -489,15 +521,19 @@ pub fn build(ui: &mut Ui<Pulse>, ender: Ender) -> Pulse {
         then: None,
         small: false,
         away: false,
+        for_game: 0,
+        bands: 0,
+        opened: 0.0,
         now: 0.0,
         looked: (0.0, 0.0),
+        ahead: 0.0,
         chosen: None,
         fading: None,
         ender,
         record: Shared::default(),
         zone: Zone::default(),
         findings: Vec::new(),
-        parts: Parts { upper, side, field, past, head, memory, list, filter },
+        parts: Parts { upper, side, field, past, head, play, memory, list, filter },
     }
 }
 
@@ -521,7 +557,7 @@ impl Keeper {
     /// what is wrong each time a minute of it is over.
     fn take(&mut self, sample: &Sample) -> Option<Vec<Finding>> {
         let mut over = false;
-        if self.looks.is_multiple_of(5) {
+        if self.looks.is_multiple_of(10) {
             if self.recorder.is_none() {
                 self.recorder = Recorder::open(&self.folder).ok().flatten();
             }
@@ -548,7 +584,7 @@ pub fn run(accent: Option<Color>) -> io::Result<()> {
     let sender = ui.sender();
     if let Some(accent) = accent {
         sender.post(Msg::Shade(accent));
-    } else if let Some(socket) = accent::socket(|name| std::env::var(name).ok()) {
+    } else if let Some(socket) = xic::socket(|name| std::env::var(name).ok()) {
         let sender = ui.sender();
         std::thread::Builder::new().name("pulse-accent".into()).spawn(move || {
             accent::follow(&socket, |accent| {
@@ -560,22 +596,26 @@ pub fn run(accent: Option<Color>) -> io::Result<()> {
     let folder = record::folder(|name| std::env::var(name).ok());
     let record = app.record.clone();
     std::thread::Builder::new().name("pulse-read".into()).spawn(move || {
-        let mut reader = Reader::here(EVERY);
+        let mut reader = Reader::here(Duration::from_secs(1));
         sender.post(Msg::Look(Box::new(reader.read())));
         // two looks make the first figures: they are there at once
         std::thread::sleep(EVERY / 4);
         let mut keeper = folder.map(|folder| Keeper::new(folder, record));
+        let mut next = Instant::now();
         loop {
             let sample = reader.read();
             sender.post(Msg::Look(Box::new(sample.clone())));
             if let Some(findings) = keeper.as_mut().and_then(|keeper| keeper.take(&sample)) {
                 sender.post(Msg::Found(findings));
             }
-            for _ in 1..GLANCES {
-                std::thread::sleep(EVERY / GLANCES);
-                sender.post(Msg::Glance(reader.glance()));
+            for glance in 0..GLANCES {
+                if glance > 0 {
+                    sender.post(Msg::Glance(reader.glance()));
+                }
+                // as often as it says, however long a look takes; after a sleep not all at once
+                next = (next + EVERY / GLANCES).max(Instant::now());
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
             }
-            std::thread::sleep(EVERY / GLANCES);
         }
     })?;
     ui.run(&mut app);

@@ -8,6 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::game::Play;
 use crate::heart::Drive;
 use crate::read::vitals::{Battery, Doing, Flow};
 use crate::read::{Glance, Held, Memory, Proc, Sample, Ticks};
@@ -15,9 +16,14 @@ use crate::read::{Glance, Held, Memory, Proc, Sample, Ticks};
 /// Beats a minute with nothing to do, and with every thread busy.
 pub const REST: f32 = 50.0;
 pub const MOST: f32 = 180.0;
-/// Seconds of the past that are kept, and of a program's own.
+/// Seconds of the past that are kept.
 pub const HISTORY: usize = 600;
-pub const TREND: usize = 60;
+/// Seconds from one look at the machine to the next, for somebody who watches, and so from one
+/// value of a trend to the next.
+pub const LOOK: f64 = 0.5;
+const A_SECOND: usize = (1.0 / LOOK) as usize;
+/// How many values a trend has: a minute of them.
+pub const TREND: usize = 60 * A_SECOND;
 /// Seconds it takes the rate to follow most of the way.
 const FOLLOW: f32 = 1.3;
 /// A program that adds this many beats within a second has jumped.
@@ -100,7 +106,7 @@ pub struct Load {
     pub busy: Vec<f32>,
     /// The busiest first. What was in the past has none that one could name.
     pub parts: Vec<Part>,
-    /// The beats it added, a value a second, the newest last.
+    /// The beats it added, a value each look, the newest last.
     pub trend: VecDeque<f32>,
     /// It adds much more than a second ago.
     pub jumped: bool,
@@ -147,6 +153,17 @@ pub struct Moment {
     pub uneven: f32,
     /// What raised it most, the most first.
     pub causes: Vec<Cause>,
+    /// The games that were played, each with its longest stutter then, in seconds, 0 if it had
+    /// none.
+    pub games: Vec<(Arc<str>, f32)>,
+}
+
+/// Notes how long a game stuttered among those that were played, if it is the longest so far.
+pub fn worst(games: &mut Vec<(Arc<str>, f32)>, name: &Arc<str>, wait: f32) {
+    match games.iter_mut().find(|(known, _)| known == name) {
+        Some((_, longest)) => *longest = longest.max(wait),
+        None => games.push((name.clone(), wait)),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -183,7 +200,7 @@ impl Waiting {
     }
 }
 
-/// One vital sign: what it is now, and what it was in each of the last seconds.
+/// One vital sign: what it is now, and what it was at each of the last looks.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sign<T> {
     pub now: T,
@@ -278,6 +295,8 @@ pub struct Body {
     pub waiting: Waiting,
     pub memory: Memory,
     pub signs: Signs,
+    /// The games that are played.
+    pub games: Vec<Play>,
     /// In the order they are shown.
     pub loads: Vec<Load>,
     pub history: VecDeque<Moment>,
@@ -337,6 +356,8 @@ impl Body {
     /// Takes in what was read now.
     pub fn take(&mut self, sample: Sample) {
         self.memory = sample.memory;
+        let games = std::mem::take(&mut self.games);
+        self.games = Play::follow_all(games, sample.games.clone(), sample.wall);
         let Some(last) = self.last.take() else {
             self.threads = vec![0.0; sample.threads.len()];
             self.group(&sample.procs, 1.0, |_| 0.0, 0.0);
@@ -385,6 +406,7 @@ impl Body {
         self.group(&sample.procs, ease, spent, self.share);
         self.settle();
         self.glance(Glance { at: sample.at, wall: sample.wall, all: sample.all });
+        self.mark(last.wall);
         self.last = Some(sample);
     }
 
@@ -438,7 +460,8 @@ impl Body {
             let busy = load.parts.iter().map(|part| part.share).filter(|share| *share > 0.0002);
             load.busy = busy.take(BUSY).collect();
             let beats = load.beats();
-            load.jumped = load.trend.back().is_some_and(|was| beats - was >= JUMP);
+            let before = load.trend.iter().nth_back(A_SECOND - 1).or(load.trend.front());
+            load.jumped = before.is_some_and(|was| beats - was >= JUMP);
             load.trend.push_back(beats);
             if load.trend.len() > TREND {
                 load.trend.pop_front();
@@ -473,7 +496,7 @@ impl Body {
         }
     }
 
-    /// Goes on with the history, which wants more points than one look a second gives it.
+    /// Goes on with the history, which wants more points than the looks give it.
     pub fn glance(&mut self, now: Glance) {
         let Some((at, all)) = self.glanced else { return };
         let seconds = now.at.saturating_sub(at).as_secs_f32();
@@ -489,13 +512,28 @@ impl Body {
         // where somebody set the clock back it begins again
         let kept = now.wall - HISTORY as f64..now.wall;
         self.history.retain(|moment| moment.at > kept.start && moment.at < kept.end);
+        let played = self.games.iter().filter(|play| !play.away);
         self.history.push_back(Moment {
             at: now.wall,
             rate: rate(self.line),
             tall,
             uneven,
             causes,
+            games: played.map(|play| (play.name.clone(), 0.0)).collect(),
         });
+    }
+
+    /// Notes the stutters since a time in the history: one hears of them a little later.
+    fn mark(&mut self, since: f64) {
+        for play in &self.games {
+            for (at, wait) in play.stutters(since) {
+                let then = self.history.partition_point(|moment| moment.at < at);
+                let then = then.min(self.history.len().saturating_sub(1));
+                if let Some(moment) = self.history.get_mut(then) {
+                    worst(&mut moment.games, &play.name, wait);
+                }
+            }
+        }
     }
 }
 

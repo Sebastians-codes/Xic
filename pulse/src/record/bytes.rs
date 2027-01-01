@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use super::{Frame, Kept, Names};
 use crate::body::{Pace, Waiting};
+use crate::game::{Gait, Spell};
 use crate::read::vitals::{Battery, Charge, Doing};
 use crate::read::{Held, Memory};
 
@@ -31,6 +32,26 @@ impl Out {
     /// Nothing is 0, and what is there one more than it is.
     fn maybe(&mut self, n: Option<u64>) {
         self.number(n.map_or(0, |n| n + 1));
+    }
+
+    /// Seconds, in hundredths of a millisecond.
+    fn wait(&mut self, seconds: f32) {
+        self.number((seconds.max(0.0) * 1e5).round() as u64);
+    }
+
+    /// The number of a name, or 0 and the name itself where the file does not have it yet.
+    fn name(&mut self, name: &Arc<str>, names: &mut Names) {
+        let id = names.ids.get(name).map(|id| *id as u64);
+        self.maybe(id);
+        if id.is_none() {
+            self.text(name);
+            names.add(name.clone());
+        }
+    }
+
+    fn text(&mut self, text: &str) {
+        self.number(text.len() as u64);
+        self.0.extend_from_slice(text.as_bytes());
     }
 }
 
@@ -64,11 +85,26 @@ impl In<'_> {
         (count <= self.0.len()).then_some(count)
     }
 
-    fn text(&mut self) -> Option<&str> {
+    fn wait(&mut self) -> Option<f32> {
+        Some(self.number()? as f32 / 1e5)
+    }
+
+    /// `known` answers for the name of a number, and hears of those that are new.
+    fn name(
+        &mut self,
+        known: &mut impl FnMut(usize, Option<Arc<str>>) -> Option<Arc<str>>,
+    ) -> Option<Arc<str>> {
+        if let Some(id) = self.maybe()? {
+            return known(id as usize, None);
+        }
+        known(0, Some(self.text()?))
+    }
+
+    fn text(&mut self) -> Option<Arc<str>> {
         let long = self.count()?;
         let (text, rest) = self.0.split_at(long);
         self.0 = rest;
-        std::str::from_utf8(text).ok()
+        Some(std::str::from_utf8(text).ok()?.into())
     }
 }
 
@@ -105,21 +141,26 @@ pub fn write(frame: &Frame, names: &mut Names) -> Vec<u8> {
     }
     out.number(frame.loads.len() as u64);
     for load in &frame.loads {
-        match names.ids.get(&load.name) {
-            Some(id) => out.number(*id as u64 + 1),
-            None => {
-                out.number(0);
-                out.number(load.name.len() as u64);
-                out.0.extend_from_slice(load.name.as_bytes());
-                names.add(load.name.clone());
-            }
-        }
+        out.name(&load.name, names);
         out.share(load.share);
         out.number(load.held.ram >> 10);
         out.number(load.held.swapped >> 10);
         out.number(u64::from(load.count));
         out.number(load.parts.len() as u64);
         load.parts.iter().for_each(|share| out.share(*share));
+    }
+    out.number(frame.games.len() as u64);
+    for game in &frame.games {
+        // not as the names of programs are: one who knows nothing of games counts those
+        out.text(&game.name);
+        for rate in [game.refresh, game.rate, game.low] {
+            out.number((rate * 10.0).round() as u64);
+        }
+        out.wait(game.usual);
+        out.number(game.gait as u64);
+        out.number(u64::from(game.stutters));
+        out.number(game.waits.len() as u64);
+        game.waits.iter().for_each(|wait| out.wait(*wait));
     }
     let mut whole = (out.0.len() as u32).to_le_bytes().to_vec();
     whole.append(&mut out.0);
@@ -208,14 +249,7 @@ fn read(
     }
     let mut loads = Vec::new();
     for _ in 0..from.count()? {
-        let known = from.number()?.checked_sub(1);
-        let name = match known {
-            Some(id) => name(id as usize, None)?,
-            None => {
-                let new: Arc<str> = from.text()?.into();
-                name(0, Some(new))?
-            }
-        };
+        let name = from.name(&mut name)?;
         let share = from.share()?;
         let held = Held { ram: from.number()? << 10, swapped: from.number()? << 10 };
         let count = from.number()? as u32;
@@ -225,7 +259,33 @@ fn read(
         }
         loads.push(Kept { name, share, held, count, parts });
     }
-    Some(Frame { at, share, threads, waiting, memory, network, disk, heat, cards, battery, loads })
+    // the last part, and only where a game was played: frames from before pulse knew any end here
+    let many = if from.0.is_empty() { 0 } else { from.count()? };
+    let mut games = Vec::with_capacity(many);
+    for _ in 0..many {
+        let name = from.text()?;
+        let mut rate = || Some(from.number()? as f32 / 10.0);
+        let (refresh, rate, low) = (rate()?, rate()?, rate()?);
+        let usual = from.wait()?;
+        let gait = *Gait::ALL.get(from.number()? as usize)?;
+        let stutters = from.number()? as u32;
+        let waits = (0..from.count()?).map(|_| from.wait()).collect::<Option<_>>()?;
+        games.push(Spell { name, refresh, rate, low, usual, gait, stutters, waits });
+    }
+    Some(Frame {
+        at,
+        share,
+        threads,
+        waiting,
+        memory,
+        network,
+        disk,
+        heat,
+        cards,
+        battery,
+        loads,
+        games,
+    })
 }
 
 impl Names {

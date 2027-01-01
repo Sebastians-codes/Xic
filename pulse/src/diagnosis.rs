@@ -28,6 +28,13 @@ const KNOWN: usize = 120;
 /// Degrees that are a fever, and after how many minutes.
 const FEVER: f32 = 90.0;
 const HOT: usize = 5;
+/// Seconds of a game that are looked back, and the stutters in them that are told.
+const PLAYED: f64 = 300.0;
+const STUTTERS: u32 = 8;
+/// A program goes with the stutters if it has so many beats in the frames that have some, and so
+/// many times what it has in the others: the game itself is as busy in all of them.
+const WITH: f32 = 5.0;
+const ELSE: f32 = 3.0;
 /// The part of the memory that is left when it is nearly full.
 const SCARCE: f32 = 0.06;
 /// Findings that are told at once.
@@ -45,6 +52,8 @@ pub enum Kind {
     Loud(f32, f32),
     /// So many bytes more in so many minutes.
     Grows(u64, usize),
+    /// A game did so many times in the last minutes.
+    Stutters(u32),
     /// So many beats all the time, for so many minutes.
     Restless(f32, usize),
 }
@@ -53,6 +62,22 @@ pub enum Kind {
 pub struct Finding {
     pub name: Arc<str>,
     pub kind: Kind,
+    /// Another program it goes with.
+    pub with: Option<Arc<str>>,
+}
+
+impl Finding {
+    fn of(name: Arc<str>, kind: Kind) -> Self {
+        Self { name, kind, with: None }
+    }
+}
+
+/// Some seconds of a game: how often it stuttered, and what the programs did.
+#[derive(Debug)]
+struct Played {
+    at: f64,
+    stutters: u32,
+    beats: HashMap<Arc<str>, f32>,
 }
 
 /// A program over one minute.
@@ -88,11 +113,14 @@ pub struct Watch {
     fever: Vec<f32>,
     /// The bytes that were left of the memory in the last, and which part of it.
     left: (u64, f32),
+    /// The games that are played, and the last minutes of each.
+    games: Vec<(Arc<str>, VecDeque<Played>)>,
 }
 
 impl Watch {
     /// Takes in the next frame. Answers whether a minute is over, and there may be findings.
     pub fn take(&mut self, frame: &Frame) -> bool {
+        self.play(frame);
         let minute = (frame.at / 60.0) as u64;
         let over = self.open.frames > 0 && self.open.minute != minute;
         if over {
@@ -115,6 +143,20 @@ impl Watch {
             minute.stuck &= thread < 0.5 && (0.93..1.07).contains(&busiest);
         }
         over
+    }
+
+    fn play(&mut self, frame: &Frame) {
+        let mut known = std::mem::take(&mut self.games);
+        for game in &frame.games {
+            let found = known.iter().position(|(name, _)| *name == game.name);
+            let (name, mut played) = found
+                .map_or_else(|| (game.name.clone(), VecDeque::new()), |found| known.remove(found));
+            played.retain(|of| of.at > frame.at - PLAYED);
+            let loads = frame.loads.iter().filter(|load| &*load.name != UNKNOWN);
+            let beats = loads.map(|load| (load.name.clone(), beats(load.share))).collect();
+            played.push_back(Played { at: frame.at, stutters: game.stutters, beats });
+            self.games.push((name, played));
+        }
     }
 
     fn close(&mut self) {
@@ -156,14 +198,15 @@ impl Watch {
             && self.left.1 < SCARCE
             && let Some(name) = most(|minute| minute.held)
         {
-            all.push(Finding { name, kind: Kind::Full(self.left.0) });
+            all.push(Finding::of(name, Kind::Full(self.left.0)));
         }
         if self.fever.len() >= HOT
             && let Some(name) = most(|minute| minute.beats)
         {
             let heat = self.fever.iter().sum::<f32>() / self.fever.len() as f32;
-            all.push(Finding { name, kind: Kind::Fever(heat, self.fever.len()) });
+            all.push(Finding::of(name, Kind::Fever(heat, self.fever.len())));
         }
+        all.extend(self.games.iter().filter_map(|(name, played)| stutters(name, played)));
         let mut found: Vec<(Kind, &Arc<str>)> = Vec::new();
         for (name, minutes) in &self.programs {
             if now(minutes).is_none() {
@@ -183,7 +226,7 @@ impl Watch {
         let mut told: HashSet<Arc<str>> = all.iter().map(|finding| finding.name.clone()).collect();
         for (kind, name) in found {
             if told.insert(name.clone()) {
-                all.push(Finding { name: name.clone(), kind });
+                all.push(Finding::of(name.clone(), kind));
             }
         }
         all.truncate(MOST);
@@ -199,8 +242,29 @@ fn rank(kind: Kind) -> (u8, f32) {
         Kind::Stuck(minutes) => (2, minutes as f32),
         Kind::Loud(beats, _) => (3, beats),
         Kind::Grows(bytes, _) => (4, bytes as f32),
-        Kind::Restless(beats, _) => (5, beats),
+        Kind::Stutters(times) => (5, times as f32),
+        Kind::Restless(beats, _) => (6, beats),
     }
+}
+
+/// A game that stutters again and again, and the program that is busy whenever it does.
+fn stutters(name: &Arc<str>, played: &VecDeque<Played>) -> Option<Finding> {
+    let times: u32 = played.iter().map(|of| of.stutters).sum();
+    if times < STUTTERS {
+        return None;
+    }
+    let (late, good): (Vec<_>, Vec<_>) = played.iter().partition(|of| of.stutters > 0);
+    let mean = |of: &[&Played], name: &Arc<str>| {
+        let sum: f32 = of.iter().filter_map(|of| of.beats.get(name)).sum();
+        sum / of.len().max(1) as f32
+    };
+    let names = late.iter().flat_map(|of| of.beats.keys()).collect::<HashSet<_>>().into_iter();
+    let busy = names.map(|name| (name, mean(&late, name), mean(&good, name)));
+    let busy = busy.filter(|(_, then, other)| *then >= WITH && *then >= other * ELSE);
+    // with nothing to compare there is nobody to blame
+    let busy = busy.filter(|_| late.len() > 2 && good.len() > 2);
+    let with = busy.max_by(|a, b| a.1.total_cmp(&b.1)).map(|(name, ..)| name.clone());
+    Some(Finding { name: name.clone(), kind: Kind::Stutters(times), with })
 }
 
 fn stuck(minutes: &[Minute]) -> Option<Kind> {
@@ -250,6 +314,7 @@ fn restless(minutes: &[Minute]) -> Option<Kind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::{Gait, Spell};
     use crate::read::{Held, Memory};
     use crate::record::Kept;
 
@@ -278,6 +343,55 @@ mod tests {
             }
         }
         watch
+    }
+
+    #[test]
+    fn a_game_that_stutters_is_told_with_who_is_busy_when_it_does() {
+        let after = |frames: u32, each: &dyn Fn(u32) -> (u32, Vec<(&'static str, f32)>)| {
+            let mut watch = Watch::default();
+            for frame in 0..frames {
+                let (stutters, programs) = each(frame);
+                let kept = |(name, beats): (&str, f32)| Kept {
+                    name: name.into(),
+                    share: beats / 130.0,
+                    held: Held::default(),
+                    count: 1,
+                    parts: Vec::new(),
+                };
+                let game = Spell {
+                    name: "Quake".into(),
+                    refresh: 165.0,
+                    rate: 120.0,
+                    low: 60.0,
+                    usual: 0.008,
+                    gait: Gait::Even,
+                    stutters,
+                    waits: Vec::new(),
+                };
+                watch.take(&Frame {
+                    at: f64::from(frame * 5),
+                    threads: vec![0.0; 16],
+                    loads: programs.into_iter().map(kept).collect(),
+                    games: vec![game],
+                    ..Frame::default()
+                });
+            }
+            watch.findings()
+        };
+        // a build now and then, in which it stutters; the game and the music go on all the time
+        let found = after(40, &|frame| {
+            let build = frame % 10 < 3;
+            let busy =
+                vec![("quake", 40.0), ("music", 6.0), ("rustc", if build { 50.0 } else { 2.0 })];
+            (u32::from(build), busy)
+        });
+        let with = Some("rustc".into());
+        assert_eq!(found, [Finding { name: "Quake".into(), kind: Kind::Stutters(12), with }]);
+        // all the time: nobody is to blame
+        let found = after(40, &|_| (1, vec![("quake", 40.0), ("rustc", 50.0)]));
+        assert_eq!(found, [Finding::of("Quake".into(), Kind::Stutters(40))]);
+        let now_and_then = after(40, &|frame| (u32::from(frame % 10 == 0), vec![("quake", 40.0)]));
+        assert_eq!(now_and_then, []);
     }
 
     fn told(watch: &Watch) -> Vec<(String, Kind)> {

@@ -2,17 +2,13 @@
 //! on its control socket; there it is the colour of the ring around the window in use, which
 //! xiq sets to its accent.
 
-use std::io::{self, Read, Write};
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use qxtui::Color;
 
-/// Longer than xic takes to answer.
-const PATIENCE: Duration = Duration::from_secs(2);
-/// Bytes of an answer that are read: its settings are a few thousand.
-const MOST: u64 = 1 << 16;
+use crate::xic;
+
 /// Between two looks at the desktop's: it changes with the wallpaper, and is to change here
 /// while it does there.
 const EVERY: Duration = Duration::from_millis(400);
@@ -35,28 +31,9 @@ pub fn parse(text: &str) -> Option<Color> {
     Some(Color::rgb(r, g, b))
 }
 
-/// The socket of the xic we run in, as `variable` answers for the environment.
-pub fn socket(variable: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    let set = |name| variable(name).filter(|value| !value.is_empty());
-    if let Some(socket) = set("XIC_SOCKET") {
-        return Some(socket.into());
-    }
-    let (folder, display) = (set("XDG_RUNTIME_DIR")?, set("WAYLAND_DISPLAY")?);
-    Some(Path::new(&folder).join(format!("xic-{display}.sock")))
-}
-
 /// The accent of the xic that listens at `socket`; `None` if it can't be had.
 pub fn of_xic(socket: &Path) -> Option<Accent> {
-    let ask = || -> io::Result<String> {
-        let mut stream = UnixStream::connect(socket)?;
-        stream.set_read_timeout(Some(PATIENCE))?;
-        stream.set_write_timeout(Some(PATIENCE))?;
-        stream.write_all(b"set\n")?;
-        let mut answer = String::new();
-        stream.take(MOST).read_to_string(&mut answer)?;
-        Ok(answer)
-    };
-    let answer = ask().ok()?;
+    let answer = xic::ask(socket, "set").ok()??;
     // each setting has a line: its name, what it is, and what it may be
     let setting = |name: &str| {
         let mut lines = answer.lines().map(str::split_whitespace);
@@ -86,8 +63,9 @@ pub fn follow(socket: &Path, mut tell: impl FnMut(Accent) -> bool) {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader};
+    use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
+    use std::path::PathBuf;
 
     use super::*;
 
@@ -120,26 +98,16 @@ mod tests {
     }
 
     #[test]
-    fn the_socket_is_the_one_named_else_that_of_the_display() {
-        let of = |set: &'static [(&str, &str)]| {
-            socket(|name| set.iter().find(|(key, _)| *key == name).map(|(_, v)| (*v).to_owned()))
-        };
-        let display = [("XDG_RUNTIME_DIR", "/run/me"), ("WAYLAND_DISPLAY", "wayland-1")];
-        assert_eq!(of(&[("XIC_SOCKET", "/a/b.sock")]), Some("/a/b.sock".into()));
-        let found = socket(|name| {
-            display.iter().find(|(key, _)| *key == name).map(|(_, v)| (*v).to_owned())
-        });
-        assert_eq!(found, Some("/run/me/xic-wayland-1.sock".into()));
-        assert_eq!(of(&[("XIC_SOCKET", ""), ("XDG_RUNTIME_DIR", "/run/me")]), None);
-    }
-
-    #[test]
     fn it_is_the_colour_of_the_ring_and_no_other_line() {
         let settings = "ok 99\nfocus-ring-width 3    (pixels)\nring 010203\ncolour-fade-ms 250    \
                         (milliseconds)\nfocus-ring a9b6de    (a colour as RRGGBB)\n\
                         focus-ring-end 112233\n";
-        let answers: &[&str] =
-            Box::leak(Box::new([settings, "focus-ring 000000\n", "no set is not known\n", ""]));
+        let answers: &[&str] = Box::leak(Box::new([
+            settings,
+            "ok 18\nfocus-ring 000000\n",
+            "no set is not known\n",
+            "",
+        ]));
         let path = desktop("ring", answers);
         let (color, fade) = (Color::rgb(0xa9, 0xb6, 0xde), Duration::from_millis(250));
         assert_eq!(of_xic(&path), Some(Accent { color, fade }));
@@ -150,7 +118,7 @@ mod tests {
 
     #[test]
     fn the_first_is_there_at_once_and_only_changes_are_told() {
-        let (one, two) = ("focus-ring 000001\n", "focus-ring 000002\n");
+        let (one, two) = ("ok 18\nfocus-ring 000001\n", "ok 18\nfocus-ring 000002\n");
         let path = desktop("changes", Box::leak(Box::new([one, one, two])));
         let mut told = Vec::new();
         follow(&path, |accent| {
