@@ -1,6 +1,8 @@
 //! Every test works only in a folder of its own under the build folder, and no job is ever given
 //! a path outside it: a guard that failed must not be able to cost anything.
 
+mod tmp;
+
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -18,7 +20,7 @@ struct Place {
 }
 
 fn place(name: &str) -> Place {
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let root = tmp::folder().join(name);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("data")).unwrap();
     let dirs = Dirs { data: root.join("data"), mounts: Vec::new() };

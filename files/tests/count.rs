@@ -1,5 +1,7 @@
 //! Counting real folders, made for each test in the build folder, with `du` as the yardstick.
 
+mod tmp;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -12,7 +14,7 @@ use std::time::{Duration, Instant};
 use files::read::{Count, Counted, FolderState, Progress, Size};
 
 fn place(name: &str) -> PathBuf {
-    let place = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("count-{name}"));
+    let place = tmp::folder().join(format!("count-{name}"));
     let _ = fs::remove_dir_all(&place);
     fs::create_dir_all(&place).unwrap();
     place
@@ -214,7 +216,7 @@ fn what_went_and_what_came_is_counted_without_reading_the_rest_again() {
 
 #[test]
 fn what_cannot_be_read_is_said() {
-    let old = Path::new(env!("CARGO_TARGET_TMPDIR")).join("count-closed/closed");
+    let old = tmp::folder().join("count-closed/closed");
     let _ = fs::set_permissions(old, fs::Permissions::from_mode(0o700));
     let place = place("closed");
     let closed = place.join("closed");
@@ -498,7 +500,7 @@ fn after_any_changes_it_says_what_a_new_count_says() {
 #[test]
 #[ignore = "a measurement, not a check"]
 fn how_long_300_000_files_take() {
-    let place = Path::new(env!("CARGO_TARGET_TMPDIR")).join("search-300000");
+    let place = tmp::folder().join("search-300000");
     for _ in 0..3 {
         let began = Instant::now();
         let said = du(&place);

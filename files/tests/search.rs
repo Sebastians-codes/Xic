@@ -1,5 +1,7 @@
 //! Searching below real folders, made for each test in the build folder.
 
+mod tmp;
+
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -9,7 +11,7 @@ use std::time::{Duration, Instant};
 use files::read::{Found, Hit, Kind, Query, Search, Within};
 
 fn place(name: &str) -> PathBuf {
-    let place = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("search-{name}"));
+    let place = tmp::folder().join(format!("search-{name}"));
     let _ = fs::remove_dir_all(&place);
     fs::create_dir_all(&place).unwrap();
     place
@@ -360,7 +362,7 @@ fn a_closed_search_says_no_more() {
 #[test]
 #[ignore = "a measurement, not a check"]
 fn how_long_300_000_files_take() {
-    let place = Path::new(env!("CARGO_TARGET_TMPDIR")).join("search-300000");
+    let place = tmp::folder().join("search-300000");
     if !place.exists() {
         let words = ["main", "report", "photo", "index", "notes", "invoice", "track", "module"];
         for dir in 0..3000 {

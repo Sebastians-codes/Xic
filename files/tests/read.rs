@@ -1,5 +1,7 @@
 //! Folders on a real disk, all of them made below the build folder.
 
+mod tmp;
+
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -11,7 +13,7 @@ use files::read::{Folder, Kind, Look, Shown, Sort, State};
 
 /// A new empty folder for one test.
 fn place(name: &str) -> PathBuf {
-    let place = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("read-{name}"));
+    let place = tmp::folder().join(format!("read-{name}"));
     let _ = fs::remove_dir_all(&place);
     fs::create_dir_all(&place).unwrap();
     place
@@ -190,7 +192,7 @@ fn a_folder_that_goes_says_so_and_can_be_read_when_it_is_back() {
 fn a_folder_closed_to_us_says_so_and_comes_back_when_it_is_open_again() {
     use std::os::unix::fs::PermissionsExt;
     // a run that failed leaves it closed
-    let old = Path::new(env!("CARGO_TARGET_TMPDIR")).join("read-closed");
+    let old = tmp::folder().join("read-closed");
     let _ = fs::set_permissions(old, fs::Permissions::from_mode(0o700));
     let place = place("closed");
     fs::write(place.join("a"), "").unwrap();
@@ -302,7 +304,7 @@ fn many_changes_at_once_all_arrive() {
 #[test]
 #[ignore = "a measurement, not a check"]
 fn how_long_100_000_files_take() {
-    let place = Path::new(env!("CARGO_TARGET_TMPDIR")).join("read-100000");
+    let place = tmp::folder().join("read-100000");
     if !place.join("done").exists() {
         fs::create_dir_all(&place).unwrap();
         for n in 0..100_000u32 {

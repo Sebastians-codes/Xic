@@ -1,5 +1,7 @@
 //! The settings and their file, each test in a folder of its own.
 
+mod tmp;
+
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -10,7 +12,7 @@ use files::read::Sort;
 use files::settings::{Choice, FolderView, Folders, GridSize, OPTIONS, Settings, Values, View};
 
 fn folder(name: &str) -> PathBuf {
-    let at = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("settings-{name}"));
+    let at = tmp::folder().join(format!("settings-{name}"));
     let _ = fs::remove_dir_all(&at);
     fs::create_dir_all(&at).unwrap();
     at
