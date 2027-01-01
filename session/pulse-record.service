@@ -1,9 +1,10 @@
 # Writes down what the machine does, a day of it, for pulse to look back at.
 # While a pulse that is open does, this one waits.
+# Not After=graphical-session.target: that comes after xic-session.target, which
+# waits for this one, and systemd breaks such a circle by not starting it.
 [Unit]
 Description=What the machine does, for pulse
 PartOf=graphical-session.target
-After=graphical-session.target
 ConditionPathExists=%h/.local/bin/pulse
 
 [Service]
