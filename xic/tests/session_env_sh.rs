@@ -45,6 +45,19 @@ fn a_session_tells_systemd_and_the_bus_where_it_is_and_starts_its_target() {
     );
 }
 
+/// The login screen says only `xic`: the keyring's autostart, and apps that ask
+/// whether there is one, go by GNOME's name.
+#[test]
+fn xic_is_told_it_stands_for_gnome_whatever_the_login_says() {
+    let login = Login::new(
+        "env-names",
+        "echo \"$XDG_CURRENT_DESKTOP\" >\"$HOME/names\"",
+    );
+    assert!(login.start("0", &["--unlocked"]).1);
+    let names = fs::read_to_string(login.home.join("names")).unwrap();
+    assert_eq!(names, "xic:GNOME\n");
+}
+
 /// PAM has it open and waiting; Plasma tells it of its own session only.
 #[test]
 fn kdes_wallet_is_told_of_the_session_if_the_login_opened_it() {

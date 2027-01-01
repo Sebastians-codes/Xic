@@ -725,7 +725,9 @@ with the repo's path in it, to `/usr/share/wayland-sessions`, and that runs
 failure. Without `--unlocked` the script stays the laptop's, locked: a login
 that asks for no password must never get the other by leaving something out.
 SDDM takes an entry's `Exec` apart at every space, whatever the quotes, and
-hides one whose `TryExec` its own user cannot see, as in a home.
+hides one whose `TryExec` its own user cannot see, as in a home. cosmic-greeter
+puts `DesktopNames` unquoted into a shell's command, where a `;` ends it before
+anything starts: the entry has the one name, and the script says `xic:GNOME`.
 
 `fedup sync` first brings this repo up to date (fast-forward only; what is here
 and not pushed stays), then builds and installs all four into `~/.local/bin`
