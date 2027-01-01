@@ -38,8 +38,12 @@ progress and a cancel flag; `app` runs them with `Ui::spawn`. Public types first
 - The accent is what is chosen, and folders. How much there is of something (a full disk, how far a
   song is, a volume) is `shade::level`, what was found `shade::mark`; where the user has one accent in
   use all three are the same.
-- A picture that has the accent in it is painted again only every few steps of a change
-  (`folder_accent`), and the one before stays until it is there.
+- With more in use, kinds of things are told apart by them (`Kind::colour`): folders and archives have
+  the first, pictures, music and videos the second, what one reads and writes the third. A folder that
+  the user keeps one of these in has its colour (`folder_art::holds`). With one accent in use the
+  kinds have the theme's own colours, as they always had.
+- A picture that has an accent in it is painted again only every few steps of a change
+  (`folder_accents`), and the one before stays until it is there.
 
 ## Rust
 - Edition 2024, no warnings, `make check` green (under a minute). rustfmt decides the layout.

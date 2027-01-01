@@ -8,6 +8,7 @@ use std::f32::consts::PI;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
+use desk::shade;
 use qxtui::core::theme::{Theme, ThemeRole};
 use qxtui::core::{Cancel, DragPicture, DropEffect};
 use qxtui::render::width;
@@ -50,7 +51,8 @@ pub struct Order {
 
 #[derive(Clone, Copy)]
 pub struct Colours {
-    tones: Tones,
+    /// Of folders, by what they hold.
+    tones: [Tones; 3],
     page: Color,
     ground: Color,
     title: Color,
@@ -62,7 +64,7 @@ pub struct Colours {
 impl Colours {
     pub fn of(theme: &Theme) -> Self {
         Self {
-            tones: Tones::of(theme.accent, theme, 0.0),
+            tones: shade::all(theme).map(|accent| Tones::of(accent, theme, 0.0)),
             page: theme.faint,
             ground: theme.get(ThemeRole::Bar),
             title: theme.title,
@@ -211,7 +213,7 @@ impl Order {
         let print = |(thing, photo): (&Thing, &Option<Image>)| {
             if thing.kind == Kind::Folder {
                 let (w, h) = (wide as usize, (wide * 0.8) as usize);
-                let tones = self.colours.tones;
+                let tones = folder_art::holds(thing.known).accent_of(self.colours.tones);
                 return folder_art::folder(thing.known, &thing.photos, Pose::REST, w, h, tones);
             }
             let (size, inner) = print_sizes(wide, photo.as_ref().is_some_and(|p| p.w >= p.h));

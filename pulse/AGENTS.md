@@ -153,10 +153,13 @@ then with no games and the accent of its theme.
 - Works in any terminal, with the same layout, keys and mouse; hyq only draws it better.
 - One scale of colour, how hard something works (`heat`): the accent while calm, then fire. All else
   is the theme's own greys, and the accent for what is chosen. VeryVague is the default.
-- The desktop's two other accents only tell a pair apart (`ink::pair`): received and sent, read and
-  written, two games. They never mark what is chosen and never say how much. One that could be taken
-  for heat becomes a grey, and so does one that is the accent said again, as where the user has fewer in
-  use; both are where no desktop tells of them. A game alone is grey too.
+- Each kind of thing has one colour wherever it is, the same as in xiq's own panel: the processor the
+  accent, up to fire; memory the second (`ink::memory`); what goes in and out, of the network and the
+  disk, the third and a paler one of it (`ink::flows`). Two games are told apart by the same two
+  (`ink::pair`), and one alone is grey.
+- The two never mark what is chosen and never say how much. One that could be taken for heat becomes a
+  grey, and so does one that is the accent said again, as where the user has fewer in use; both are
+  where no desktop tells of them.
 - The accent is the desktop's and changes at any time: every colour is taken from the theme as it is
   painted, and a change glides from what is seen, never jumps. A red accent must not look like heat.
 - No solid background: the window may be see-through, over any picture. So lines fade by letting

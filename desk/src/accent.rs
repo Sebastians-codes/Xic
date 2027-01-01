@@ -64,17 +64,20 @@ impl Eye {
         let fade = setting("colour-fade-ms").and_then(|ms| ms.parse().ok());
         let fade = fade.map_or(FADE, |ms: u16| Duration::from_millis(ms.into()));
         let main = parse(setting("focus-ring")?)?;
-        let known = setting("accents").map(each).unwrap_or_default();
-        let each = match &known[..] {
-            [] => setting("ring-colours").map(each).unwrap_or_default(),
-            _ => known,
+        let accents = setting("accents").map(each).unwrap_or_default();
+        // the ring has to be seen on any wallpaper, and so its colour may be a darker one
+        let first = accents.first().map(|(_, colors)| *colors);
+        let each = match first {
+            None => setting("ring-colours").map(each).unwrap_or_default(),
+            Some(_) => accents,
         };
+        let usual = first.unwrap_or((main, None));
         // where it is matters only if it makes a difference
-        let differ = each.iter().any(|(_, colors)| colors.0 != main || *colors != each[0].1);
+        let differ = each.iter().any(|(_, colors)| colors.0 != usual.0 || *colors != each[0].1);
         let here = differ.then(|| self.here(socket, &each)).flatten();
         // not told where it is, it has the one of the desktop, and what goes with that
         let own = || each.iter().map(|(_, colors)| *colors).find(|colors| colors.0 == main);
-        let (color, others) = here.or_else(own).unwrap_or((main, None));
+        let (color, others) = here.or_else(own).unwrap_or(usual);
         Some(Accent { color, others, fade })
     }
 
@@ -266,11 +269,21 @@ mod tests {
         let settings =
             "focus-ring 000004\naccents a@000001,000002,000003; b@000004,000005,000006\n";
         let nowhere = ("windows", "ok 0\n".to_owned());
-        let talk = vec![set(settings), nowhere, set("focus-ring 000004\naccents auto    (none)\n")];
+        let talk = vec![
+            set(settings),
+            nowhere.clone(),
+            set("focus-ring 000004\naccents auto    (none)\n"),
+            // the ring is darker than any of them
+            set(&settings.replace("ring 000004", "ring 000009")),
+            nowhere,
+            // one monitor: there is nothing to ask
+            set("focus-ring 000009\naccents a@000001,000002,000003\n"),
+        ];
         let (path, mut eye) = (desktop("nowhere", talk), eye());
         let mut look = || eye.look(&path).map(|accent| (accent.color, accent.others));
         assert_eq!(look(), Some((blue(4), Some([blue(5), blue(6)]))));
         assert_eq!(look(), Some((blue(4), None)));
+        assert_eq!([look(), look()], [Some((blue(1), Some([blue(2), blue(3)]))); 2]);
     }
 
     #[test]

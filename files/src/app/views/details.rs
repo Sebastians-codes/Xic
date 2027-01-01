@@ -10,6 +10,7 @@ use qxtui::core::canvas::{Canvas, Part, PartState, Sign};
 use qxtui::render::{Style, TextStyle, width};
 use qxtui::{Color, Rect, Size};
 
+use super::super::folder_art::holds;
 use super::super::format;
 use super::super::kind::Kind;
 use super::super::model::Listing;
@@ -288,7 +289,11 @@ fn row(
         false => ink(theme.dim, ground),
     };
     let kind = Kind::of(entry.kind, entry.name);
-    let tint = if pale { theme.dim } else { kind.colour(theme) };
+    let tint = match kind {
+        _ if pale => theme.dim,
+        Kind::Folder => holds(known).accent_of(shade::all(theme)),
+        kind => kind.colour(theme),
+    };
     let at = Rect::new(x, y, 2, 1);
     let (sign, letter) = match known.and_then(place_look) {
         Some((sign, letter, _)) => (sign, letter),

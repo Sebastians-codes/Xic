@@ -57,10 +57,12 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, SystemTime};
 
+use desk::shade;
 use qxtui::Color;
 use qxtui::anim::{Easing, Transition};
 use qxtui::core::canvas::Sign;
 use qxtui::core::keymap::{Chord, Keymap};
+use qxtui::core::theme::Theme;
 use qxtui::core::{
     App, ContextMenu, Drag, DropEffect, Id, MenuItem, Picture, Sender, Styled, Ui, WidgetId,
 };
@@ -82,6 +84,7 @@ use before::Before;
 use commands::Do;
 use folder_art::Tones;
 use jobs::Job;
+use kind::Kind;
 use model::Listing;
 use pathbar::PathBar;
 use pathfield::Writing;
@@ -482,8 +485,8 @@ pub struct Files {
     /// The disk use view that shows.
     viewing: Option<Id<UsageView>>,
     wearer: desk::Wearer,
-    /// The accent that the folders' pictures are in.
-    folder_accent: Color,
+    /// The accents that the folders' pictures are in.
+    folder_accents: [Color; 3],
     /// A test can't ask the window whether it is going.
     #[cfg(test)]
     asked_to_quit: u32,
@@ -1438,15 +1441,21 @@ impl Files {
     /// is painted anew for that, so they get there in larger steps.
     fn wear(&mut self, ui: &mut Ui<Self>, news: desk::News) -> bool {
         self.wearer.take(ui, news, Msg::Desk);
-        let (seen, now) = (self.folder_accent.to_rgb(), ui.theme().accent.to_rgb());
-        let channels = |color: Color| [color.r(), color.g(), color.b()];
-        let differ = channels(seen).into_iter().zip(channels(now)).map(|(a, b)| a.abs_diff(b));
+        let now = shade::all(ui.theme()).map(Color::to_rgb);
+        let channels = |all: [Color; 3]| all.into_iter().flat_map(|c| [c.r(), c.g(), c.b()]);
+        let seen = channels(self.folder_accents.map(Color::to_rgb));
+        let differ = seen.zip(channels(now)).map(|(a, b)| a.abs_diff(b));
         let near = if self.wearer.is_fading() { FOLDER_STEP } else { 0 };
         let goes = differ.max().is_some_and(|most| most > near);
         if goes {
-            self.folder_accent = now;
+            self.folder_accents = now;
         }
         goes
+    }
+
+    /// The colours of a folder's picture that is so far `open`, as they are for now.
+    fn tones(&self, theme: &Theme, known: Option<PlaceKind>, open: f32) -> Tones {
+        Tones::of(folder_art::holds(known).accent_of(self.folder_accents), theme, open)
     }
 
     /// Paints what the listing or the path changed.
@@ -1841,7 +1850,7 @@ impl App for Files {
                 self.peeks.painted(&path, look, picture, self.before.is_some());
             }
             Msg::Plain(look, picture) => {
-                let now = Tones::of(self.folder_accent, ui.theme(), look.opened());
+                let now = self.tones(ui.theme(), look.known, look.opened());
                 self.peeks.plain_came(look, picture, now);
             }
             Msg::Desk(news) => {
@@ -1986,11 +1995,17 @@ fn trash_place(data: &Path) -> Item {
 fn place_look(kind: PlaceKind) -> Option<PlaceLook> {
     Some(match kind {
         PlaceKind::Home => (Sign::Home, "⌂", |theme| theme.accent),
-        PlaceKind::Documents => (Sign::Text, "≡", |theme| theme.text),
-        PlaceKind::Downloads => (Sign::Download, "↓", |theme| theme.success),
-        PlaceKind::Pictures => (Sign::Picture, "▨", |theme| theme.success),
-        PlaceKind::Music => (Sign::Music, "♪", |theme| theme.warning),
-        PlaceKind::Videos => (Sign::Film, "▶", |theme| theme.danger),
+        PlaceKind::Documents => (Sign::Text, "≡", |theme| Kind::Text.colour(theme)),
+        PlaceKind::Downloads => (Sign::Download, "↓", |theme| match shade::several(theme) {
+            true => theme.accent,
+            false => theme.success,
+        }),
+        PlaceKind::Pictures => (Sign::Picture, "▨", |theme| Kind::Picture.colour(theme)),
+        PlaceKind::Music => (Sign::Music, "♪", |theme| Kind::Sound.colour(theme)),
+        PlaceKind::Videos => (Sign::Film, "▶", |theme| match shade::several(theme) {
+            true => Kind::Video.colour(theme),
+            false => theme.danger,
+        }),
         _ => return None,
     })
 }
@@ -2301,7 +2316,7 @@ fn build(ui: &mut Ui<Files>, env: Env, begin: impl Into<Begin>) -> Files {
         rest: None,
         taken: Default::default(),
         wearer: Default::default(),
-        folder_accent: ui.theme().accent,
+        folder_accents: shade::all(ui.theme()),
         #[cfg(test)]
         asked_to_quit: 0,
     };

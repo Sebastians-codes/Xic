@@ -13,6 +13,8 @@ only one does stays there.
 
 From then on the accent is `theme.accent`, `shade::level(theme)` is for how much there is of something
 and `shade::mark(theme)` for what stands out: as in xiq (`xiq/ARCHITECTURE.md`, One border, one accent).
+Kinds of things can share out `shade::all(theme)` where `shade::several(theme)`; with one accent in use
+that is no way to tell them apart.
 
 ## Parts
     xic     one question to xic's control socket, and its answer

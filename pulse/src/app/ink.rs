@@ -1,6 +1,6 @@
-//! Colours as the whole app shows them. There is one scale, how hard something works. Two things
-//! that stand together are told apart by two more accents of the desktop; everything else is a
-//! shade of the theme's own grey.
+//! Colours as the whole app shows them. There is one scale, how hard something works, and it
+//! begins at the accent. The desktop's two others are for what is no work: memory has the second,
+//! and what goes in and out the third. Everything else is a shade of the theme's own grey.
 
 use desk::shade;
 use qxtui::Color;
@@ -32,13 +32,11 @@ pub fn warmth(theme: &Theme, share: f32) -> Color {
 /// How much of the text's colour there is in the greys that stand for the two.
 const GREYS: [f32; 2] = [0.9, 0.35];
 
-/// What tells two things apart: what comes in and what goes out, or one game and another. Neither
-/// says more than that, and neither marks what is chosen. One that looks like fire is none, as
-/// that is how hard something works, and neither is the accent itself, which a desktop says again
-/// where fewer are in use. Then it is a grey, as without a desktop that tells them, and the first
-/// is the lighter one.
-pub fn pair(theme: &Theme) -> [Color; 2] {
-    let greys = GREYS.map(|part| theme.dim.mix(theme.text, part));
+/// The desktop's two others, or these greys. One that looks like fire is none, as that is how hard
+/// something works, and neither is the accent itself, which a desktop says again where fewer are in
+/// use. None of them marks what is chosen or says how much there is.
+fn others(theme: &Theme, greys: [f32; 2]) -> [Color; 2] {
+    let greys = greys.map(|part| theme.dim.mix(theme.text, part));
     let others = shade::of(theme).1.unwrap_or(greys);
     std::array::from_fn(|nth| {
         let [grey, color] = [greys[nth], others[nth]];
@@ -46,6 +44,26 @@ pub fn pair(theme: &Theme) -> [Color; 2] {
         let differs = ((apart(color, theme.accent) - 4.0) / 24.0).clamp(0.0, 1.0);
         if burns(color) { grey } else { grey.mix(color, differs) }
     })
+}
+
+/// What tells one game from another, the first the lighter one where both are greys.
+pub fn pair(theme: &Theme) -> [Color; 2] {
+    others(theme, GREYS)
+}
+
+/// All that is said of memory.
+pub fn memory(theme: &Theme) -> Color {
+    others(theme, [1.0; 2])[0]
+}
+
+/// What comes in and what goes out, of the network and the disk: one colour, and a paler one of it.
+pub fn flows(theme: &Theme) -> [Color; 2] {
+    let [_, into] = others(theme, [GREYS[0]; 2]);
+    let out = match into == theme.dim.mix(theme.text, GREYS[0]) {
+        true => theme.dim.mix(theme.text, GREYS[1]),
+        false => into.mix(theme.text, 0.55),
+    };
+    [into, out]
 }
 
 /// How far apart two colours are, in what they differ in most.
@@ -103,6 +121,23 @@ mod tests {
         }
         let told = worn(&plain, (plain.accent, Some([color(0x8fb0e8); 2])));
         assert_eq!(pair(&worn(&told, (plain.accent, None))), greys, "they are forgotten again");
+    }
+
+    #[test]
+    fn memory_and_traffic_have_a_colour_each_and_greys_where_there_is_none() {
+        let plain = Theme::very_vague();
+        let blue = color(0x8fb0e8);
+        let with = |others: [u32; 2]| worn(&plain, (blue, Some(others.map(color))));
+        let wide = with([0x7fc06a, 0xb08fe0]);
+        assert_eq!((memory(&wide), flows(&wide)[0]), (color(0x7fc06a), color(0xb08fe0)));
+        let [into, out] = flows(&wide);
+        assert!(into != out && apart(out, wide.text) < apart(into, wide.text), "{out:?}");
+
+        let greys = (plain.text, pair(&plain));
+        // none told of, the accent said again, and what could be taken for fire
+        for theme in [plain.clone(), with([0x8fb0e8; 2]), with([0xd8a850, 0xff4848])] {
+            assert_eq!((memory(&theme), flows(&theme)), greys);
+        }
     }
 
     #[test]

@@ -39,6 +39,17 @@ pub fn mark(theme: &Theme) -> Color {
     others.map_or(accent, |[_, third]| third)
 }
 
+/// All three, the one for what is chosen first: for kinds of things that are told apart by them.
+/// The first again where no more are told of.
+pub fn all(theme: &Theme) -> [Color; 3] {
+    [theme.accent, level(theme), mark(theme)]
+}
+
+/// Whether there is more than one to tell things apart by.
+pub fn several(theme: &Theme) -> bool {
+    all(theme).iter().any(|color| *color != theme.accent)
+}
+
 /// What is seen on the way from some accents to others, from 0 to 1. Two that were not there yet
 /// are there at once.
 pub fn way((accent, others): Colors, to: Colors) -> impl Fn(f32) -> Colors {
@@ -63,10 +74,12 @@ mod tests {
     fn a_theme_has_them_until_it_gets_others() {
         let plain = Theme::very_vague();
         assert_eq!(of(&plain), (plain.accent, None));
-        assert_eq!([level(&plain), mark(&plain)], [plain.accent; 2]);
+        assert_eq!((all(&plain), several(&plain)), ([plain.accent; 3], false));
         let three = (grey(1), Some([grey(2), grey(3)]));
         let theme = worn(&plain, three);
         assert_eq!((of(&theme), level(&theme), mark(&theme)), (three, grey(2), grey(3)));
+        assert_eq!((all(&theme), several(&theme)), ([grey(1), grey(2), grey(3)], true));
+        assert!(!several(&worn(&plain, (grey(1), Some([grey(1); 2])))), "said again is no other");
         assert_eq!(of(&worn(&theme, (grey(4), None))), (grey(4), None));
     }
 

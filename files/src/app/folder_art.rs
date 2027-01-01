@@ -2,12 +2,14 @@
 //! front, and the newest pictures inside peeking out between them. Drawn into pixels of any size,
 //! or from half and quarter blocks where the terminal draws cells only.
 
+use desk::shade;
 use qxtui::core::canvas::Canvas;
 use qxtui::core::theme::Theme;
 use qxtui::render::TextStyle;
 use qxtui::{Color, Rect, Size};
 
 use super::image::{Image, Point, Rgb, circle, rgb, rounded};
+use super::kind::Kind;
 use super::paint::{paler, solid};
 use crate::desktop::places::PlaceKind;
 
@@ -15,6 +17,17 @@ use crate::desktop::places::PlaceKind;
 pub fn signed(kind: PlaceKind) -> bool {
     use PlaceKind::*;
     matches!(kind, Documents | Music | Pictures | Downloads | Videos)
+}
+
+/// The kind of what the user keeps in one of their folders; of any other nothing is known.
+pub fn holds(known: Option<PlaceKind>) -> Kind {
+    match known {
+        Some(PlaceKind::Music) => Kind::Sound,
+        Some(PlaceKind::Pictures) => Kind::Picture,
+        Some(PlaceKind::Videos) => Kind::Video,
+        Some(PlaceKind::Documents) => Kind::Text,
+        _ => Kind::Folder,
+    }
 }
 
 /// How a folder stands.
@@ -30,7 +43,7 @@ impl Pose {
     pub const REST: Self = Self { rise: 1.0, open: 0.0 };
 }
 
-/// The folder's colours: the accent, held back over the theme's ground.
+/// The folder's colours: an accent, held back over the theme's ground.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Tones {
     pub front: Color,
@@ -272,7 +285,7 @@ pub fn blocks(
     ground: Color,
 ) {
     let theme = canvas.theme();
-    let tones = Tones::of(theme.accent, theme, pose.open);
+    let tones = Tones::of(holds(known).accent_of(shade::all(theme)), theme, pose.open);
     let shown = |c: Color| if pale && c != ground { paler(theme, ground, c) } else { c };
     let (w, h) = (area.w * 2, area.h * 2);
     // an odd number of cells, so that the sign has a middle
