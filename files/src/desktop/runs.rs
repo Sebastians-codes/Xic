@@ -60,7 +60,7 @@ pub fn look(dirs: &Dirs, path: &Path) -> Option<Found> {
     let mut head = [0; 64];
     let read = read_upto(&file, &mut head, 0);
     let head = &head[..read];
-    if head.starts_with(b"#!") {
+    if is_script(head) {
         return Some(Found { kind: Kind::Script, executable });
     }
     let elf = Elf::of(&file, head)?;
@@ -75,12 +75,36 @@ pub fn look(dirs: &Dirs, path: &Path) -> Option<Found> {
     Some(Found { kind, executable })
 }
 
+/// Whether a program's name says that it is something else; `named` is the type the name alone
+/// gives.
+pub fn is_disguised(path: &Path, named: &str) -> bool {
+    match named {
+        "application/octet-stream"
+        | "application/x-executable"
+        | "application/x-pie-executable"
+        | "application/vnd.appimage"
+        | "application/x-iso9660-appimage" => false,
+        // `tool-1.2.3` ends as a man page does, and is a version
+        "application/x-troff-man" => {
+            let stem = path.file_stem().unwrap_or_default().as_bytes();
+            !stem.last().is_some_and(u8::is_ascii_digit)
+        }
+        _ => true,
+    }
+}
+
 /// Whether the name is `….so`, with or without a version.
 fn is_named_as_library(path: &Path) -> bool {
     let name = path.file_name().unwrap_or_default().as_bytes();
     let version = |byte: &u8| byte.is_ascii_digit() || *byte == b'.';
     let end = name.len() - name.iter().rev().take_while(|byte| version(byte)).count();
     name[..end].ends_with(b".so")
+}
+
+/// `#!` and a path. Rust files start with `#!` too, before an attribute.
+fn is_script(head: &[u8]) -> bool {
+    let line = head.strip_prefix(b"#!");
+    line.and_then(|line| line.iter().find(|&&byte| byte != b' ' && byte != b'\t')) == Some(&b'/')
 }
 
 fn in_applications(dirs: &Dirs, path: &Path) -> bool {
@@ -237,12 +261,13 @@ pub fn hindrance(path: &Path) -> Option<String> {
 const HELD: &str = "\"$1\"; s=$?; printf '\\n[ended with status %s] Press Enter to close ' \"$s\"; \
                     read -r _";
 
-/// Starts the file, and `failed` hears of one that ends badly at once.
+/// Starts the file, and `tell` hears what to say of one that ends at once: badly, or, outside a
+/// terminal, well, where there would be nothing to see. A desktop entry is told of only if badly.
 pub fn start(
     dirs: &Dirs,
     path: &Path,
     in_terminal: bool,
-    failed: impl FnOnce(String) + Send + 'static,
+    tell: impl FnOnce(String) + Send + 'static,
 ) -> Result<(), String> {
     let found = look(dirs, path).filter(|found| found.executable);
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -254,13 +279,13 @@ pub fn start(
         let app: App = apps::read(dirs, path).ok_or_else(|| format!("{name} can't be started"))?;
         let commands =
             apps::commands(dirs, &app, &[]).ok_or_else(|| "No terminal found".to_owned())?;
-        let mut failed = Some(failed);
+        let mut tell = Some(tell);
         for mut command in commands {
             command.cwd.get_or_insert_with(|| dirs.home.clone());
-            let failed = failed.take();
+            let tell = tell.take();
             run::watched(dirs, &command, move |said| {
-                if let Some(failed) = failed {
-                    failed(said);
+                if let Some(tell) = tell {
+                    tell(said);
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -276,13 +301,18 @@ pub fn start(
         command = terminal::run_in(dirs, command).ok_or_else(|| "No terminal found".to_owned())?;
     }
     let kind = found.kind;
-    run::watched(dirs, &command, move |said| {
-        failed(match (in_terminal, kind) {
-            (true, _) => said,
-            (false, Kind::AppImage) => {
+    run::followed(dirs, &command, move |ended| {
+        tell(match (ended, in_terminal, kind) {
+            (Ok(()), true, _) => return,
+            // true also of one that handed over to a copy already running
+            (Ok(()), false, _) => {
+                format!("{name} ended right away. “Run in terminal” shows its output")
+            }
+            (Err(said), true, _) => said,
+            (Err(said), false, Kind::AppImage) => {
                 format!("{said}: FUSE may be missing. “Run in terminal” shows why")
             }
-            (false, _) => format!("{said}. “Run in terminal” shows why"),
+            (Err(said), false, _) => format!("{said}. “Run in terminal” shows why"),
         });
     })
     .map_err(|e| e.to_string())
@@ -291,6 +321,8 @@ pub fn start(
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::mpsc;
+    use std::time::Duration;
 
     use super::*;
     use crate::desktop::test::Folder;
@@ -357,6 +389,9 @@ mod tests {
         assert_eq!(kind("text.AppImage", b"echo no"), None);
         assert_eq!(kind("cut", b"\x7fELF"), None);
         assert_eq!(kind("script", b"#!/bin/sh\n"), Some(Kind::Script));
+        assert_eq!(kind("spaced", b"#! \t/bin/sh\n"), Some(Kind::Script));
+        assert_eq!(kind("lib.rs", b"#![allow(dead_code)]\n"), None);
+        assert_eq!(kind("attr.rs", b"#! [no_std]\n"), None);
         assert_eq!(kind("setup.exe", b"MZ\x90\0"), None);
         assert_eq!(kind("app.jar", b"PK\x03\x04"), None);
     }
@@ -369,6 +404,14 @@ mod tests {
         let maps = fs::read_to_string("/proc/self/maps").unwrap();
         let library = maps.split_whitespace().find(|word| word.contains("/libc.so")).unwrap();
         assert_eq!(look(&dirs, Path::new(library)), None);
+    }
+
+    #[test]
+    fn a_version_is_not_taken_for_a_man_page() {
+        let man = "application/x-troff-man";
+        for (name, disguised) in [("tool-1.2.3", false), ("python3.1", false), ("ls.1", true)] {
+            assert_eq!(is_disguised(Path::new(name), man), disguised, "{name}");
+        }
     }
 
     #[test]
@@ -410,14 +453,37 @@ mod tests {
         let script = f.0.join("home/a b$(x).sh");
         fs::create_dir_all(&dirs.home).unwrap();
         testing::program(&script, "#!/bin/sh\necho \"$0\" > ran\n");
-        start(&dirs, &script, false, |said| panic!("{said}")).unwrap();
+        start(&dirs, &script, false, |_| {}).unwrap();
         testing::arrives(&f.0.join("home/ran"), &format!("{}\n", script.display()));
 
         let terminal = f.0.join("term");
         testing::program(&terminal, "#!/bin/sh\nprintf '%s\\n' \"$@\" > told\n");
         dirs.terminal = Some(terminal.into());
-        start(&dirs, &script, true, |said| panic!("{said}")).unwrap();
+        let (tell, told_of) = mpsc::channel();
+        start(&dirs, &script, true, move |said| tell.send(said).unwrap()).unwrap();
         let told = format!("-e\nsh\n-c\n{HELD}\nsh\n{}\n", script.display());
         testing::arrives(&f.0.join("home/told"), &told);
+        // in a terminal its end is not spoken of
+        let heard = told_of.recv_timeout(Duration::from_secs(5));
+        assert_eq!(heard, Err(mpsc::RecvTimeoutError::Disconnected));
+    }
+
+    #[test]
+    fn a_quick_end_is_told_of_and_a_running_program_is_not() {
+        let f = Folder::new();
+        let dirs = f.dirs();
+        let heard = |name: &str, script: &str, wait: u64| {
+            let at = f.0.join(name);
+            testing::program(&at, script);
+            let (tell, told) = mpsc::channel();
+            start(&dirs, &at, false, move |said| tell.send(said).unwrap()).unwrap();
+            told.recv_timeout(Duration::from_millis(wait))
+        };
+        let well = heard("well", "#!/bin/sh\n", 5000).unwrap();
+        assert_eq!(well, "well ended right away. “Run in terminal” shows its output");
+        let badly = heard("badly", "#!/bin/sh\nexit 3\n", 5000).unwrap();
+        assert!(badly.starts_with("badly failed"), "{badly}");
+        let running = heard("running", "#!/bin/sh\nsleep 2\n", 300);
+        assert_eq!(running, Err(mpsc::RecvTimeoutError::Timeout));
     }
 }

@@ -334,9 +334,9 @@ pub enum Msg {
     RowMenu(Point, PathBuf, open::RowLooked),
     /// Runs the file, in a terminal if so.
     Run(PathBuf, bool),
-    /// The question whether to make the file executable: it, the file a link leads to.
-    AskRun(PathBuf, PathBuf, bool),
-    Allow(Id<Modal<Files>>, PathBuf, PathBuf, bool),
+    /// The question whether to run a file.
+    AskRun(open::Asked),
+    Allow(Id<Modal<Files>>, open::Asked),
     OpenIn(open::Program),
     ViewedProgram(PathBuf, Option<open::Program>),
     /// These with that program, which is to stay the one for this type if one is named.
@@ -482,6 +482,8 @@ pub struct Files {
     /// How many files were opened: what comes late is told by it.
     turn: u64,
     types: Types,
+    /// The type a file's name alone gives.
+    names: Types,
     thumbs: Thumbs,
     /// Set while the half not in use is drawn or scrolled.
     aside: std::cell::Cell<bool>,
@@ -1783,10 +1785,10 @@ impl App for Files {
             Msg::OpenWith(always) => self.open_with(ui, always),
             Msg::Programs(found) => self.pick_program(ui, found),
             Msg::Run(path, terminal) => self.run_file(ui, path, terminal),
-            Msg::AskRun(path, real, terminal) => self.ask_run(ui, path, real, terminal),
-            Msg::Allow(modal, path, real, terminal) => {
+            Msg::AskRun(asked) => self.ask_run(ui, asked),
+            Msg::Allow(modal, asked) => {
                 ui.close(modal);
-                self.allow_run(ui, path, real, terminal);
+                self.allowed(ui, asked);
             }
             Msg::RowMenu(at, path, looked) => {
                 // the cursor may have left meanwhile
@@ -2194,6 +2196,7 @@ fn build(ui: &mut Ui<Files>, env: Env, begin: impl Into<Begin>) -> Files {
     let (_, content) = Split::panes(ui, split, Sidebar::default(), Split::new(0.5));
     let db = MimeDb::default();
     let by_name = types_by_name(&env.desktop, &db);
+    let names = by_name.clone();
     let types = types(&env.desktop, &db);
     let thumbs = Thumbs::new(&env.cache);
     let mut preview = Preview::new(Arc::clone(&types), thumbs.clone());
@@ -2319,6 +2322,7 @@ fn build(ui: &mut Ui<Files>, env: Env, begin: impl Into<Begin>) -> Files {
         asks_to_run: None,
         turn: 0,
         types,
+        names,
         thumbs,
         permissions: Default::default(),
         properties: None,

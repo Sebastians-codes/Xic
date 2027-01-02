@@ -245,7 +245,7 @@ impl Files {
         }
         let allowed = !summary.cancelled && summary.failed.is_empty();
         if let Some((path, in_terminal)) = job.then_runs.filter(|_| allowed) {
-            self.run_file(ui, path, in_terminal);
+            self.run_marked(ui, path, in_terminal);
         }
         let mut touched = job.touched;
         touched.extend(disk::touched_in(summary.record.steps()));

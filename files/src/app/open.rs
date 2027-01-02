@@ -10,7 +10,7 @@ use std::time::Duration;
 use std::time::SystemTime;
 
 use qxtui::Point;
-use qxtui::core::{Id, Ui};
+use qxtui::core::{Id, Sender, Ui};
 use qxtui::widgets::{Modal, ModalEvent};
 
 use super::places::ShelfKind;
@@ -115,6 +115,62 @@ pub struct Open {
     turn: u64,
 }
 
+/// A program to be run only after a yes.
+#[derive(Clone, Debug)]
+pub struct Asked {
+    path: PathBuf,
+    /// The file a link leads to: the one that gets the mark.
+    real: PathBuf,
+    in_terminal: bool,
+    /// It lacks the execute bit.
+    unmarked: bool,
+    /// Its name says it is something else.
+    disguised: bool,
+}
+
+/// What is known about the file before it is looked at.
+#[derive(Clone, Copy, Default)]
+struct Before {
+    disguised: bool,
+    /// A change made just now was to mark it.
+    marked: bool,
+}
+
+/// Runs the file, or asks first. Reads it, so call it off the main thread.
+fn run_or_ask(
+    dirs: &desktop::Dirs,
+    sender: &Sender<Files>,
+    path: PathBuf,
+    in_terminal: bool,
+    before: Before,
+) {
+    let found = runs::look(dirs, &path);
+    let unmarked = found.is_some_and(|found| !found.executable);
+    if unmarked && before.marked {
+        let name = jobs::shown(&path);
+        let said = format!("“{name}” can't be run: its disk does not keep the mark of a program");
+        return sender.post(Msg::Say(said));
+    }
+    if found.is_some() && (unmarked || before.disguised) {
+        if let Some(why) = runs::hindrance(&path) {
+            return sender.post(Msg::Say(why));
+        }
+        return match path.canonicalize() {
+            Ok(real) => {
+                let disguised = before.disguised;
+                let asked = Asked { path, real, in_terminal, unmarked, disguised };
+                sender.post(Msg::AskRun(asked))
+            }
+            Err(error) => sender.post(Msg::Say(error.to_string())),
+        };
+    }
+    let failed = sender.clone();
+    let tell = move |said| failed.post(Msg::Say(said));
+    if let Err(error) = runs::start(dirs, &path, in_terminal, tell) {
+        sender.post(Msg::Say(error));
+    }
+}
+
 /// How long the menu of a row waits for the desktop's program before it opens without it.
 const MENU_WAITS: Duration = Duration::from_secs(1);
 
@@ -186,7 +242,7 @@ impl Files {
     /// so all of it happens off the window's thread.
     fn choose(&mut self, ui: &mut Ui<Self>, path: PathBuf, here: bool, hands_on: bool, runs: bool) {
         let (dirs, sender) = (self.env.desktop.clone(), ui.sender());
-        let types = self.types.clone();
+        let (types, names) = (self.types.clone(), self.names.clone());
         // the rows of disk use are none of the list's
         let listing = self.tab().usage.is_none().then(|| self.listing());
         let shown = listing.and_then(|listing| listing.shown.clone());
@@ -196,7 +252,9 @@ impl Files {
         std::thread::spawn(move || {
             let is_program = |found: runs::Found| found.kind.opens_by_running();
             if runs && runs::look(&dirs, &path).is_some_and(is_program) {
-                return sender.post(Msg::Run(path, false));
+                let disguised = runs::is_disguised(&path, &names(&path));
+                let before = Before { disguised, ..Before::default() };
+                return run_or_ask(&dirs, &sender, path, false, before);
             }
             let kind = here.then(|| preview::kind_of(&path, &types)).flatten();
             if kind.is_some_and(|kind| kind.has_view()) || !hands_on {
@@ -285,47 +343,50 @@ impl Files {
 
     /// Runs a program, a script or a desktop entry, asking first where it is not marked as one.
     pub fn run_file(&mut self, ui: &mut Ui<Self>, path: PathBuf, in_terminal: bool) {
-        let (dirs, sender) = (self.env.desktop.clone(), ui.sender());
-        std::thread::spawn(move || {
-            let found = runs::look(&dirs, &path);
-            if found.is_some_and(|found| !found.executable) {
-                match runs::hindrance(&path) {
-                    Some(why) => sender.post(Msg::Say(why)),
-                    // the bit goes on the file a link leads to
-                    None => match path.canonicalize() {
-                        Ok(real) => sender.post(Msg::AskRun(path, real, in_terminal)),
-                        Err(error) => sender.post(Msg::Say(error.to_string())),
-                    },
-                }
-                return;
-            }
-            let failed = sender.clone();
-            let tell = move |said| failed.post(Msg::Say(said));
-            if let Err(error) = runs::start(&dirs, &path, in_terminal, tell) {
-                sender.post(Msg::Say(error));
-            }
-        });
+        self.run_after(ui, path, in_terminal, Before::default());
     }
 
-    pub fn ask_run(&mut self, ui: &mut Ui<Self>, path: PathBuf, real: PathBuf, in_terminal: bool) {
+    /// [`Files::run_file`] once the change that was to mark the file has gone through.
+    pub fn run_marked(&mut self, ui: &mut Ui<Self>, path: PathBuf, in_terminal: bool) {
+        self.run_after(ui, path, in_terminal, Before { marked: true, ..Before::default() });
+    }
+
+    fn run_after(&mut self, ui: &mut Ui<Self>, path: PathBuf, in_terminal: bool, before: Before) {
+        let (dirs, sender) = (self.env.desktop.clone(), ui.sender());
+        std::thread::spawn(move || run_or_ask(&dirs, &sender, path, in_terminal, before));
+    }
+
+    pub fn ask_run(&mut self, ui: &mut Ui<Self>, asked: Asked) {
         // Enter pressed twice
         if self.asks_to_run.is_some_and(|modal| ui.get(modal).is_some()) {
             return;
         }
-        let modal = Modal::new(format!("Run “{}”?", jobs::shown(&path)))
-            .line("It is not marked as a program yet. Run only what you trust.")
-            .chip("No")
-            .chip("Make it executable and run");
-        let modal = ui.open(modal);
+        let mut modal = Modal::new(format!("Run “{}”?", jobs::shown(&asked.path)));
+        if asked.disguised {
+            modal = modal.line("It is really a program, whatever its name says.");
+        }
+        if asked.unmarked {
+            modal = modal.line("It is not marked as a program yet.");
+        }
+        let yes = if asked.unmarked { "Make it executable and run" } else { "Run the program" };
+        let modal = ui.open(modal.line("Run only what you trust.").chip("No").chip(yes));
         self.asks_to_run = Some(modal);
-        let mut asked = Some((path, real));
+        let mut asked = Some(asked);
         ui.on(modal, move |event| match event {
-            ModalEvent::Chip(1) => {
-                asked.take().map(|(path, real)| Msg::Allow(modal, path, real, in_terminal))
-            }
+            ModalEvent::Chip(1) => asked.take().map(|asked| Msg::Allow(modal, asked)),
             ModalEvent::Chip(_) => Some(Msg::Close(modal)),
             _ => None,
         });
+    }
+
+    /// The yes to [`Files::ask_run`].
+    pub fn allowed(&mut self, ui: &mut Ui<Self>, asked: Asked) {
+        let Asked { path, real, in_terminal, unmarked, .. } = asked;
+        if unmarked {
+            self.allow_run(ui, path, real, in_terminal);
+        } else {
+            self.run_file(ui, path, in_terminal);
+        }
     }
 
     /// Makes the file executable, as a job that can be undone, and runs it once that is done.
@@ -766,6 +827,50 @@ mod tests {
     }
 
     #[test]
+    fn a_program_named_as_a_document_asks_first() {
+        let (mut ui, mut app, home) = among("open-disguised", &[("note2", b"x")], "note2");
+        // before the database is first read
+        let globs = home.parent().unwrap().join("data/mime/globs2");
+        fs::create_dir_all(globs.parent().unwrap()).unwrap();
+        fs::write(globs, "50:application/pdf:*.pdf\n").unwrap();
+        let (program, ran) = (home.join("invoice.pdf"), home.join("ran"));
+        testing::program(&home.join("go.sh"), "#!/bin/sh\n");
+        testing::appimage(&program, "/bin/false");
+        until(&mut ui, &mut app, |app| app.listing().len() == 5);
+        go(&mut app, "invoice.pdf");
+        key(&mut ui, &mut app, Key::Enter);
+        says(&mut ui, &mut app, "It is really a program");
+        picks(&mut ui, &mut app, "No");
+        assert_eq!(app.jobs.len(), 0);
+        key(&mut ui, &mut app, Key::Enter);
+        picks(&mut ui, &mut app, "Run the program");
+        says(&mut ui, &mut app, "invoice.pdf failed");
+        assert!(!ran.exists());
+
+        // one question for both
+        fs::set_permissions(&program, PermissionsExt::from_mode(0o644)).unwrap();
+        key(&mut ui, &mut app, Key::Enter);
+        says(&mut ui, &mut app, "It is really a program");
+        says(&mut ui, &mut app, "It is not marked as a program yet.");
+        picks(&mut ui, &mut app, "No");
+        assert_eq!(mode(&program), 0o644);
+        key(&mut ui, &mut app, Key::Enter);
+        picks(&mut ui, &mut app, "Make it executable and run");
+        until(&mut ui, &mut app, |_| mode(&program) == 0o744);
+    }
+
+    #[test]
+    fn a_disk_that_keeps_no_mark_is_said_and_not_asked_about_again() {
+        let (mut ui, mut app, home) = among("open-unkept", &[("note2", b"x")], "note2");
+        let script = home.join("go.sh");
+        fs::write(&script, "#!/bin/sh\n").unwrap();
+        // the change goes through, and the file stays as it was
+        app.allow_run(&mut ui, script, home.join("note2"), false);
+        says(&mut ui, &mut app, "does not keep the mark");
+        assert!(app.asks_to_run.is_none());
+    }
+
+    #[test]
     fn a_text_named_as_an_appimage_and_a_library_are_never_run() {
         let files: [(&str, &[u8]); 1] = [("x.AppImage", b"\0not a program")];
         let (mut ui, mut app, home) = among("open-fake", &files, "x.AppImage");
@@ -830,6 +935,9 @@ mod tests {
         says(&mut ui, &mut app, "Run in terminal");
         run(&mut ui, &mut app);
         testing::arrives(&home.join("ran"), "ran\n");
+        says(&mut ui, &mut app, "go.sh ended right away.");
+        // it names the menu's own words, which are looked for next
+        ui.toast("noted");
 
         fs::set_permissions(home.join("go.sh"), PermissionsExt::from_mode(0o644)).unwrap();
         ui.frame(&mut app, &mut Vec::new());
