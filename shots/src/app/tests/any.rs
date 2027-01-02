@@ -56,6 +56,37 @@ impl Rig {
         rig
     }
 
+    /// The same with four of its layers in a group, which is chosen.
+    fn bound() -> Self {
+        let mut rig = Self::full();
+        let ids: Vec<u32> = rig.layers()[1..5].iter().map(|layer| layer.id).collect();
+        rig.app.choose(1, false);
+        (rig.app.with, rig.app.with_which) = (ids.clone(), ids[0]);
+        rig.ctrl('g');
+        assert!(
+            rig.app.layer().is_group() && rig.app.history.now.parts(rig.app.active()).len() == 5
+        );
+        rig
+    }
+
+    /// One of those that are in it is chosen.
+    fn inside() -> Self {
+        let mut rig = Self::bound();
+        let nth = rig.app.active() - 2;
+        rig.app.choose(nth, false);
+        rig.settle();
+        rig
+    }
+
+    /// Two are marked that are in no group.
+    fn marked() -> Self {
+        let mut rig = Self::full();
+        rig.app.choose(2, false);
+        rig.app.mark_with(3, true);
+        rig.settle();
+        rig
+    }
+
     /// All hangs together.
     fn check(&self, after: &str) {
         let layers = self.layers();
@@ -70,6 +101,9 @@ impl Rig {
                 "{after}: what hides lets something through"
             );
         }
+        assert!(self.app.history.now.has_sound_groups(), "{after}: {:?}", self.tree());
+        let rows = self.app.rows();
+        assert!(self.app.chosen.is_none_or(|nth| rows.contains(&nth)), "{after}: out of sight");
         let [w, h] = scene::result(self.app.size(), &self.app.history.now);
         assert!(w > 0 && h > 0, "{after}");
     }
@@ -77,14 +111,20 @@ impl Rig {
 
 #[test]
 fn everything_in_the_menus_does_something() {
-    let many = menus::all(&Rig::full().app).len();
-    assert!(many > 60, "{many}");
-    at_once(many, |nth| {
-        let mut rig = Rig::full();
+    // where a layer is chosen, a group, one that is in it, and several
+    let rigs: [fn() -> Rig; 4] = [Rig::full, Rig::bound, Rig::inside, Rig::marked];
+    let of = |rig: usize| menus::all(&rigs[rig]().app).len();
+    let all: Vec<(usize, usize)> =
+        (0..rigs.len()).flat_map(|rig| (0..of(rig)).map(move |nth| (rig, nth))).collect();
+    assert!(all.len() > 240, "{}", all.len());
+    at_once(all.len(), |nth| {
+        let (rig, nth) = all[nth];
+        let mut rig = rigs[rig]();
         let (name, act) = menus::all(&rig.app).swap_remove(nth);
         let tell = |rig: &Rig| {
             let app = &rig.app;
             let hand = (app.tool, app.by, app.chosen, app.on_mask, app.has_panel, app.lists);
+            let hand = (hand, app.shut.clone(), app.others);
             let sight = (app.looks_back, app.view, app.is_closed, app.asks, app.said.clone());
             (hand, sight, app.history.now.clone())
         };
@@ -102,10 +142,11 @@ fn everything_in_the_menus_does_something() {
 fn whatever_is_done_can_be_taken_back() {
     let letters: Vec<char> =
         Tool::ALL.iter().map(|(.., key)| *key).chain("f1234567+-[]yw0".chars()).collect();
-    at_once(12, |nth| {
+    at_once(16, |nth| {
         let seed = nth as u64 + 1;
         let mut dice = Dice(0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(seed));
         let mut rig = match seed % 3 {
+            0 if seed.is_multiple_of(2) => Rig::bound(),
             0 => Rig::halves(),
             1 => Rig::full(),
             _ => {
@@ -142,8 +183,8 @@ fn whatever_is_done_can_be_taken_back() {
                     format!("{key:?}")
                 }
                 3 => {
-                    let letter =
-                        dice.one_of(&['z', 'z', 'y', 'j', 'd', 'e', 'a', 'i', '+', '-', 'c']);
+                    let letter = dice
+                        .one_of(&['z', 'z', 'y', 'j', 'd', 'e', 'a', 'i', '+', '-', 'c', 'g', 'g']);
                     rig.press(KeyEvent { ctrl: true, shift: held[0], ..KeyEvent::of_char(letter) });
                     format!("ctrl {letter} {}", held[0])
                 }

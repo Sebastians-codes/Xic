@@ -6,16 +6,18 @@ use std::sync::Arc;
 
 use crate::base::{Base, Care};
 use crate::draw::{Ink, Sheet, from_box, from_oval, smooth};
+use crate::heal::{AROUND, Field, SMALL, Search, window};
 use crate::history::Doc;
-use crate::layers::{Fill, Kind, Layer, Placed};
-use crate::letters::Letters;
+use crate::layers::{Fill, Kind, Placed};
+use crate::letters::{Letters, Script};
 use crate::marks::{Mark, What, disc, lens, letters, times};
-use crate::mask::{Baked, Held, Stroke, part};
+use crate::mask::{Baked, Held, Lays, Stroke, part};
 use crate::mix::{Blend, laid, toward};
 use crate::pixels::{Pixels, Rgb, over};
+use crate::rim::{around, freed};
 use crate::tune::{Knob, Tuner};
 use crate::veil::Veil;
-use crate::view::{Area, At, View, ordered, sides};
+use crate::view::{Area, At, View, around_all, ordered, sides};
 
 /// What a marker lets through.
 const MARKER: f32 = 0.42;
@@ -72,11 +74,13 @@ impl Scene<'_> {
     /// Those below the `end`th.
     fn lay_until(&self, end: usize, sheet: &mut Sheet<'_>, view: View, care: Care) {
         let mut kept = Kept::default();
-        (0..end).for_each(|nth| self.lay_layer(nth, sheet, (view, care), None, &mut kept));
+        for nth in (0..end).filter(|nth| self.doc.is_laid(*nth, |of| of < end)) {
+            self.lay_layer(nth, sheet, (view, care), None, &mut kept);
+        }
     }
 
-    /// Lays one over what is there. `photo` is the picture itself as it is to be laid, where somebody
-    /// has that.
+    /// Lays one over what is there, and with a group all that is in it. `photo` is the picture itself as it
+    /// is to be laid, where somebody has that.
     pub fn lay_layer(
         &self,
         nth: usize,
@@ -87,7 +91,7 @@ impl Scene<'_> {
     ) {
         let layer = &self.doc.layers[nth];
         // what hides did so in each picture already
-        if !layer.is_seen || layer.hides() {
+        if !self.doc.is_seen(nth) || layer.hides() {
             return;
         }
         let (w, h, is_plain) = (sheet.w, sheet.h, layer.is_plain());
@@ -95,9 +99,7 @@ impl Scene<'_> {
             Kind::Mark(mark) if is_plain && !layer.is_change() => {
                 return self.lay_mark(sheet, (nth, mark), view, care);
             }
-            Kind::Photo
-                if is_plain && !self.doc.layers[..nth].iter().any(|below| below.is_seen) =>
-            {
+            Kind::Photo if is_plain && !(0..nth).any(|below| self.doc.is_seen(below)) => {
                 return match photo {
                     Some(photo) => sheet.of.copy_from_slice(photo),
                     None => self.ground(sheet, view, care),
@@ -105,7 +107,9 @@ impl Scene<'_> {
             }
             _ => {}
         }
-        let mut own = if layer.is_change() { sheet.of.to_vec() } else { vec![0; w * h] };
+        // what makes something of all that is below it begins with that, and so does what is only a bond
+        let is_change = layer.is_change() || layer.is_group() && !layer.is_apart();
+        let mut own = if is_change { sheet.of.to_vec() } else { vec![0; w * h] };
         let of = &mut Sheet { w, h, of: &mut own };
         match &layer.kind {
             Kind::Photo => match photo {
@@ -115,11 +119,11 @@ impl Scene<'_> {
             Kind::Placed(placed) => self.lay_placed(of, placed, view, care),
             Kind::Mark(Mark { what: What::Spot(_), .. }) => {
                 // one dark is enough for all of them
-                let is_spot = |layer: &Layer| {
-                    layer.is_seen
-                        && matches!(&layer.kind, Kind::Mark(Mark { what: What::Spot(_), .. }))
+                let is_spot = |nth: usize| {
+                    let is_one = self.doc.mark(nth).map(|mark| matches!(mark.what, What::Spot(_)));
+                    is_one == Some(true) && self.doc.is_seen(nth)
                 };
-                if self.doc.layers[..nth].iter().any(is_spot) {
+                if (0..nth).any(is_spot) {
                     return;
                 }
                 self.dim(of, view);
@@ -133,13 +137,32 @@ impl Scene<'_> {
                 }
             }
             Kind::Filter(filter, set) => filter.lay(*set, of, view, self.base.area()),
+            Kind::Curves(curves) => curves.lay(of),
+            Kind::Group(_) => {
+                for nth in self.doc.parts(nth).filter(|own| *own != nth) {
+                    self.lay_layer(nth, of, (view, care), photo, kept);
+                }
+            }
         }
         let cover = layer.has_mask().map(|mask| {
             let baked = kept.masks.entry(layer.id).or_default();
             mask.cover([w, h], view, baked)
         });
+        // at the edge of something there is some of what was behind it, which stays there
+        if let (Some(mask), Some(cover), false) = (layer.has_mask(), &cover, is_change)
+            && let Some(edge) = mask.edge()
+        {
+            let mut edge = match edge == **mask {
+                true => cover.clone(),
+                false => edge.cover([w, h], view, &mut None),
+            };
+            // what somebody painted in once more is wanted as it is there
+            let is_wanted = |(edge, cover): &(&mut u8, &u8)| **cover > edge.saturating_add(8);
+            edge.iter_mut().zip(cover).filter(is_wanted).for_each(|(edge, _)| *edge = 255);
+            freed(&mut own, &edge, w, around(self.base.area()[1], view.scale));
+        }
         let much = (i32::from(layer.much.clamp(0, 100)) * 255 / 100) as u8;
-        let takes_place = layer.is_change() && layer.blend == Blend::Normal;
+        let takes_place = is_change && layer.blend == Blend::Normal;
         sheet.in_rows(|first, pixels| {
             let from = first * w;
             for (nth, pixel) in pixels.iter_mut().enumerate() {
@@ -193,10 +216,20 @@ impl Scene<'_> {
     ) {
         let id = self.doc.layers[nth].id;
         // what takes its colours from below is another as soon as that is
-        let below = strokes.iter().any(|stroke| stroke.takes.is_some()).then(|| {
-            let layers = self.doc.layers[..nth].to_vec();
+        let below = strokes.iter().any(|stroke| stroke.lays.is_of_below()).then(|| {
+            // what hides is gone from below wherever it lies itself
+            let above = (nth..self.doc.layers.len())
+                .filter(|at| self.doc.layers[*at].hides() && self.doc.is_seen(*at));
+            let mut layers = self.doc.below(nth);
+            layers.extend(above.map(|at| self.doc.layers[at].clone()));
             Doc { layers, ..self.doc.clone() }
         });
+        let (was, fields) = kept.fields.entry(id).or_default();
+        if *was != below {
+            fields.clear();
+            was.clone_from(&below);
+        }
+        fields.retain(|(of, _)| strokes.contains(of));
         let by = (view, [sheet.w, sheet.h], care, below);
         let done = match kept.paint.get(&id) {
             Some(was) if was.by == by && strokes.get(..was.of.len()) == Some(was.of.as_slice()) => {
@@ -210,23 +243,55 @@ impl Scene<'_> {
                 let (of, sheet) = (strokes[..at].to_vec(), sheet.of.to_vec());
                 kept.paint.insert(id, Painted { by: by.clone(), of, sheet });
             }
-            self.lay_stroke(sheet, (nth, stroke), view, care);
+            let field = matches!(stroke.lays, Lays::Healed(_)).then(|| {
+                if let Some((_, field)) = fields.iter().find(|(of, _)| of == stroke) {
+                    return field.clone();
+                }
+                let field = self.field(nth, &healed(&strokes[..=at])).map(Arc::new);
+                fields.push((stroke.clone(), field.clone()));
+                field
+            });
+            self.lay_stroke(sheet, (nth, stroke, field.flatten().as_deref()), view, care);
         }
+    }
+
+    /// The light over the last of some strokes that heal, by all that is around it: what the others are
+    /// over tells nothing. It is the same from wherever one looks.
+    fn field(&self, nth: usize, strokes: &[&Stroke]) -> Option<Field> {
+        let stroke = strokes.last()?;
+        let (area, Lays::Healed(by)) = (stroke.area(), stroke.lays) else { return None };
+        let scale = (SMALL / sides(area).into_iter().fold(1.0, f32::max)).min(1.0);
+        let at = area[0].map(|v| (v - AROUND / scale).floor());
+        let size = [0, 1].map(|n| ((area[1][n] - at[n]) * scale + AROUND).ceil() as usize);
+        let view = View { scale, at };
+        let below = |by: At| {
+            let mut of = Pixels::clear(size[0], size[1]);
+            let view = View { at: [at[0] + by[0], at[1] + by[1]], ..view };
+            let sheet = &mut Sheet { w: of.w, h: of.h, of: &mut of.of };
+            self.lay_until(nth, sheet, view, Care::Done);
+            of
+        };
+        Field::of(view, &below([0.0; 2]), by.map(below).as_ref(), &gone(strokes, size, view))
     }
 
     fn lay_stroke(
         &self,
         sheet: &mut Sheet<'_>,
-        (nth, stroke): (usize, &Stroke),
+        (nth, stroke, field): (usize, &Stroke, Option<&Field>),
         view: View,
         care: Care,
     ) {
         let Some(cover) = stroke.cover([sheet.w, sheet.h], view) else { return };
         let (w, h) = (cover.w, cover.h);
-        let taken = stroke.takes.map(|by| {
+        let begin = view.place(cover.at.map(|v| v as f32));
+        let below = match stroke.lays {
+            Lays::Taken(by) | Lays::Healed(Some(by)) => Some(by),
+            Lays::Lit(_) => Some([0.0; 2]),
+            _ => None,
+        };
+        let below = below.map(|by| {
             let mut of = vec![0; w * h];
-            let at = view.place(cover.at.map(|v| v as f32));
-            let view = View { at: [at[0] + by[0], at[1] + by[1]], ..view };
+            let view = View { at: [begin[0] + by[0], begin[1] + by[1]], ..view };
             self.lay_until(nth, &mut Sheet { w, h, of: &mut of }, view, care);
             of
         });
@@ -236,29 +301,40 @@ impl Scene<'_> {
                 if *much == 0 {
                     continue;
                 }
-                if stroke.erases {
-                    let alpha = u32::from(part((*pixel >> 24) as u8, 255 - much));
-                    *pixel = *pixel & 0x00ff_ffff | alpha << 24;
-                    continue;
-                }
-                *pixel = match &taken {
-                    Some(taken) => laid(*pixel, taken[row * w + x], *much, Blend::Normal),
-                    None => {
-                        over(pixel, stroke.color, f32::from(*much) / 255.0);
+                let below = below.as_ref().map(|below| below[row * w + x]);
+                let top = match stroke.lays {
+                    Lays::Color(color) => {
+                        over(pixel, color, f32::from(*much) / 255.0);
                         continue;
                     }
+                    Lays::Nothing => {
+                        let alpha = u32::from(part((*pixel >> 24) as u8, 255 - much));
+                        *pixel = *pixel & 0x00ff_ffff | alpha << 24;
+                        continue;
+                    }
+                    Lays::Taken(_) => below.unwrap_or(0),
+                    Lays::Healed(_) => {
+                        let Some(field) = field else { continue };
+                        let at = [x, row].map(|v| (v as f32 + 0.5) / view.scale);
+                        healing(field.at([begin[0] + at[0], begin[1] + at[1]]), below)
+                    }
+                    // with what was made lighter already, so that it goes on from there
+                    Lays::Lit(by) => lit(laid(below.unwrap_or(0), *pixel, 255, Blend::Normal), by),
                 };
+                *pixel = laid(*pixel, top, *much, Blend::Normal);
             }
         }
     }
 
     /// How far beside something what is made of it depends on, in pixels of the picture.
     pub fn reach(&self) -> f32 {
-        let reach = |layer: &Layer| match layer.kind {
-            Kind::Filter(filter, set) if layer.is_seen => filter.reach(set, self.base.area()),
+        let reach = |nth: usize| match self.doc.layers[nth].kind {
+            Kind::Filter(filter, set) if self.doc.is_seen(nth) => {
+                filter.reach(set, self.base.area())
+            }
             _ => 0.0,
         };
-        self.doc.layers.iter().map(reach).sum()
+        (0..self.doc.layers.len()).map(reach).sum()
     }
 
     /// Takes light from all that is in no spot.
@@ -314,7 +390,7 @@ impl Scene<'_> {
                     false => sheet.line(&way, wide, ink),
                 }
             }
-            What::Text { at, says, .. } => {
+            What::Text { at, says, script, .. } => {
                 let Some(fonts) = self.fonts else { return };
                 let high = letters(mark.wide) * view.scale;
                 let mut inked = (mark.color, shadow * 0.7);
@@ -325,7 +401,7 @@ impl Scene<'_> {
                     sheet.frame(plate, (0.0, high * 0.26), true, ink);
                     inked = (readable(mark.color), 0.0);
                 }
-                fonts.lay(sheet, (says, high), view.shown(*at), inked);
+                fonts.face(script).lay(sheet, (says, high), view.shown(*at), inked);
             }
             What::Number(at, nth) => self.lay_number(sheet, mark, (view.shown(*at), *nth), view),
             What::Zoom { from, to } => {
@@ -346,7 +422,7 @@ impl Scene<'_> {
         sheet.shape(area, Ink { color: plate, cover: 1.0, shadow }, far);
         let fine = round * 0.13;
         sheet.shape(area, Ink::plain(rim), |from| (far(from) + fine).abs() - fine / 2.0);
-        let Some(fonts) = self.fonts else { return };
+        let Some(fonts) = self.fonts.map(|fonts| fonts.face(&Script::default())) else { return };
         let says = nth.to_string();
         let high = round * [1.55, 1.2, 0.95][(says.len() - 1).min(2)];
         let [wide, tall] = fonts.room(&says, high);
@@ -418,11 +494,98 @@ impl Scene<'_> {
     }
 }
 
+/// Those that heal.
+fn healed(strokes: &[Held<Stroke>]) -> Vec<&Stroke> {
+    strokes.iter().filter(|of| matches!(of.lays, Lays::Healed(_))).map(|of| &**of).collect()
+}
+
+/// Which pixels of a sheet any of some strokes touches.
+fn gone(strokes: &[&Stroke], size @ [w, h]: [usize; 2], view: View) -> Vec<bool> {
+    let mut gone = vec![false; w * h];
+    for cover in strokes.iter().filter_map(|stroke| stroke.cover(size, view)) {
+        for (row, covers) in cover.of.chunks_exact(cover.w).enumerate() {
+            let line = &mut gone[(cover.at[1] + row) * w + cover.at[0]..][..cover.w];
+            line.iter_mut().zip(covers).for_each(|(gone, cover)| *gone |= *cover > 0);
+        }
+    }
+    gone
+}
+
+/// The light of what is around it, with what is fine of another place if there is one.
+fn healing([r, g, b, there]: [f32; 4], from: Option<u32>) -> u32 {
+    let [seen, fine @ ..] = from.unwrap_or(0xff00_0000).to_be_bytes().map(f32::from);
+    let [r, g, b] = [r + fine[0], g + fine[1], b + fine[2]].map(|v| (v + 0.5) as u8);
+    u32::from_be_bytes([(seen * there + 0.5) as u8, r, g, b])
+}
+
+/// A pixel with so much more light, 1 to -1: most in the middle, so that black and white stay so.
+fn lit(of: u32, by: f32) -> u32 {
+    let [alpha, rgb @ ..] = of.to_be_bytes();
+    let [r, g, b] = rgb.map(|v| f32::from(v) / 255.0);
+    let light = r * 0.3 + g * 0.59 + b * 0.11;
+    // of each colour as much more, so that it stays that colour
+    let more = light.powf((-by * 0.9).exp2()) / light.max(1e-4);
+    let [r, g, b] = [r, g, b].map(|v| ((v * more).min(1.0) * 255.0 + 0.5) as u8);
+    u32::from_be_bytes([alpha, r, g, b])
+}
+
+/// How far beside a stroke that heals there is something that could be in its place, by what lies below
+/// the `nth` layer. `None` where nothing is.
+pub fn healed_from(
+    base: &Base,
+    doc: &Doc,
+    fonts: Option<&Letters>,
+    (nth, stroke): (usize, &Held<Stroke>),
+) -> Option<At> {
+    let Kind::Paint(strokes) = &doc.layers.get(nth)?.kind else { return None };
+    let strokes = healed(&strokes[..=strokes.iter().position(|of| of == stroke)?]);
+    let over = made_over(base, doc);
+    let base = over.as_ref().unwrap_or(base);
+    let scene = Scene { base, doc, fonts };
+    let area = stroke.area();
+    let long = sides(area).into_iter().fold(1.0, f32::max);
+    // for something small it is worth looking further
+    let times = (120.0 / long).clamp(3.0, 8.0);
+    let seen = |most: f32| {
+        let (size, view) = window(area, base.size(), most, times)?;
+        let mut of = Pixels::clear(size[0], size[1]);
+        let sheet = &mut Sheet { w: of.w, h: of.h, of: &mut of.of };
+        scene.lay_until(nth, sheet, view, Care::Done);
+        Some((of, gone(&strokes, size, view), gone(&[stroke], size, view), view.scale))
+    };
+    // from far first, and what was found there from near
+    let (of, all, own, scale) = seen(40.0)?;
+    let search = Search::new(&of, &all, &own)?;
+    let best = search.all(times, 2);
+    let rough = search.near(&best, 1)?;
+    let place = |at: [i32; 2], scale: f32| at.map(|v| (v as f32 / scale).round());
+    if scale >= 1.0 {
+        return Some(place(rough, 1.0));
+    }
+    let near = || {
+        let (of, all, own, finer) = seen(160.0)?;
+        let search = Search::new(&of, &all, &own)?;
+        let times = finer / scale;
+        let some: Vec<[i32; 2]> = [rough]
+            .iter()
+            .chain(&best)
+            .take(3)
+            .map(|at| at.map(|v| (v as f32 * times).round() as i32))
+            .collect();
+        Some(place(search.near(&some, (times * 1.5).ceil() as i32)?, finer))
+    };
+    near().or(Some(place(rough, scale)))
+}
+
+/// The light over the strokes of a layer that heal, and what it was made of.
+type Fields = (Option<Doc>, Vec<(Held<Stroke>, Option<Arc<Field>>)>);
+
 /// Parts of layers that stay as they are while one works on them.
 #[derive(Default)]
 pub struct Kept {
     masks: HashMap<u32, Option<Baked>>,
     paint: HashMap<u32, Painted>,
+    fields: HashMap<u32, Fields>,
 }
 
 impl Kept {
@@ -431,6 +594,7 @@ impl Kept {
         let is_there = |id: &u32| doc.layers.iter().any(|layer| layer.id == *id);
         self.masks.retain(|id, _| is_there(id));
         self.paint.retain(|id, _| is_there(id));
+        self.fields.retain(|id, _| is_there(id));
     }
 }
 
@@ -471,7 +635,7 @@ fn lay_fill(sheet: &mut Sheet<'_>, fill: Fill, view: View, all: Area) {
 }
 
 /// What comes of some layers by themselves, as one picture that lies where they did. `None` where
-/// nothing is seen of them.
+/// nothing is seen of them. What a group does with those that are in it counts only if it is among them.
 pub fn merged(
     base: &Base,
     doc: &Doc,
@@ -483,21 +647,28 @@ pub fn merged(
     let scene = Scene { base, doc, fonts };
     let all = base.area()[1];
     // what reaches out of the picture is kept too, but not without end
-    let area = which.iter().filter_map(|nth| doc.layers[*nth].area()).fold(
-        [[0.0; 2], all],
-        |[a, b], [c, d]| {
+    let ends = |nth: &usize| {
+        let layer = &doc.layers[*nth];
+        layer.is_group() || matches!(layer.kind, Kind::Placed(_) | Kind::Paint(_))
+    };
+    // only of these it is known where they end, as a mark may have a shadow
+    let first = match which.iter().all(ends) {
+        true => around_all(which.iter().filter_map(|nth| doc.layers[*nth].area()))?,
+        false => [[0.0; 2], all],
+    };
+    let area =
+        which.iter().filter_map(|nth| doc.layers[*nth].area()).fold(first, |[a, b], [c, d]| {
             [0, 1].map(|end| {
                 [0, 1].map(|side| match end {
                     0 => a[side].min(c[side].floor() - 8.0).max(-all[side] / 2.0).floor(),
                     _ => b[side].max(d[side].ceil() + 8.0).min(all[side] * 1.5).ceil(),
                 })
             })
-        },
-    );
+        });
     let [w, h] = sides(area).map(|side| side as usize);
     let mut out = Pixels::clear(w, h);
     let (view, mut kept) = (View { scale: 1.0, at: area[0] }, Kept::default());
-    for nth in which {
+    for nth in which.iter().filter(|nth| doc.is_laid(**nth, |of| which.contains(&of))) {
         let sheet = &mut Sheet { w, h, of: &mut out.of };
         scene.lay_layer(*nth, sheet, (view, Care::Done), None, &mut kept);
     }
@@ -559,6 +730,29 @@ pub fn finished(base: &Base, doc: &Doc, fonts: Option<&Letters>) -> Pixels {
         inner(&wider.of, w, more, &mut out);
     }
     scene.lay_stand(&mut Sheet { w, h, of: &mut out.of }, view);
+    out
+}
+
+/// What is saved, made smaller where a side of it would be longer than `most`.
+pub fn shown(base: &Base, doc: &Doc, fonts: Option<&Letters>, most: usize) -> Pixels {
+    let longest = result(base.size(), doc).into_iter().max().unwrap_or(1);
+    let part = (most as f32 / longest as f32).min(1.0);
+    let size = ((f32::from(doc.size) * part) as i16).max(1);
+    finished(base, &Doc { size, ..doc.clone() }, fonts)
+}
+
+/// A picture with all its layers, no side of it longer than `most`, and not on its ground.
+pub fn small(base: &Base, doc: &Doc, fonts: Option<&Letters>, most: f32) -> Pixels {
+    let area = kept([[0.0; 2], doc.shape.size(base.size())], doc.cut);
+    let [w, h] = sides(area);
+    let scale = (most / w.max(h)).min(1.0);
+    let over = (!doc.shape.is_plain()).then(|| base.made_over(doc.shape, 0, Some(scale)));
+    let base = over.as_ref().unwrap_or(base);
+    let [w, h] = [w, h].map(|side| (side * scale).round().max(1.0) as usize);
+    let mut out = Pixels::clear(w, h);
+    let view = View { scale, at: area[0] };
+    let sheet = &mut Sheet { w, h, of: &mut out.of };
+    Scene { base, doc, fonts }.lay_all(sheet, view, Care::Quick);
     out
 }
 
@@ -628,7 +822,7 @@ mod tests {
         assert!(steps(&done.of[50 * 200 + 60..][..80]) < 24);
         // nor does leaning, after which it lies elsewhere
         let mut doc = marked(vec![blur]);
-        doc.lie(base.size(), Shape { lean: 60, ..Shape::default() });
+        doc.lie(base.size(), Shape { lean: 60, tilts: [10, -25], ..Shape::default() });
         let [w, h] = result(base.size(), &doc);
         let done = finished(&base, &doc, None);
         assert!(steps(&done.of[h / 2 * w + w / 2 - 35..][..70]) < 24);
@@ -662,6 +856,92 @@ mod tests {
         let scene = Scene { base: &base, doc: &doc, fonts: None };
         scene.lay_all(&mut sheet, View::PLAIN, Care::Still);
         assert_eq!(of, finished(&base, &doc, None).of);
+    }
+
+    fn painted(strokes: Vec<Held<Stroke>>) -> Doc {
+        let mut doc = Doc::default();
+        doc.push(Kind::Paint(strokes), None);
+        doc
+    }
+
+    fn stroke(way: &[At], wide: f32, lays: Lays) -> Held<Stroke> {
+        Held::new(Stroke { way: way.to_vec(), wide, soft: 0.2, much: 1.0, lays, within: None })
+    }
+
+    /// Cloth that gets lighter to the right, with a spot on it that is red.
+    fn cloth() -> (Base, Base) {
+        let plain = |x: usize, y: usize| {
+            let fine = if (x / 2 + y / 2).is_multiple_of(2) { 14 } else { 0 };
+            [60 + x as u8 / 3 + fine, 80 + x as u8 / 4 + fine, 90 + fine]
+        };
+        let (w, h) = (300, 200);
+        let of = |with: bool| {
+            let pixel = |nth: usize| {
+                let (x, y) = (nth % w, nth / w);
+                let is_spot = (x as f32 - 150.0).hypot(y as f32 - 100.0) < 12.0;
+                word(if with && is_spot { [230, 20, 20] } else { plain(x, y) }, 255)
+            };
+            Base::new(Pixels { w, h, of: (0..w * h).map(pixel).collect() })
+        };
+        (of(true), of(false))
+    }
+
+    /// How far two pictures are apart in a square of both, in the mean and at most.
+    fn apart(a: &Pixels, b: &Pixels, [from, to]: [usize; 2]) -> (f32, u8) {
+        let mut all = Vec::new();
+        for (x, y) in (from..to).flat_map(|y| (from + 50..to + 50).map(move |x| (x, y))) {
+            let [a, b] = [a, b].map(|of| of.of[y * of.w + x].to_be_bytes());
+            all.extend([1, 2, 3].map(|nth| a[nth].abs_diff(b[nth])));
+        }
+        let sum: f32 = all.iter().map(|v| f32::from(*v)).sum();
+        (sum / all.len() as f32, all.into_iter().max().unwrap_or(0))
+    }
+
+    #[test]
+    fn what_is_healed_is_as_if_nothing_had_been_there() {
+        let (base, clean) = cloth();
+        let over = stroke(&[[140.0, 100.0], [160.0, 100.0]], 32.0, Lays::Healed(None));
+        // first it is only the light around it
+        let doc = painted(vec![over.clone()]);
+        let first = finished(&base, &doc, None);
+        let (mean, most) = apart(&first, clean.whole().0, [82, 118]);
+        assert!(mean < 9.0 && most < 24, "{mean} {most}");
+        // and then the cloth too
+        let by = healed_from(&base, &doc, None, (1, &over)).unwrap();
+        let found = stroke(&[[140.0, 100.0], [160.0, 100.0]], 32.0, Lays::Healed(Some(by)));
+        let doc = painted(vec![found.clone()]);
+        let done = finished(&base, &doc, None);
+        let (mean, most) = apart(&done, clean.whole().0, [82, 118]);
+        assert!(mean < 1.5 && most < 8, "{mean} {most} {by:?}");
+        // one beside it does not take the spot for what is around it, though it is still there below
+        let beside = stroke(&[[150.0, 118.0]], 20.0, Lays::Healed(None));
+        let done = finished(&base, &painted(vec![found, beside]), None);
+        let (mean, most) = apart(&done, clean.whole().0, [88, 128]);
+        assert!(mean < 9.0 && most < 24, "{mean} {most}");
+    }
+
+    #[test]
+    fn what_is_healed_is_the_same_from_near_and_from_far() {
+        let (base, _) = cloth();
+        let doc = painted(vec![stroke(&[[150.0, 100.0]], 40.0, Lays::Healed(Some([40.0, 0.0])))]);
+        let all = finished(&base, &doc, None).halved();
+        let half = finished(&base, &Doc { size: 50, ..doc }, None);
+        let (mean, _) = apart(&all, &half, [20, 60]);
+        assert!(mean < 2.0, "{mean}");
+    }
+
+    #[test]
+    fn each_stroke_of_light_adds_to_the_last() {
+        let base = Base::new(Pixels { w: 90, h: 60, of: vec![word([100, 60, 30], 255); 90 * 60] });
+        let over = |many: usize, by: f32| {
+            let all = (0..many).map(|_| stroke(&[[45.0, 30.0]], 30.0, Lays::Lit(by)));
+            let of = finished(&base, &painted(all.collect()), None);
+            assert_eq!(of.of[0], word([100, 60, 30], 255));
+            of.of[30 * 90 + 45].to_be_bytes()
+        };
+        let [_, r, g, b] = over(1, 1.0);
+        assert!(r > 130 && r < 220 && r.abs_diff((f32::from(b) * 100.0 / 30.0) as u8) < 6);
+        assert!(g > b && over(2, 1.0)[1] > r + 10 && over(1, -1.0)[1] < 80);
     }
 
     #[test]

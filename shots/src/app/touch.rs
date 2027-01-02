@@ -7,13 +7,11 @@ use super::dial::Bristle;
 use super::hand::{Hand, Held as Keys, NEAR, SLIP, minus, square};
 use super::tools::{BY_HAND, Tool, WAND};
 use super::{Msg, Shots};
-use crate::base::Base;
-use crate::history::Doc;
 use crate::layers::{Fill, Kind, Layer};
-use crate::letters::Letters;
-use crate::mask::{Held, Map, Mask, Piece, Stroke, alike};
-use crate::scene::merged;
-use crate::view::{Area, At, View, holds, sides};
+use crate::marks::Grip;
+use crate::mask::{Held, Lays, Map, Mask, Piece, Stroke};
+use crate::scene::healed_from;
+use crate::view::{Area, At, View, sides};
 
 /// How far above a layer it is taken to turn it, in pixels of the screen.
 const ABOVE: f32 = 26.0;
@@ -60,44 +58,30 @@ fn is_seen_at(layer: &Layer, at: At, near: f32) -> bool {
     is_there && layer.has_mask().is_none_or(|mask| shows(mask, at))
 }
 
-/// What hangs together with a place of a picture and is like it, for all that is seen or for one
-/// layer. `None` where there is nothing.
-fn alike_at(
-    (base, fonts): (&Base, Option<&Letters>),
-    doc: &Doc,
-    nth: usize,
-    (at, much): (At, i16),
-) -> Option<Piece> {
-    let of = |base: &Base, map: Map| {
-        let own = map.at(at);
-        if !holds(base.area(), own) || base.pixel(own) >> 24 == 0 {
-            return None;
-        }
-        let (bits, wide) = alike(base, own, much);
-        let map = map.then(&Map::of(|at| at.map(|v| v / wide)));
-        Some(Piece::Alike(Held::new(bits), map, true))
-    };
-    let shape = doc.shape;
-    let photo = || of(base, Map::of(|at| shape.source(base.size(), at)));
-    match &doc.layers.get(nth)?.kind {
-        Kind::Photo => photo(),
-        Kind::Placed(placed) => of(&placed.base, placed.map().back()?),
-        _ => {
-            let is_in = |nth: &usize| doc.layers[*nth].is_seen && !doc.layers[*nth].hides();
-            let which: Vec<usize> = (0..doc.layers.len()).filter(is_in).collect();
-            let (all, lies) = merged(base, doc, fonts, &which)?;
-            let first = all.size().map(|side| side / 2.0);
-            of(&all, Map::shift(minus(first, lies)))
-        }
-    }
-}
-
 impl Shots {
     /// What is drawn lies right over the chosen layer, but above all where that is a mark or the
-    /// picture: nobody wants to see nothing of it.
+    /// picture, or above all in their group: nobody wants to see nothing of it.
     pub fn over_which(&self) -> Option<usize> {
-        let layers = &self.history.now.layers;
-        self.chosen.filter(|nth| !matches!(layers[*nth].kind, Kind::Mark(_) | Kind::Photo))
+        let now = &self.history.now;
+        self.chosen.and_then(|nth| match now.layers[nth].kind {
+            Kind::Mark(_) | Kind::Photo => now.group_of(nth),
+            _ => Some(nth),
+        })
+    }
+
+    /// The same for what is made of the picture: that is to be right over it, below its light and all
+    /// that was drawn, as long as nothing covers it there.
+    fn over_photo(&self) -> Option<usize> {
+        let now = &self.history.now;
+        let over = self.over_which().or_else(|| {
+            let (photo, is_paint) =
+                (now.photo()?, |layer: &&Layer| matches!(layer.kind, Kind::Paint(_)));
+            let covers = |layer: &Layer| matches!(layer.kind, Kind::Placed(_) | Kind::Fill(_));
+            let above = &now.layers[photo + 1..];
+            let painted = above.iter().take_while(is_paint).count();
+            (!above.iter().any(covers)).then_some(photo + painted)
+        });
+        over.filter(|nth| nth + 1 < now.layers.len())
     }
 
     /// Where the chosen layer can be taken, in the picture: its corners from the first around, and
@@ -113,6 +97,16 @@ impl Shots {
                 None => return Vec::new(),
             },
             Kind::Fill(Fill::Fade(ends, ..)) => return ends.to_vec(),
+            Kind::Group(_) => {
+                let (now, nth) = (&self.history.now, self.active());
+                let Some(area) = now.area(nth).filter(|_| now.is_free(nth)) else {
+                    return Vec::new();
+                };
+                if !now.turns(nth) {
+                    return crate::marks::corners(area).to_vec();
+                }
+                crate::marks::corners(area)
+            }
             _ => return Vec::new(),
         };
         let [top, foot] = [middle([corners[0], corners[1]]), middle([corners[2], corners[3]])];
@@ -127,7 +121,7 @@ impl Shots {
     pub fn handle(&self, at: At) -> Option<Handle> {
         let places = self.handles();
         let is_at = |place: &At| far(*place, at) <= self.near() * 1.4;
-        if places.len() < 5 {
+        if places.len() < 4 {
             return None;
         }
         let nth = places.iter().position(is_at)?;
@@ -146,16 +140,25 @@ impl Shots {
         self.history.now.pick.as_ref().is_some_and(|pick| shows(pick, at))
     }
 
-    /// The layer that can be moved there: the chosen one before the others, then what lies above.
+    /// The layer that can be moved there, or its group: the chosen one before the others, then what lies
+    /// above.
     pub fn free_at(&self, at: At) -> Option<usize> {
-        let layers = &self.history.now.layers;
-        let near = NEAR / self.view.scale;
+        let (now, near) = (&self.history.now, NEAR / self.view.scale);
         let is_there = |nth: &usize| {
-            layers.get(*nth).is_some_and(|layer| {
-                layer.is_seen && layer.is_free() && is_seen_at(layer, at, near)
-            })
+            let layer = &now.layers[*nth];
+            let mask = now.group_of(*nth).and_then(|group| now.layers[group].has_mask());
+            now.is_seen(*nth)
+                && layer.is_free()
+                && is_seen_at(layer, at, near)
+                && mask.is_none_or(|mask| shows(mask, at))
         };
-        self.chosen.into_iter().chain((0..layers.len()).rev()).find(is_there)
+        let chosen = self.chosen.filter(|nth| now.parts(*nth).any(|nth| is_there(&nth)));
+        chosen.or_else(|| (0..now.layers.len()).rev().find(is_there).map(|nth| self.meant(nth)))
+    }
+
+    /// The mark one takes hold of with the tool that moves layers, where it goes by itself.
+    fn mark_alone(&self, at: At) -> Option<(usize, Grip)> {
+        self.grip(at).filter(|(nth, _)| self.tool != Tool::Move || self.meant(*nth) == *nth)
     }
 
     /// Whether a right click there is about something: of a layer, or of what is chosen. Takes hold of
@@ -168,18 +171,55 @@ impl Shots {
         if !self.tool.draws() && self.tool != Tool::Move {
             return false;
         }
-        let Some(nth) = self.grip(at).map(|(nth, _)| nth).or_else(|| self.free_at(at)) else {
+        let Some(nth) = self.mark_alone(at).map(|(nth, _)| nth).or_else(|| self.free_at(at)) else {
             return false;
         };
         (self.chosen, self.on_mask) = (Some(nth), false);
         true
     }
 
-    pub fn press_move(&mut self, shown: At, at: At) {
+    /// Whether the corners of a layer pull it into shape, and do not size it.
+    pub fn pulls(&self) -> bool {
+        self.others[Tool::Move as usize]
+    }
+
+    /// Has one of the corners in the hand, to pull a layer into another shape by it.
+    fn press_corner(&mut self, nth: usize, corner: usize, at: At) {
+        if self.layer().is_group() {
+            return self
+                .tell("Merge the group first (Ctrl+E): then it can be pulled by its corners");
+        }
+        let Some(layer) = self.with_corners(nth) else {
+            return self.tell("There is nothing of it that could be pulled");
+        };
+        self.history.begin();
+        self.history.now.layers[nth] = layer;
+        self.on_mask = false;
+        self.hand = Some(Hand::PullsCorner { nth, corner, from: at, has_moved: false });
+    }
+
+    /// Goes with that corner as far as the hand went, as long as it is a shape a picture can have.
+    pub fn pull_corner_to(&mut self, nth: usize, corner: usize, by: At) {
+        let before = self.history.before().and_then(|doc| doc.layers.get(nth));
+        let corners = match before.map(|layer| (&layer.kind, layer.area())) {
+            Some((Kind::Placed(placed), _)) => placed.corners(),
+            Some((_, Some(area))) => crate::marks::corners(area),
+            _ => return,
+        };
+        let Kind::Placed(placed) = &mut self.history.now.layers[nth].kind else { return };
+        placed.pull(corner, [corners[corner][0] + by[0], corners[corner][1] + by[1]]);
+    }
+
+    pub fn press_move(&mut self, shown: At, at: At, held: Keys) {
         if let Some((nth, end)) = self.end_at(at) {
             self.history.begin();
             self.hand = Some(Hand::PullsEnd { nth, end });
         } else if let Some((handle, nth)) = self.handle(at).zip(self.chosen) {
+            if let Handle::Corner(corner) = handle
+                && held.ctrl != self.pulls()
+            {
+                return self.press_corner(nth, corner, at);
+            }
             self.history.begin();
             self.hand = Some(Hand::Shapes { nth, handle, from: at });
         } else if self.picks_at(at) {
@@ -188,7 +228,7 @@ impl Shots {
                 self.history.go_on();
                 self.hand = Some(Hand::Carries { last: at, has_moved: false });
             }
-        } else if let Some((nth, grip)) = self.grip(at) {
+        } else if let Some((nth, grip)) = self.mark_alone(at) {
             (self.chosen, self.on_mask) = (Some(nth), false);
             self.history.begin();
             self.hand = Some(Hand::Pulls { nth, grip, last: at, has_moved: false });
@@ -205,20 +245,19 @@ impl Shots {
     /// Sizes a layer so that the corner across stays where it is, or turns it around its middle. From
     /// how it was each time: what goes back goes all the way back.
     pub fn shape_to(&mut self, nth: usize, handle: Handle, [from, to]: [At; 2], is_even: bool) {
-        let Some(was) = self.history.before().and_then(|doc| doc.layers.get(nth)).cloned() else {
-            return;
-        };
+        let Some(mut doc) = self.history.before().cloned() else { return };
+        let Some(was) = doc.layers.get(nth) else { return };
         let corners = match &was.kind {
             Kind::Placed(placed) => placed.corners(),
-            _ => was.area().map(crate::marks::corners).unwrap_or_default(),
+            _ => doc.area(nth).map(crate::marks::corners).unwrap_or_default(),
         };
-        let map = match handle {
+        let (around, turn, grows) = match handle {
             Handle::Corner(corner) => {
                 let across = corners[(corner + 2) % 4];
                 let (way, hand) = (minus(from, across), minus(to, across));
                 let long = (way[0] * way[0] + way[1] * way[1]).max(1.0);
                 let grows = ((hand[0] * way[0] + hand[1] * way[1]) / long).max(0.02);
-                Map::around(across, 0.0, grows)
+                (across, 0.0, grows)
             }
             Handle::Turn => {
                 let around = middle([corners[0], corners[2]]);
@@ -235,12 +274,12 @@ impl Shots {
                     let step = std::f32::consts::PI / 12.0;
                     turn = ((was + turn) / step).round() * step - was;
                 }
-                Map::around(around, turn, 1.0)
+                (around, turn, 1.0)
             }
         };
-        let mut layer = was;
-        layer.carry(&map);
-        self.history.now.layers[nth] = layer;
+        doc.reshape(nth, around, turn, grows);
+        self.history.now = doc;
+        self.measure_all(nth);
     }
 
     pub fn press_brush(&mut self, at: At, held: Keys) {
@@ -259,6 +298,15 @@ impl Shots {
         }
         let on_mask = self.on_mask && self.layer().mask.is_some();
         let erases = self.tool == Tool::Eraser;
+        let lays = match self.tool {
+            Tool::Eraser => Lays::Nothing,
+            Tool::Clone if !on_mask => Lays::Taken(self.takes.unwrap_or_default()),
+            Tool::Heal if !on_mask => Lays::Healed(None),
+            Tool::Lighten if !on_mask => {
+                Lays::Lit(if self.others[Tool::Lighten as usize] { -1.0 } else { 1.0 })
+            }
+            _ => Lays::Color(self.lay_ink()),
+        };
         // with Shift it goes on from where the last one ended
         let way = match self.dab.filter(|_| held.shift) {
             Some(last) => vec![last, at],
@@ -270,9 +318,7 @@ impl Shots {
             wide: self.brush_wide(),
             soft,
             much,
-            color: self.ink(),
-            erases,
-            takes: self.takes.filter(|_| self.tool == Tool::Clone && !on_mask),
+            lays,
             within: self.history.now.pick.clone(),
         });
         self.dab = Some(at);
@@ -298,7 +344,10 @@ impl Shots {
         let nth = match is_paint && self.chosen.is_some() {
             true => active,
             false => {
-                let over = self.over_which();
+                let over = match lays.is_of_below() {
+                    true => self.over_photo(),
+                    false => self.over_which(),
+                };
                 self.history.now.push(Kind::Paint(Vec::new()), over)
             }
         };
@@ -337,6 +386,29 @@ impl Shots {
         self.dab = Some(at);
     }
 
+    /// Has what was healed last get what is fine of another place, as soon as one is found.
+    pub fn has_painted(&mut self, ui: &mut Ui<Self>, nth: usize) {
+        let Ok(base) = self.base.clone() else { return };
+        let Some(Kind::Paint(strokes)) = self.history.now.layers.get(nth).map(|of| &of.kind) else {
+            return;
+        };
+        let Some(stroke) = strokes.last().filter(|of| of.lays == Lays::Healed(None)).cloned()
+        else {
+            return;
+        };
+        let (doc, fonts) = (self.history.now.clone(), self.fonts.clone());
+        ui.spawn(move |_| {
+            let by = healed_from(&base, &doc, fonts.as_deref(), (nth, &stroke));
+            match by {
+                Some(_) => {
+                    let now = Stroke { lays: Lays::Healed(by), ..(*stroke).clone() };
+                    Msg::Healed(stroke, Held::new(now))
+                }
+                None => Msg::Act(super::Act::No),
+            }
+        });
+    }
+
     pub fn press_fade(&mut self, at: At) {
         if let Some((nth, end)) = self.end_at(at).filter(|_| !self.on_mask) {
             self.history.begin();
@@ -349,7 +421,7 @@ impl Shots {
             true => self.active(),
             false => {
                 let is_clear = !self.others[Tool::Fade as usize];
-                let fill = Fill::Fade([at; 2], [self.ink(), [0; 3]], is_clear);
+                let fill = Fill::Fade([at; 2], [self.lay_ink(), [0; 3]], is_clear);
                 let over = self.over_which();
                 self.history.now.push(Kind::Fill(fill), over)
             }
@@ -402,15 +474,20 @@ impl Shots {
         }
     }
 
-    pub fn press_select(&mut self, ui: &mut Ui<Self>, at: At, held: Keys) {
+    /// What is done with what is chosen, by the keys that are held.
+    pub fn how(&self, held: Keys) -> How {
         let has_pick = self.history.now.pick.is_some();
-        let how = match held {
+        match held {
             Keys { ctrl: true, .. } if has_pick => How::Takes,
             Keys { shift: true, .. } if has_pick => How::Adds,
             _ => How::Only,
-        };
+        }
+    }
+
+    pub fn press_select(&mut self, at: At, held: Keys) {
+        let how = self.how(held);
         if self.by == WAND {
-            return self.wave(ui, at, how);
+            return self.press_wand(at, how);
         }
         self.history.begin();
         self.hand = Some(match how == How::Only && self.picks_at(at) {
@@ -419,22 +496,6 @@ impl Shots {
                 self.lasso = vec![at];
                 Hand::Picks { from: at, how }
             }
-        });
-    }
-
-    /// Has what is like a place be chosen, as soon as that is found.
-    fn wave(&mut self, ui: &mut Ui<Self>, at: At, how: How) {
-        let Ok(base) = self.base.clone() else { return };
-        let (doc, fonts) = (Box::new(self.history.now.clone()), self.fonts.clone());
-        let (nth, much, edge) = (self.active(), self.alike, self.edge_wide());
-        ui.spawn(move |_| {
-            let piece = alike_at((&base, fonts.as_deref()), &doc, nth, (at, much));
-            let pick = match piece {
-                Some(piece) => with(doc.pick.as_deref(), how, edge, piece),
-                // where there is nothing, nothing is another than it was
-                None => return Msg::Act(super::Act::No),
-            };
-            Msg::Alike(doc, pick)
         });
     }
 
@@ -479,7 +540,7 @@ impl Shots {
 }
 
 /// What is chosen after one more piece of it, its edge as soft as it is to be.
-fn with(before: Option<&Mask>, how: How, edge: f32, piece: Piece) -> Mask {
+pub fn with(before: Option<&Mask>, how: How, edge: f32, piece: Piece) -> Mask {
     let piece = match (how, piece) {
         (How::Takes, Piece::Box(area, _)) => Piece::Box(area, false),
         (How::Takes, Piece::Oval(area, _)) => Piece::Oval(area, false),

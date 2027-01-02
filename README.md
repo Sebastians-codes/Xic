@@ -14,8 +14,8 @@ A Wayland desktop in six programs, written in Rust.
   be chosen to open them (Settings, Default apps).
 - **copies** has what you copied, texts and pictures, to copy it again.
 - **shots** edits pictures: cut a screenshot, point at something and blur what is
-  nobody's business, or work on a photo in layers, with masks, filters, brushes
-  and a magic wand.
+  nobody's business, or work on a photo in layers, with masks, filters, curves, a
+  healing brush and a magic wand, set it straight, and go on another day.
 
 The last four are programs for the terminal, and start in the one you choose.
 

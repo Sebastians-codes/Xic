@@ -14,6 +14,13 @@ pub fn sides([a, b]: Area) -> At {
     [b[0] - a[0], b[1] - a[1]]
 }
 
+/// The area that has all of some in it, if there are any.
+pub fn around_all(all: impl IntoIterator<Item = Area>) -> Option<Area> {
+    all.into_iter().reduce(|[a, b], [c, d]| {
+        [[a[0].min(c[0]), a[1].min(c[1])], [b[0].max(d[0]), b[1].max(d[1])]]
+    })
+}
+
 pub fn holds([a, b]: Area, at: At) -> bool {
     (a[0]..=b[0]).contains(&at[0]) && (a[1]..=b[1]).contains(&at[1])
 }

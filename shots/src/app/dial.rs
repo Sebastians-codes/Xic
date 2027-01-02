@@ -5,6 +5,7 @@ use crate::filter::{FILTERS, Filter};
 use crate::history::Doc;
 use crate::layers::Kind;
 use crate::mask::Map;
+use crate::save::Export;
 use crate::shape::Shape;
 use crate::stand::{GROUNDS, Stand};
 use crate::tune::{Knob, LOOKS, Tune};
@@ -14,6 +15,8 @@ use crate::view::At;
 pub enum Dial {
     Tune(Knob),
     Lean,
+    /// From which side it is seen: how much larger it is at its right, or at its top.
+    Tilt(usize),
     Size,
     Look,
     Ground,
@@ -34,6 +37,8 @@ pub enum Dial {
     Edge,
     /// The colour one draws with.
     Ink(usize),
+    /// How good the file is that is saved.
+    Quality,
 }
 
 /// What a brush is like.
@@ -60,6 +65,7 @@ impl Dial {
         match self {
             Dial::Tune(knob) => Knob::ALL[knob as usize].1,
             Dial::Lean => "lean",
+            Dial::Tilt(nth) => ["sideways", "upright"][nth],
             Dial::Size => "size",
             Dial::Look => "look",
             Dial::Ground => "ground",
@@ -75,6 +81,7 @@ impl Dial {
             Dial::Alike => "reach",
             Dial::Edge => "soft edge",
             Dial::Ink(nth) => ["hue", "fullness", "lightness"][nth],
+            Dial::Quality => "quality",
         }
     }
 
@@ -88,6 +95,7 @@ impl Dial {
         match self {
             Dial::Tune(knob) => [knob.least(), 100, 0],
             Dial::Lean => [-Shape::MOST, Shape::MOST, 0],
+            Dial::Tilt(_) => [-Shape::FAR, Shape::FAR, 0],
             Dial::Size => [10, 200, 100],
             Dial::Much => [0, 100, 100],
             Dial::Large => [2, 400, 100],
@@ -97,10 +105,11 @@ impl Dial {
             Dial::Brush(Bristle::Size) => [1, 400, 36],
             Dial::Brush(Bristle::Soft) => [0, 100, 40],
             Dial::Brush(Bristle::Much) => [1, 100, 100],
-            Dial::Alike => [1, 100, 14],
+            Dial::Alike => [1, 100, 30],
             Dial::Edge => [0, 100, 0],
             Dial::Ink(0) => [0, 359, 0],
             Dial::Ink(nth) => [0, 100, [0, 100, 50][nth]],
+            Dial::Quality => [10, 100, Export::default().quality],
             Dial::Look => [0, LOOKS.len() as i16 - 1, 0],
             Dial::Ground => [0, GROUNDS.len() as i16 - 1, 0],
             Dial::Margin => [0, 100, Stand::on(crate::stand::Ground::Own).margin],
@@ -147,7 +156,7 @@ impl Dial {
 
     /// It is not the picture's, but that of what one holds.
     pub fn is_hand(self) -> bool {
-        matches!(self, Dial::Brush(_) | Dial::Alike | Dial::Edge | Dial::Ink(_))
+        matches!(self, Dial::Brush(_) | Dial::Alike | Dial::Edge | Dial::Ink(_) | Dial::Quality)
     }
 
     /// How far it is slid, for the layer that is chosen where it is one of a layer's.
@@ -161,6 +170,7 @@ impl Dial {
         match self {
             Dial::Tune(knob) => doc.tune_of(chosen).of(knob),
             Dial::Lean => doc.shape.lean,
+            Dial::Tilt(nth) => doc.shape.tilts[nth],
             Dial::Size => doc.size,
             Dial::Look => (0..LOOKS.len())
                 .find(|nth| look(*nth, auto) == doc.tune_of(chosen))
@@ -185,7 +195,7 @@ impl Dial {
                 Some(Kind::Filter(_, set)) => set[nth],
                 _ => 0,
             },
-            Dial::Brush(_) | Dial::Alike | Dial::Edge | Dial::Ink(_) => 0,
+            Dial::Brush(_) | Dial::Alike | Dial::Edge | Dial::Ink(_) | Dial::Quality => 0,
         }
     }
 
@@ -205,11 +215,16 @@ impl Dial {
                 let tune = doc.tune_mut(chosen);
                 *tune = tune.with(knob, to);
             }
-            Dial::Lean => {
+            Dial::Lean | Dial::Tilt(_) => {
                 // from how it was, and not from one little step to the next: what hides something
                 // would get larger with each
                 doc.clone_from(before);
-                doc.lie(of, Shape { lean: to, ..before.shape });
+                let mut shape = before.shape;
+                match self {
+                    Dial::Tilt(nth) => shape.tilts[nth] = to,
+                    _ => shape.lean = to,
+                }
+                doc.lie(of, shape);
             }
             Dial::Size => doc.size = to,
             Dial::Look => *doc.tune_mut(chosen) = look(to as usize, auto),
@@ -260,7 +275,7 @@ impl Dial {
                     _ => {}
                 }
             }
-            Dial::Brush(_) | Dial::Alike | Dial::Edge | Dial::Ink(_) => {}
+            Dial::Brush(_) | Dial::Alike | Dial::Edge | Dial::Ink(_) | Dial::Quality => {}
         }
     }
 
@@ -293,8 +308,10 @@ impl Dial {
             | Dial::Large
             | Dial::Much
             | Dial::Ink(_)
+            | Dial::Quality
             | Dial::Brush(Bristle::Much | Bristle::Soft) => format!("{to} %"),
             Dial::Tune(knob) if knob.least() < 0 && to > 0 => format!("+{to}"),
+            Dial::Tilt(_) if to > 0 => format!("+{to}"),
             _ => to.to_string(),
         }
     }
@@ -317,7 +334,8 @@ impl Dial {
             Dial::Set(_, nth) => 31 + nth as u32,
             Dial::Edge => 40,
             Dial::Alike => 41,
-            Dial::Brush(_) | Dial::Ink(_) => 42,
+            Dial::Brush(_) | Dial::Ink(_) | Dial::Quality => 42,
+            Dial::Tilt(nth) => 44 + nth as u32,
         }
     }
 }

@@ -5,7 +5,7 @@ use qxtui::core::Ui;
 
 use super::lay::RATIOS;
 use super::touch::{Handle, How};
-use super::{EDGE, OWN, Shots, Tool, edits};
+use super::{EDGE, Shots, Tool};
 use crate::layers::Kind;
 use crate::marks::{Grip, Mark, What, corners, pull_corner};
 use crate::mask::Map;
@@ -71,6 +71,8 @@ pub enum Hand {
         from: At,
         how: How,
     },
+    /// The wand, which has all it knows to itself.
+    Waves,
     /// It moves the line around what is chosen.
     MovesPick {
         last: At,
@@ -86,6 +88,13 @@ pub enum Hand {
         nth: usize,
         handle: Handle,
         from: At,
+    },
+    /// It pulls a corner of it, and that alone.
+    PullsCorner {
+        nth: usize,
+        corner: usize,
+        from: At,
+        has_moved: bool,
     },
     /// It moves the picture: a place of the room.
     Moves {
@@ -207,7 +216,7 @@ impl Shots {
         let now = &self.history.now;
         let all = (0..now.layers.len()).rev();
         self.chosen.into_iter().chain(all).find_map(|nth| {
-            let mark = now.mark(nth).filter(|_| now.layers[nth].is_seen)?;
+            let mark = now.mark(nth).filter(|_| now.is_seen(nth))?;
             // the ends of one that is not chosen are not shown
             let grip = mark.grip(at, self.near())?;
             Some((nth, if self.chosen == Some(nth) { grip } else { Grip::Whole }))
@@ -266,7 +275,7 @@ impl Shots {
         self.hand = Some(Hand::Moves { last: shown });
     }
 
-    pub fn press(&mut self, ui: &mut Ui<Self>, shown: At, held: Held) {
+    pub fn press(&mut self, shown: At, held: Held) {
         let at = self.view.place(shown);
         self.said = None;
         self.write_out();
@@ -275,9 +284,8 @@ impl Shots {
         }
         if self.picks {
             if let Some(color) = self.color_at(at) {
-                (self.own, self.color, self.picks) = (Some(color), OWN, false);
-                self.tells = edits::told(color);
-                self.recolor(color, false);
+                self.take_ink(color);
+                self.keep_ink();
             }
             return;
         }
@@ -291,9 +299,9 @@ impl Shots {
         }
         match self.tool {
             tool if tool.paints() => return self.press_brush(at, held),
-            Tool::Select => return self.press_select(ui, at, held),
+            Tool::Select => return self.press_select(at, held),
             Tool::Fade => return self.press_fade(at),
-            Tool::Move => return self.press_move(shown, at),
+            Tool::Move => return self.press_move(shown, at, held),
             tool if !tool.draws() => {
                 self.hand = Some(Hand::LooksBack);
                 self.looks_back = true;
@@ -328,7 +336,7 @@ impl Shots {
         };
         self.history.begin();
         let is_other = self.others[self.tool as usize];
-        let mark = Mark { what, color: self.ink(), wide: self.width(), is_other };
+        let mark = Mark { what, color: self.lay_ink(), wide: self.width(), is_other };
         let nth = self.history.now.push(Kind::Mark(mark), over);
         self.chosen = None;
         self.hand = Some(Hand::Draws { nth, from: at });
@@ -336,7 +344,9 @@ impl Shots {
 
     pub fn moved(&mut self, shown: At, held: Held) {
         let at = self.view.place(shown);
-        let Some(mut hand) = self.hand else { return };
+        let Some(mut hand) = self.hand else {
+            return self.wand_points(Some((at, self.how(held))));
+        };
         match &mut hand {
             Hand::Draws { nth, from } => {
                 let Some(mark) = self.history.now.mark_mut(*nth) else { return };
@@ -441,6 +451,7 @@ impl Shots {
             }
             Hand::PullsEnd { nth, end } => self.pull_end(*nth, *end, at),
             Hand::Picks { from, how } => self.pick_to(*from, at, *how, held.shift),
+            Hand::Waves => self.wave_to(at),
             Hand::MovesPick { last, has_moved } => {
                 self.carry_pick(minus(at, *last));
                 (*last, *has_moved) = (at, true);
@@ -452,6 +463,13 @@ impl Shots {
                 }
                 self.carry(by);
                 (*last, *has_moved) = (at, true);
+            }
+            Hand::PullsCorner { nth, corner, from, has_moved } => {
+                let by = minus(at, *from);
+                if *has_moved || by[0].hypot(by[1]) * self.view.scale >= 3.0 {
+                    self.pull_corner_to(*nth, *corner, by);
+                    *has_moved = true;
+                }
             }
             Hand::Shapes { nth, handle, from } => {
                 self.shape_to(*nth, *handle, [*from, at], held.shift);
@@ -466,7 +484,7 @@ impl Shots {
         ordered(area).map(|at| [0, 1].map(|side| at[side].clamp(all[0][side], all[1][side])))
     }
 
-    pub fn let_go(&mut self) {
+    pub fn let_go(&mut self, ui: &mut Ui<Self>) {
         let Some(hand) = self.hand.take() else { return };
         match hand {
             Hand::Draws { nth, .. } => {
@@ -495,19 +513,25 @@ impl Shots {
             }
             Hand::Moves { .. } => {}
             Hand::LooksBack => self.looks_back = false,
-            Hand::Paints { .. } | Hand::PullsEnd { .. } | Hand::Shapes { .. } => {
-                self.history.settle();
+            Hand::Paints { nth, on_mask } => {
+                if self.history.settle() && !on_mask {
+                    self.has_painted(ui, nth);
+                }
             }
+            Hand::PullsEnd { .. } | Hand::Shapes { .. } => _ = self.history.settle(),
             Hand::Fades { nth, from, on_mask } => self.has_faded(nth, from, on_mask),
             Hand::Picks { how, .. } => self.has_picked(how),
+            Hand::Waves => self.let_wand_go(),
             Hand::MovesPick { has_moved: true, .. } => _ = self.history.settle(),
             // a click lets go of what is chosen
             Hand::MovesPick { .. } => {
                 self.history.drop_it();
                 self.pick(None);
             }
-            Hand::Carries { has_moved: true, .. } => _ = self.history.settle(),
-            Hand::Carries { .. } => self.put_back(),
+            Hand::Carries { has_moved: true, .. } | Hand::PullsCorner { has_moved: true, .. } => {
+                self.history.settle();
+            }
+            Hand::Carries { .. } | Hand::PullsCorner { .. } => self.put_back(),
         }
     }
 
@@ -515,6 +539,7 @@ impl Shots {
     pub fn let_it_be(&mut self) {
         match self.hand.take() {
             Some(Hand::LooksBack) => self.looks_back = false,
+            Some(Hand::Waves) => self.let_wand_be(),
             Some(Hand::Moves { .. }) | None => {}
             Some(_) => self.put_back(),
         }
@@ -556,7 +581,7 @@ impl Shots {
 
     /// What is seen is to go along at once.
     pub fn has_hand(&self) -> bool {
-        self.hand.is_some() || self.holds.is_some()
+        self.hand.is_some() || self.holds.is_some() || self.bend.is_held()
     }
 }
 

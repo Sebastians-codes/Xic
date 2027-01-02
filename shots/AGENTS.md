@@ -1,8 +1,8 @@
 # shots: rules for working here
 
-Edits a picture, in layers with masks and filters: cuts, turns, lights and frames it, paints on it, points
-at things in it and hides what is private. A screenshot is done in a few seconds all the same: nobody has
-to know of layers to draw an arrow. Rust, on the Rust QxTui.
+Edits a picture, in layers with masks and filters: cuts, turns, straightens, lights and frames it, heals
+and paints on it, points at things in it and hides what is private. A screenshot is done in a few
+seconds all the same: nobody has to know of layers to draw an arrow. Rust, on the Rust QxTui.
 
 It lives in xic's repository and is installed with it. The rules here hold for this folder; those of
 `xic/CLAUDE.md` are for xic. What it knows of the desktop comes from `../desk` (see its `AGENTS.md`).
@@ -13,12 +13,21 @@ It lives in xic's repository and is installed with it. The rules here hold for t
 - The picture it was given is never changed. What came of it goes on the clipboard (Enter) or beside
   the picture under a name that nothing has (Ctrl+S); saving once more goes over that one alone.
 - It opens what `ffmpeg` can read. What is made of a photo is saved as a JPEG unless something can be
-  seen through, all else as a PNG.
+  seen through, all else as a PNG; the save page (Ctrl+Shift+S) has another format, how good it is, and
+  says how large the file gets.
+- A saved photo tells what the first one told: when, with what, where, and what its colours mean. The
+  page can leave out where, or all but the colours. What is told is written anew from facts that are
+  known (`about`) and never passed on as it was: a camera puts a small picture of the whole in there.
+- The layers can be kept too, in a `.shots` file beside the picture (`work`). Ctrl+S then saves that one.
+  It has all that is hidden in full, and says so where it is made: it is to go on with, not to give away.
+  In front of it stands what it looks like, as a PNG, which has nothing of what is hidden: `files` shows
+  that by itself, so the first 24 bytes and where that PNG is stay as they are in every version.
 - It edits one picture, made of layers: the picture itself, others laid on it, paint, marks, and filters
   and light for all that is below them. Each can have a mask, an opacity and one of ten ways to lie
-  over the rest. They live as long as the window does: what is saved is one flat picture.
+  over the rest. Layers can be in a group, which has these too, and is moved, sized, hidden, copied and
+  merged as one.
 - Each tool does one thing that is seen at once, has one way it usually draws and at most one other, and
-  little to set.
+  little to set. Only a text has more: its font, and how that stands.
 - All that is done is kept beside the picture until it is saved (`history::Doc`) and can be changed: what
   was drawn is taken again, a dial slid back, a piece cut larger.
 - What is hidden can't be had back from the picture: it is made of the means of large squares, and
@@ -28,19 +37,30 @@ It lives in xic's repository and is installed with it. The rules here hold for t
 
 ## Parts
     pixels  a picture in memory, PNG in and out. Pure
-    open    pictures of all other kinds, by `ffmpeg`, and the JPEG a photo is saved as
+    open    pictures of all other kinds, by `ffmpeg`, and the JPEG or WebP one is saved as
+    about   what the file of a photo tells beside its pixels, read and written anew. Pure
+    unpack  what is packed in a PNG beside its pixels. Pure
+    work    a picture with all of its layers as a file, and back. Pure
     view    which part of the picture is in sight, and how large. Pure
-    shape   how it lies: mirrored, turned, leaning; where each place is then. Pure
+    shape   how it lies: mirrored, turned, leaning, seen from another side; where each place is then. Pure
     tune    its light and colours, the looks made of them, and the light a picture wants. Pure
+    curve   the line that makes each light another one, and how much there is of each. Pure
     stand   the ground it stands on, its margin, corners and shadow. Pure
     marks   what is drawn; where each is taken and how it is pulled. Pure
     layers  what a picture is made of, one over the other, and how each lies there. Pure
-    mask    what of a layer is seen and what is chosen of a picture, kept as it was drawn; the wand. Pure
+    groups  layers that go together: what is in which, and how one is moved in and out. Pure
+    mask    what of a layer is seen and what is chosen of a picture, kept as it was drawn. Pure
+    wand    what hangs together with a place, and by itself up to where. Pure
+    cut     the cheapest line between what is surely one thing and what is surely not. Pure
+    thing   a whole thing by a piece of it, or by what was painted over, and what of a piece goes with a
+            place. Pure
+    rim     the outline of what was found, down to the share each pixel has in it. Pure
+    heal    a smooth light from all around a place, and where the fine of it can be taken from. Pure
     mix     how one layer lies over what is below it. Pure
     filter  what can be made of all that lies below. Pure
     history all that was done to a picture, step by step back and again. Pure
     draw    lines and shapes by their distance from each pixel, soft edges and shadows. Pure
-    letters the font, and where its letters go
+    letters the fonts, and where their letters go
     base    the picture itself, near and from afar, and made over as it lies. Pure
     veil    what is hidden. Pure
     scene   a picture with all that was done, for the screen at any size and whole for the file: one way
@@ -59,9 +79,15 @@ It lives in xic's repository and is installed with it. The rules here hold for t
             thumbs  the small pictures in the list of the layers
             stage   the picture, the mouse, and the glide from view to view
             hand    what the mouse does on it with marks: draws, pulls, cuts, moves
-            touch   what it does with layers: paints, chooses a piece, moves, sizes and turns
+            touch   what it does with layers: paints, heals, chooses a piece, moves, sizes and turns
+            wave    what it does with the wand, and what a click would take
+            bend    what it and the keys do with the line of the curves
+            ink     the colours there are, and the one that is written
+            wheel   the wheel one takes any other from
             edits   what is done with layers, masks and what is chosen
-            typing  writing on the picture
+            groups  the rows of the list, what is marked in it, and what is done with groups
+            typing  writing on the picture, and the font of that
+            export  the save page, and what is saved
             foot    what can be done, and what came of it
 
 ## Rules
@@ -75,9 +101,33 @@ It lives in xic's repository and is installed with it. The rules here hold for t
   gets larger and smaller by it, and a text's corner across stays where it is.
 - What is drawn goes along as the picture is turned or leans. What hides something then hides at least
   that.
+- A group lies right above those that are in it, and none is in another. It changes nothing by being
+  one: only what it is given does. One that is told to (`Kind::Group(true)`) has its filters change what
+  is in it alone. Every change of the order goes through `Doc`, which keeps groups whole.
+- A corner that is pulled by itself goes where the hand goes, as long as the shape is one that something
+  flat can have, seen from somewhere. What has a mask, or is paint, is first made a picture of what is
+  seen of it. Where the corners are is kept and not the pixels, so it is as sharp as it can be and can
+  be taken back. What is drawn has its own handles, and is a picture once it is told to.
+- A picture that leans keeps its format and its middle, and one that is tilted the largest piece there is
+  without an empty corner, wherever that lies.
+- What is healed or cloned is kept as a stroke and where it takes from, and is made anew of what lies
+  below each time: it goes along with the light and never has a pixel that is hidden. Where a healing
+  stroke takes from is looked for once, as the button is let go.
 - Hiding comes before the light: what is blurred is so before anything else is made of it.
 - What is chosen of a picture is what the brush, the eraser, a gradient, Del, a new mask and a new filter
   are about, and nothing outside it changes. Nothing chosen means all of it.
+- The wand takes rather too little than too much: another click in the same place takes more, and what was
+  too much has to be found and taken away. So one click takes what is alike, the next the whole thing, and
+  what comes is seen before. The last touch is the one that is meant, whatever an earlier one said there.
+- Where the wand stops, and how its outline is fitted, is measured and not guessed: on many clicks at
+  random places of many pictures, and on outlines that are known. One nice picture proves nothing.
+- An outline is fitted in all pixels of the picture, also where the wand saw a smaller one, and what is
+  between two strands of hair is not in. What is right at an edge has as much of it as its colour tells.
+- What is half in at such an outline is half of something else. Where a layer is painted it gets the colour
+  of the thing alone there (`rim::freed`), worked out each time from the mask (`Mask::edge`): nothing of it
+  is kept, and an edge that is soft because one wants it so stays as it is.
+- A colour from the wheel is kept beside the others once something is drawn with it. Where there is no
+  room for the wheel there are its three dials.
 - What slides goes to the layer that is highlighted: its own light where it has some, and the picture's
   where it has none. What can't come of anything is faint or can't be had, and never does nothing.
 - Masks and what is chosen are kept as they were drawn, never as pixels of the screen: sharp at any size.
@@ -91,7 +141,8 @@ It lives in xic's repository and is installed with it. The rules here hold for t
   there. `lay` has a test for that. What changes the room of a part says so by `Shots::arrange`, as a
   widget is asked for its own only when its rectangle changes.
 - Lines are as wide as they look on a usual picture, so wider on a large one.
-- Painting, making small pictures, merging, the wand, encoding and saving are not done on the main thread.
+- Painting, making small pictures, merging, the wand, healing, asking for the fonts, encoding and saving
+  are not done on the main thread.
 - It is the one of the four that looks like a program with a mouse: menus, cards, buttons, sliders and
   signs, in the tones, accents and round shapes the others have (`desk::sketch`), and the view glides
   (`desk::glide`). The picture is the brightest thing there is. Where a terminal draws nothing, letters

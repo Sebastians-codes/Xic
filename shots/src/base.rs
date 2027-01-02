@@ -1,5 +1,8 @@
 //! A picture to work on: seen at any size, and made over as it lies. Pure.
 
+use std::sync::Arc;
+
+use crate::about::About;
 use crate::draw::Sheet;
 use crate::pixels::{Pixels, word};
 use crate::shape::Shape;
@@ -14,6 +17,11 @@ pub struct Base {
     /// moves does without the largest.
     halved: usize,
     size: At,
+    /// What its file tells beside the pixels, and that file where it can be had again from there.
+    pub about: About,
+    from: Option<Arc<[u8]>>,
+    /// It is a photo, and what is made of it is saved as one.
+    pub is_photo: bool,
 }
 
 /// How good it has to be.
@@ -46,7 +54,22 @@ impl Base {
             let half = last.halved();
             levels.push(half);
         }
-        Self { levels, halved, size }
+        Self { levels, halved, size, about: About::default(), from: None, is_photo: false }
+    }
+
+    /// A picture as it was read from a file with those bytes.
+    pub fn read(picture: Pixels, bytes: Vec<u8>, is_photo: bool) -> Self {
+        let about = About::of(&bytes);
+        // the others can only be read where they lie
+        let heads: [&[u8]; 3] = [b"\x89PNG", &[0xff, 0xd8], b"RIFF"];
+        let from = heads.iter().any(|head| bytes.starts_with(head)).then(|| bytes.into());
+        Self { about, from, is_photo, ..Self::new(picture) }
+    }
+
+    /// A file of it from which the same can be had again.
+    pub fn file(&self) -> Option<Arc<[u8]>> {
+        let made = || Some(self.about.into_png(self.levels[0].png()?).into());
+        self.from.clone().or_else(made)
     }
 
     pub fn size(&self) -> At {
@@ -101,7 +124,7 @@ impl Base {
         let wide = (1 << (self.halved + level)) as f32;
         let size = shape.size(self.size);
         let [w, h] = size.map(|side| (side / wide).ceil().max(1.0) as usize);
-        let is_rough = scale.is_some();
+        let (is_rough, lies) = (scale.is_some(), shape.lies(self.size));
         let mut out = Pixels::clear(w, h);
         if shape.is_plain() {
             out.of.clone_from(&from.of);
@@ -110,10 +133,10 @@ impl Base {
                 for (row, pixels) in part.chunks_exact_mut(w).enumerate() {
                     for (column, pixel) in pixels.iter_mut().enumerate() {
                         let at = [column, first + row].map(|at| (at as f32 + 0.5) * wide);
-                        let [x, y] = shape.source(self.size, at).map(|at| at / wide);
+                        let [x, y] = lies.back.at(at).map(|at| at / wide);
                         *pixel = match () {
                             // each of its pixels is one of those
-                            () if shape.lean == 0 => from.held(x, y),
+                            () if shape.is_even() => from.held(x, y),
                             () if is_rough => from.between(x, y),
                             () => from.curved(x, y),
                         };

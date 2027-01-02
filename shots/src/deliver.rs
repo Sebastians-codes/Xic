@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use desk::copies::{self, Ask, Told};
 
+use crate::base::Base;
 use crate::open;
-use crate::pixels::Pixels;
 
 /// Puts a PNG on the clipboard, or says why not.
 pub type Way = Arc<dyn Fn(Vec<u8>) -> Result<(), String> + Send + Sync>;
@@ -50,10 +50,10 @@ fn hand(png: &[u8]) -> io::Result<()> {
 }
 
 /// The picture that is on the clipboard, or why there is none.
-pub type From = Arc<dyn Fn() -> Result<Pixels, String> + Send + Sync>;
+pub type From = Arc<dyn Fn() -> Result<Arc<Base>, String> + Send + Sync>;
 
 /// One that was copied as such, or the file of one.
-pub fn pasted() -> Result<Pixels, String> {
+pub fn pasted() -> Result<Arc<Base>, String> {
     let of = |kind: &str| {
         let asked = Command::new("wl-paste").args(["--no-newline", "--type", kind]).output();
         match asked {
@@ -63,12 +63,12 @@ pub fn pasted() -> Result<Pixels, String> {
         }
     };
     if let Some(png) = of("image/png")? {
-        return Pixels::of_png(png).ok_or_else(|| "The copied picture is damaged".into());
+        return open::of_bytes(png).map(Arc::new);
     }
     let list = of("text/uri-list")?.unwrap_or_default();
     let path =
         file(&String::from_utf8_lossy(&list)).ok_or("There is no picture on the clipboard")?;
-    open::picture(&path)
+    open::base(&path)
 }
 
 /// The first file of a list of addresses, with what is written in it as %20 and the like.

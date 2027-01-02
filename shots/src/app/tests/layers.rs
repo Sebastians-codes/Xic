@@ -1,14 +1,15 @@
 //! What a picture is made of, and what is chosen of it, by hand and by keys.
 
 use super::*;
+use crate::app::dial::Bristle;
 use crate::app::signs::Draws;
 use crate::filter::Filter;
 use crate::layers::Placed;
 use crate::marks::corners;
-use crate::mask::{Map, Piece};
+use crate::mask::{Lays, Map, Piece};
+use crate::shape::Shape;
 
 const PLAIN: u32 = 0;
-const WAND_KEY: char = 'w';
 
 /// How much of a pixel is there.
 fn alpha(of: u32) -> u32 {
@@ -49,10 +50,10 @@ impl Rig {
     fn pull_exactly(&mut self, from: At, to: At, held: [bool; 2]) {
         let held = super::hand::Held { shift: held[0], ctrl: held[1] };
         let [from, to] = [from, to].map(|at| self.app.view.shown(at));
-        self.app.press(&mut self.ui, from, held);
+        self.app.press(from, held);
         self.app.moved([(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0], held);
         self.app.moved(to, held);
-        self.app.let_go();
+        self.app.let_go(&mut self.ui);
         self.settle();
     }
 
@@ -64,13 +65,13 @@ impl Rig {
     }
 
     /// Everything, as it would be saved.
-    fn made(&self) -> Pixels {
+    pub fn made(&self) -> Pixels {
         let base = self.app.base.as_ref().unwrap();
         finished(base, &self.app.history.now, self.app.fonts.as_deref())
     }
 
     /// What is seen at a place of the picture, as it would be saved.
-    fn at(&self, [x, y]: At) -> u32 {
+    pub(super) fn at(&self, [x, y]: At) -> u32 {
         let of = self.made();
         of.of[y as usize * of.w + x as usize]
     }
@@ -164,36 +165,6 @@ fn every_way_to_choose_has_its_shape() {
     rig.ctrl('z');
     let pick = rig.app.history.now.pick.clone().unwrap();
     assert_eq!(pick.of.len(), 1, "what was slid is one step");
-}
-
-#[test]
-fn the_wand_takes_what_is_alike_and_no_more() {
-    let mut rig = Rig::halves();
-    rig.press(KeyEvent::of_char(WAND_KEY));
-    assert!(rig.app.tool == Tool::Select && rig.app.by == WAND);
-    rig.click((20, 8));
-    rig.jobs();
-    assert_eq!(rig.bounds(), Some([[0.0, 0.0], [400.0, 400.0]]));
-    let other = rig.cell([600.0, 100.0]);
-    rig.mouse(MouseKind::Press, other, 0, SHIFT);
-    rig.mouse(MouseKind::Release, other, 0, SHIFT);
-    rig.jobs();
-    assert_eq!(rig.bounds(), Some(rig.app.all()));
-    rig.mouse(MouseKind::Press, (20, 8), 0, CTRL);
-    rig.mouse(MouseKind::Release, (20, 8), 0, CTRL);
-    rig.jobs();
-    assert_eq!(rig.bounds(), Some([[400.0, 0.0], [800.0, 400.0]]));
-    // it is gone, and there again
-    rig.key(Key::Delete);
-    assert_eq!((alpha(rig.at([600.0, 100.0])), rig.at([100.0, 100.0])), (0, SAND));
-    rig.ctrl('z');
-    assert_eq!(rig.at([600.0, 100.0]), GREY);
-    // with all of its reach it takes both
-    rig.press_on(Thing::Dial(Dial::Alike));
-    rig.app.slide(Dial::Alike, 100);
-    rig.click((20, 8));
-    rig.jobs();
-    assert_eq!(rig.bounds(), Some(rig.app.all()));
 }
 
 #[test]
@@ -302,6 +273,61 @@ fn layers_are_merged() {
 }
 
 #[test]
+fn what_is_painted_over_heals() {
+    // a stain on sand that is not all the same
+    let of = (0..800 * 400).map(|at| {
+        let (x, y) = (at % 800, at / 800);
+        let stain = (x as f32 - 300.0).hypot(y as f32 - 200.0) < 20.0;
+        if stain { 0xff30_2010 } else { SAND - (x / 3 % 3 * 0x0002_0202) as u32 }
+    });
+    let mut rig = Rig::of(100, 40, Ok(Base::new(Pixels { w: 800, h: 400, of: of.collect() })));
+    rig.typed("a");
+    rig.pull([500.0, 300.0], [600.0, 300.0], FREE);
+    rig.typed("J");
+    rig.app.slide(Dial::Brush(Bristle::Size), 70);
+    rig.pull([290.0, 200.0], [310.0, 200.0], FREE);
+    // it is right over the picture and not over what was drawn
+    assert_eq!(rig.names(), ["Picture", "Healed", "Arrow"]);
+    let lays = |rig: &Rig| match &rig.layers()[1].kind {
+        Kind::Paint(strokes) => strokes.last().unwrap().lays,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(lays(&rig), Lays::Healed(None));
+    let is_sand = |rig: &Rig| is_like(rig.at([300.0, 200.0]), SAND - 0x0002_0202);
+    assert!(is_sand(&rig), "{:x}", rig.at([300.0, 200.0]));
+    rig.jobs();
+    assert!(matches!(lays(&rig), Lays::Healed(Some(_))), "{:?}", lays(&rig));
+    assert!(is_sand(&rig), "{:x}", rig.at([300.0, 200.0]));
+    // what was found is no step by itself
+    rig.ctrl('z');
+    assert!(rig.names() == ["Picture", "Arrow"] && rig.at([300.0, 200.0]) == 0xff30_2010);
+    rig.ctrl('y');
+    assert!(matches!(lays(&rig), Lays::Healed(Some(_))));
+    // on a mask it is a brush like any other
+    rig.app.choose(1, false);
+    rig.act(Act::Mask);
+    rig.pull([290.0, 200.0], [310.0, 200.0], FREE);
+    assert!(rig.layers()[1].mask.is_some());
+}
+
+#[test]
+fn a_brush_makes_it_lighter_or_darker() {
+    let mut rig = Rig::new();
+    rig.typed("H");
+    assert!(rig.app.tool == Tool::Lighten && rig.has("lighter"), "{}", rig.text());
+    rig.pull([290.0, 200.0], [310.0, 200.0], FREE);
+    let light = rig.at([300.0, 200.0]);
+    assert!(light > GREY && rig.names() == ["Picture", "Lit"], "{light:x}");
+    rig.pull([290.0, 200.0], [310.0, 200.0], FREE);
+    assert!(rig.at([300.0, 200.0]) > light && rig.layers().len() == 2);
+    rig.typed("f");
+    rig.ctrl('z');
+    rig.ctrl('z');
+    rig.pull([290.0, 200.0], [310.0, 200.0], FREE);
+    assert!(rig.at([300.0, 200.0]) < GREY);
+}
+
+#[test]
 fn what_is_hidden_stays_so_whatever_is_done_with_the_layers() {
     // one pixel in two is white: of what is hidden nothing but the middle of both can be seen
     let of = (0..800 * 400).map(|at| if at % 2 == 0 { 0xffff_ffff } else { 0xff00_0000 });
@@ -349,6 +375,41 @@ fn what_is_hidden_stays_so_whatever_is_done_with_the_layers() {
     rig.press(KeyEvent { ctrl: true, shift: true, ..KeyEvent::of_char('e') });
     rig.jobs();
     assert!(!shows(&rig) && rig.names() == ["Merged"], "{:?}", rig.names());
+}
+
+#[test]
+fn what_is_hidden_stays_so_as_the_picture_is_seen_from_another_side() {
+    // stripes that are there still when it is tilted, and are gone in the mean of a square
+    let of = (0..800 * 400).map(|at| if at % 16 < 8 { 0xffff_ffff } else { 0xff00_0000 });
+    let mut rig = Rig::of(100, 40, Ok(Base::new(Pixels { w: 800, h: 400, of: of.collect() })));
+    let shows = |rig: &Rig, y: f32| {
+        let all = (0..32).map(|by| rig.at([300.0 + by as f32, y]) & 0xff);
+        all.into_iter().any(|of| !(50..210).contains(&of))
+    };
+    rig.typed("u");
+    rig.pull([200.0, 110.0], [500.0, 310.0], FREE);
+    let plain = rig.app.history.now.clone();
+    for tilts in [[0, 30], [-25, 0], [20, -35]] {
+        let shape = Shape { tilts, lean: 40, ..Shape::default() };
+        rig.app.history.step(|doc| {
+            doc.clone_from(&plain);
+            doc.lie([800.0, 400.0], shape);
+        });
+        assert!(shows(&rig, 25.0) && !shows(&rig, 200.0), "{tilts:?}");
+        // what is taken out of it there has no more than one sees
+        rig.app.choose(0, false);
+        rig.typed("q");
+        rig.pull([270.0, 170.0], [370.0, 230.0], FREE);
+        rig.ctrl('j');
+        let mut piece = rig.layers()[1].clone();
+        assert_eq!(rig.names()[1], "Piece");
+        piece.carry(&Map::shift([0.0, -175.0]));
+        rig.app.history.step(|doc| doc.layers.push(piece));
+        assert!(!shows(&rig, 25.0), "{tilts:?}");
+        // nor is there more of it as all is set back
+        rig.app.history.step(|doc| doc.lie([800.0, 400.0], Shape::default()));
+        assert!(!shows(&rig, 200.0), "{tilts:?}");
+    }
 }
 
 #[test]
@@ -752,4 +813,104 @@ fn what_lies_in_another_way_keeps_its_layers() {
     assert_eq!([rig.at([350.0, 200.0]), rig.at([450.0, 200.0])], [GREEN, GREY]);
     assert_eq!(rig.placed(1).corners(), corners([[300.0, 150.0], [500.0, 250.0]]));
     assert_ne!(PLAIN, rig.at([350.0, 200.0]));
+}
+
+#[test]
+fn a_layer_is_pulled_into_shape_by_its_corners() {
+    let mut rig = Rig::pasted();
+    rig.typed("v");
+    let corners_of = |rig: &Rig| rig.placed(1).corners();
+    let was = corners_of(&rig);
+    assert_eq!(was[0], [300.0, 150.0]);
+    rig.pull_exactly(was[1], [560.0, 100.0], CTRL);
+    let now = corners_of(&rig);
+    let near = |a: At, b: At| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.1;
+    assert!(near(now[1], [560.0, 100.0]) && [0, 2, 3].iter().all(|nth| near(now[*nth], was[*nth])));
+    assert!(rig.at([540.0, 125.0]) == GREEN && rig.at([460.0, 110.0]) == GREY);
+    // pulled by its corner it gets larger and keeps its shape
+    rig.pull_exactly(now[2], [now[2][0] + 50.0, now[2][1] + 40.0], FREE);
+    let larger = corners_of(&rig);
+    assert!(near(larger[0], now[0]) && larger[1][0] > now[1][0] + 10.0, "{larger:?}");
+    rig.ctrl('z');
+    // in the other way it is the other way round
+    rig.press_on(Thing::Tool(Tool::Move));
+    rig.typed("f");
+    assert!(rig.app.pulls());
+    rig.pull_exactly(now[3], [280.0, 300.0], FREE);
+    assert!(near(corners_of(&rig)[3], [280.0, 300.0]));
+    // where it can't go it stays, and neither that nor a click is a step
+    let (so_far, shape) = (rig.app.history.now.clone(), corners_of(&rig));
+    rig.pull_exactly(shape[0], [700.0, 380.0], FREE);
+    rig.pull_exactly(shape[2], shape[2], FREE);
+    assert!(rig.app.history.now == so_far);
+    rig.act(Act::Unpull);
+    assert!(rig.placed(1).pulled.is_none());
+    let [a, _, b, _] = corners_of(&rig);
+    assert_eq!([b[0] - a[0], b[1] - a[1]], [200.0, 100.0]);
+    for _ in 0..3 {
+        rig.ctrl('z');
+    }
+    assert_eq!(corners_of(&rig), was);
+}
+
+#[test]
+fn what_is_seen_of_a_piece_is_what_is_pulled() {
+    let mut rig = Rig::halves();
+    rig.typed("q");
+    let [a, b] = [[320.0, 100.0], [480.0, 220.0]];
+    rig.pull_exactly(a, b, FREE);
+    rig.ctrl('j');
+    // it has a mask that hides all but that, and is a picture of its own once it is pulled
+    assert!(rig.layers()[1].mask.is_some() && rig.placed(1).piece.is_some());
+    rig.pull_exactly(b, [520.0, 260.0], CTRL);
+    let placed = rig.placed(1);
+    assert!(rig.layers()[1].mask.is_none() && placed.piece.is_none());
+    assert_eq!(placed.base.size(), [160.0, 120.0]);
+    let corners = placed.corners();
+    assert!((corners[2][0] - 520.0).abs() < 0.1 && (corners[0][0] - 320.0).abs() < 0.1);
+    assert_eq!((rig.at([330.0, 110.0]), rig.at([505.0, 245.0])), (SAND, GREY));
+    rig.ctrl('z');
+    assert!(rig.layers()[1].mask.is_some());
+
+    // a text is a picture first, and then it is pulled like any other
+    rig.typed("t");
+    rig.click(rig.cell([100.0, 300.0]));
+    rig.typed("hello");
+    rig.key(Key::Enter);
+    let nth = rig.app.active();
+    assert!(rig.app.mark().is_some(), "{:?}", rig.names());
+    let (before, name) = (rig.made(), rig.app.layer().name());
+    rig.act(Act::Bake);
+    rig.jobs();
+    assert_eq!((rig.app.active(), rig.app.layer().name()), (nth, name));
+    assert!(far(&before, &rig.made()) <= 2);
+    rig.typed("v");
+    let corners = rig.placed(nth).corners();
+    rig.pull_exactly(corners[1], [corners[1][0] + 30.0, corners[1][1] - 30.0], CTRL);
+    assert!(rig.placed(nth).pulled.is_some());
+}
+
+#[test]
+fn what_is_hidden_is_not_to_be_had_by_pulling_over_it() {
+    let mut rig = Rig::new();
+    let of: Vec<u32> = (0..800 * 400).map(|at| if at % 2 == 0 { SAND } else { GREEN }).collect();
+    rig.app.base = Ok(Arc::new(Base::new(Pixels { w: 800, h: 400, of: of.clone() })));
+    rig.app.fetch = Arc::new(move || {
+        Ok(Arc::new(Base::new(Pixels { w: 200, h: 100, of: of[..20_000].to_vec() })))
+    });
+    rig.typed("u");
+    rig.pull_exactly([340.0, 160.0], [460.0, 240.0], FREE);
+    rig.key(Key::Escape);
+    rig.ctrl('v');
+    rig.jobs();
+    rig.typed("v");
+    let [_, b, ..] = rig.placed(2).corners();
+    rig.pull_exactly(b, [b[0] + 40.0, b[1] - 50.0], CTRL);
+    assert!(rig.placed(2).pulled.is_some());
+    let made = rig.made();
+    for y in 170..230 {
+        for pixel in &made.of[y * made.w + 350..][..100] {
+            assert!(*pixel != SAND && *pixel != GREEN);
+        }
+    }
 }

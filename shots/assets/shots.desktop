@@ -1,14 +1,15 @@
-# No MimeType: naming pictures here would make shots open them on every desktop where
-# no other choice is saved.
+# Only its own files: naming pictures here would make shots open them on every desktop
+# where no other choice is saved.
 [Desktop Entry]
 Type=Application
 Name=shots
 GenericName=Picture Editor
-Comment=Cut, turn and light a picture, point at things in it, hide what is private
+Comment=Edit pictures in layers, point at things in them, hide what is private
 Exec=@BIN@ %f
 Icon=shots
 Terminal=true
 Categories=Graphics;
+MimeType=application/x-shots;
 Keywords=image;photo;edit;screenshot;crop;rotate;arrow;blur;annotate;
 StartupNotify=false
 StartupWMClass=xic.shots

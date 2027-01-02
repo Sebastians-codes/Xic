@@ -9,6 +9,7 @@ use qxtui::terminal::{MouseEvent, MouseKind, PointerShape};
 use desk::sketch::cut;
 
 use super::lay::MARGIN;
+use super::tools::Tool;
 use super::{Act, Shots};
 
 #[derive(Default)]
@@ -24,7 +25,16 @@ type Word = (&'static str, &'static str, Act);
 /// What can be done right now, the most likely first.
 fn words(app: &Shots) -> Vec<Word> {
     if app.asks {
-        return vec![("Enter", "yes", Act::Yes), ("Esc", "no", Act::No)];
+        let (yes, no) = (("Enter", "yes", Act::Yes), ("Esc", "no", Act::No));
+        return match app.work {
+            Some(_) => vec![yes, no, ("S", "save its layers and close", Act::Save)],
+            None => vec![
+                yes,
+                no,
+                ("S", "save it and close", Act::Save),
+                ("L", "with its layers", Act::Layers),
+            ],
+        };
     }
     if app.base.is_err() {
         return vec![("Esc", "close", Act::Close)];
@@ -35,6 +45,9 @@ fn words(app: &Shots) -> Vec<Word> {
     }
     if app.picks {
         return vec![("Esc", "take no colour", Act::Pick)];
+    }
+    if app.tool == Tool::Save {
+        return vec![("Enter", "save the picture", Act::Export), ("Esc", "go back", Act::Leave)];
     }
     let is_cutting = app.is_cutting();
     let mut words = match is_cutting {
@@ -51,6 +64,11 @@ fn words(app: &Shots) -> Vec<Word> {
         words.push(("Ctrl J", "copy it to a layer", Act::Carve(false)));
         words.push(("Del", "delete it", Act::Clear));
         words.push(("Esc", "choose nothing", Act::PickNone));
+    } else if app.marked().len() > 1 {
+        if app.no_group().is_none() {
+            words.push(("Ctrl G", "group them", Act::Group));
+        }
+        words.push(("Del", "delete them", Act::Drop));
     } else if app.chosen.is_some() {
         words.push(("Del", "delete", Act::Remove));
         words.push(("Ctrl J", "double", Act::Double));

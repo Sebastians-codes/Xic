@@ -9,9 +9,12 @@ use qxtui::render::width;
 
 use super::Act;
 use super::dial::Dial;
+use super::ink::USED;
 use super::signs::Draws;
-use super::tools::{GROUPS, MANY, PICKS, Tool};
+use super::tools::{GROUPS, MANY, PICKS, TELLS, Tool};
 use crate::filter::{FILTERS, Filter};
+use crate::letters::STANDS;
+use crate::save::FORMATS;
 use crate::shape::Turn;
 use crate::stand::GROUNDS;
 use crate::tune::LOOKS;
@@ -29,6 +32,10 @@ pub const NAME: i32 = 11;
 pub const SAYS: i32 = 6;
 /// The least a dial takes, and the gap between two columns of them.
 const DIAL: i32 = 28;
+/// The same where it has no way to be slid along, but is pulled by what it says.
+const BARE: i32 = 15;
+/// The fewest and the most rows of the wheel a colour is mixed on. It is as wide as it is high.
+const WHEEL: [i32; 2] = [7, 10];
 const GAP: i32 = 3;
 /// The rows for what there is to set, above the picture.
 const OPTIONS: i32 = 5;
@@ -59,17 +66,32 @@ pub enum Thing {
     Color(usize),
     /// Takes a colour from the picture.
     Pick,
+    /// What a colour is mixed on; how it looks then, how one writes it, and those one had before.
+    Wheel,
+    Swatch,
+    Code,
+    Used(usize),
     Wide(usize),
     /// One of the two ways the tool has: the other one or not.
     Way(bool),
     /// One of the ways to choose a piece.
     By(usize),
     Ratio(usize),
+    /// What it is saved as, and what its file tells beside that.
+    Format(usize),
+    Keeps(usize),
+    /// What that is in this case, and how large the file is.
+    Tells,
+    Weight,
     Dial(Dial),
     /// One of the small pictures of a dial, its name in the last row.
     Small(Dial, usize),
     /// How much there is of each light.
     Lights,
+    /// The line one bends, which of them, and where its chosen place is.
+    Curve,
+    Line(usize),
+    Place,
     /// How large what comes of it is, in figures.
     Figures,
     Hint,
@@ -81,8 +103,14 @@ pub enum Thing {
     Near,
     /// How the chosen layer lies over the others.
     Blend,
-    /// A layer, whether it is seen, and its mask.
+    /// The font a text is written with, how its letters are, and where its lines stand.
+    Font,
+    Bold,
+    Leans,
+    Stands(usize),
+    /// A layer, whether it is seen, and its mask. Of a group whether one sees what is in it.
     Layer(usize),
+    Fold(usize),
     Eye(usize),
     Mask(usize),
 }
@@ -107,6 +135,14 @@ pub struct Plan {
     pub panel: i32,
 }
 
+/// A layer in the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub nth: usize,
+    pub has_mask: bool,
+    pub is_group: bool,
+}
+
 /// What the layout depends on, beside the room there is.
 #[derive(Clone, Debug, Default)]
 pub struct Shows {
@@ -115,9 +151,11 @@ pub struct Shows {
     pub dial: usize,
     /// The filter that is chosen.
     pub filter: Option<Filter>,
-    /// For each layer whether it has a mask, the lowest first; and how many of them are out of sight
-    /// above those that are seen.
-    pub layers: Vec<bool>,
+    /// A piece is chosen with the wand.
+    pub has_wand: bool,
+    /// The layers of the list, the highest first; and how many of them are out of sight above those that
+    /// are seen.
+    pub layers: Vec<Row>,
     pub first: usize,
     /// A window without room for both has the layers and not what there is to set.
     pub lists: bool,
@@ -202,6 +240,11 @@ impl Laid {
             end -= wide;
             self.put(end, 0, wide, 1, Thing::Button(act, name));
             end -= 1;
+            if act == Act::Save && w >= 60 {
+                end -= 4;
+                self.put(end, 0, 4, 1, Thing::Sign(Act::Take(Tool::Save), Draws::More));
+                end -= 1;
+            }
         }
         if w >= 50 {
             end -= 5;
@@ -245,7 +288,7 @@ impl Laid {
         let room = w - 2 * MARGIN;
         let in_row = (MANY as i32).div_euclid(h) + i32::from(MANY as i32 % h > 0);
         let wide = (room / in_row.max(1)).clamp(2, 4);
-        for (nth, (tool, ..)) in (0..).zip(Tool::ALL) {
+        for (nth, (tool, ..)) in (0..MANY as i32).zip(Tool::ALL) {
             self.put(MARGIN + nth % in_row * wide, nth / in_row, wide, 1, Thing::Tool(tool));
         }
     }
@@ -261,7 +304,7 @@ impl Laid {
         self.all.retain(|(area, thing)| matches!(thing, Thing::Head(_)) || area.bottom() <= foot);
         let foot = self.all[from.min(self.all.len())..].iter().map(|(area, _)| area.bottom()).max();
         // the layers stay where they are as one goes from tool to tool, where that can be
-        let foot = foot.unwrap_or(4).max((h - STACK - 2).min(20));
+        let foot = foot.unwrap_or(4).max((h - STACK - 2).min(22));
         self.cards.push(Rect::new(0, 0, w, foot + 1));
         self.cards.push(Rect::new(0, foot + 1, w, h - foot - 1));
         self.stack(Rect::new(x, foot + 2, inner, h - foot - 3), shows);
@@ -291,13 +334,20 @@ impl Laid {
     }
 
     fn list(&mut self, [x, y, w]: [i32; 3], rows: i32, high: i32, shows: &Shows) {
-        let all = shows.layers.len();
         self.rows = rows.max(0) as usize;
-        for (row, nth) in (0..rows).zip((0..all).rev().skip(shows.first)) {
-            let y = y + row * high;
+        for (row, of) in (0..rows).zip(shows.layers.iter().skip(shows.first)) {
+            let (y, nth) = (y + row * high, of.nth);
             self.put(x, y, EYE, high, Thing::Eye(nth));
-            let mask = if shows.layers[nth] { THUMB } else { 0 };
-            self.put(x + EYE, y, w - EYE - mask, high, Thing::Layer(nth));
+            let mask = if of.has_mask { THUMB } else { 0 };
+            let fold = match of.is_group {
+                true if high == LAYER => THUMB,
+                true => 2,
+                false => 0,
+            };
+            if fold > 0 {
+                self.put(x + EYE, y, fold, high, Thing::Fold(nth));
+            }
+            self.put(x + EYE + fold, y, w - EYE - fold - mask, high, Thing::Layer(nth));
             if mask > 0 {
                 self.put(x + w - mask, y, mask, high, Thing::Mask(nth));
             }
@@ -332,13 +382,20 @@ impl Laid {
         match tool {
             Tool::Move => {
                 self.dials(tool, (x, y, w), 2, 0);
-                let next = self.button(x, y + 3, Act::Fit, "Fit");
-                let next = self.button(next, y + 3, Act::Flip(true), "Mirror");
-                self.button(next, y + 3, Act::Flip(false), "Flip");
-                self.put(x, y + 5, w, 2, Thing::Hint);
+                self.ways(x, y + 3, tool);
+                let next = self.button(x, y + 5, Act::Fit, "Fit");
+                let next = self.button(next, y + 5, Act::Flip(true), "Mirror");
+                self.button(next, y + 5, Act::Flip(false), "Flip");
+                self.put(x, y + 7, w, 2, Thing::Hint);
             }
             Tool::Select => {
                 self.picks(x, y, w);
+                let y = if shows.has_wand && h >= 13 {
+                    self.ways(x, y + 2, tool);
+                    y + 2
+                } else {
+                    y
+                };
                 self.dials(tool, (x, y + 2, w), 2, 0);
                 let next = self.button(x, y + 5, Act::PickAll, "All");
                 let next = self.button(next, y + 5, Act::PickNone, "None");
@@ -346,14 +403,14 @@ impl Laid {
                 let next = self.button(x, y + 7, Act::Mask, "Mask");
                 let next = self.button(next, y + 7, Act::Carve(false), "Copy");
                 self.button(next, y + 7, Act::Carve(true), "Cut out");
-                self.put(x, y + 9, w, 2, Thing::Hint);
+                self.put(x, y + 9, w, if shows.has_wand { 3 } else { 2 }, Thing::Hint);
             }
             Tool::Cut => {
                 self.put(x, y, w, 2, Thing::Figures);
                 self.ratios(x, y + 3, w);
                 self.turns(x, y + 5);
-                self.dials(tool, (x, y + 7, w), 2, 0);
-                self.put(x, y + 10, w, 2, Thing::Hint);
+                self.dials(tool, (x, y + 7, w), 4, 0);
+                self.put(x, y + 12, w, 2, Thing::Hint);
             }
             Tool::Light => {
                 // where there are not enough rows, one does without seeing what there is of each light
@@ -364,6 +421,19 @@ impl Laid {
                 let room = (h - lights - 1).clamp(1, 10);
                 self.dials(tool, (x, y + lights, w), room, at);
                 self.resets(x, y + lights + room + (h - lights - room - 1).clamp(0, 1));
+            }
+            Tool::Curves => {
+                let says = if w >= 36 { 10 } else { 0 };
+                self.lines([x, y, w - says]);
+                if says > 0 {
+                    self.put(x + w - 9, y, 9, 1, Thing::Place);
+                }
+                let (gap, hints) = if h >= 12 { (2, 3) } else { (1, 0) };
+                let high = (h - 2 * gap - 1 - hints).clamp(3, 12);
+                self.put(x, y + gap, w, high, Thing::Curve);
+                let row = y + 2 * gap + high;
+                self.stretches(x, row);
+                self.put(x, row + 2, w, 2, Thing::Hint);
             }
             Tool::Looks => _ = self.small(Dial::Look, LOOKS.len(), [x, y, w, 3], 4),
             Tool::Filter => {
@@ -380,10 +450,46 @@ impl Laid {
                 let foot = self.small(Dial::Ground, GROUNDS.len(), [x, y, w, 3], 4);
                 self.sliders(tool, (x, foot + 1, w), 1..4);
             }
+            Tool::Save => {
+                let is_high = h >= 16;
+                let mut row = y;
+                if is_high {
+                    self.put(x, y, w, 2, Thing::Figures);
+                    self.put(x, y + 2, w, 1, Thing::Weight);
+                    row += 4;
+                }
+                row = self.ways_out([x, row, w], if is_high { 2 } else { 1 });
+                if is_high {
+                    self.put(x, row, w, 2, Thing::Tells);
+                    row += 3;
+                }
+                let next = self.button(x, row, Act::Export, "Save picture");
+                self.button(next, row, Act::Where, "Save as…");
+                let step = if is_high { 2 } else { 1 };
+                self.button(x, row + step, Act::Layers, "Save with its layers");
+                self.put(x, row + step + 2, w, 2, Thing::Hint);
+            }
             _ => {
-                let step = if h >= 18 { 2 } else { 1 };
+                let rows = i32::from(tool.has_ink())
+                    + i32::from(tool.has_width())
+                    + i32::from(tool.ways().is_some())
+                    + if tool == Tool::Text { 3 } else { 0 };
+                let foot = if tool.paints() { 7 } else { 3 };
+                // what is left for the wheel, if so many rows are between the others
+                let left = |step: i32| match tool.has_ink() && w > 2 * WHEEL[0] + BARE {
+                    true => (h - foot - step * rows).min(WHEEL[1]).min((w - BARE - 1) / 2),
+                    false => 0,
+                };
+                let is_close = h < 18 || left(2) < WHEEL[0] && left(1) >= WHEEL[0];
+                let step = if is_close { 1 } else { 2 };
                 let mut y = y + self.inks([x, y, w], tool, step);
-                if tool.has_ink() && h >= 9 {
+                if tool == Tool::Text {
+                    y += self.script([x, y, w], step);
+                }
+                if left(step) >= WHEEL[0] {
+                    self.wheel([x, y, w], left(step));
+                    y += left(step);
+                } else if tool.has_ink() && h >= 9 {
                     y += 2 - step;
                     for nth in 0..3 {
                         self.put(x, y + nth, w, 1, Thing::Dial(Dial::Ink(nth as usize)));
@@ -397,6 +503,23 @@ impl Laid {
                 }
                 self.put(x, y + 1, w, 2, Thing::Hint);
             }
+        }
+    }
+
+    /// The wheel, and beside it what comes of it.
+    fn wheel(&mut self, [x, y, w]: [i32; 3], high: i32) {
+        self.put(x, y, 2 * high, high, Thing::Wheel);
+        let (x, free) = (x + w - BARE, high - WHEEL[0]);
+        self.put(x, y, BARE, 2, Thing::Swatch);
+        let y = y + 2 + i32::from(free > 2);
+        self.put(x, y, BARE, 1, Thing::Code);
+        let y = y + 1 + i32::from(free > 0);
+        for nth in 0..3 {
+            self.put(x, y + nth, BARE, 1, Thing::Dial(Dial::Ink(nth as usize)));
+        }
+        let y = y + 3 + i32::from(free > 1);
+        for nth in 0..USED as i32 {
+            self.put(x + nth * 3, y, 3, 1, Thing::Used(nth as usize));
         }
     }
 
@@ -415,7 +538,11 @@ impl Laid {
                 }
                 self.ratios(x, y, wide);
                 self.turns(x, y + 1);
-                self.dials(tool, (x, y + 3, wide), 2, 0);
+                if columns > 2 {
+                    self.dials(tool, (column(2), y, wide), 4, 0);
+                } else {
+                    self.dials(tool, (x, y + 3, wide), 2, at);
+                }
             }
             Tool::Light => {
                 let mut first = 0;
@@ -430,6 +557,20 @@ impl Laid {
                     let from = (page + (nth - first) * h) as usize;
                     self.sliders(tool, (column(nth), y, wide), from..from + h as usize);
                 }
+            }
+            Tool::Curves if columns == 1 => {
+                let says = if w >= 36 { 10 } else { 0 };
+                self.lines([x, y, w - says]);
+                if says > 0 {
+                    self.put(x + w - 9, y, 9, 1, Thing::Place);
+                }
+                self.put(x, y + 1, w, h - 1, Thing::Curve);
+            }
+            Tool::Curves => {
+                self.put(x, y, wide, h, Thing::Curve);
+                self.lines([column(1), y, wide]);
+                self.put(column(1), y + 1, 9, 1, Thing::Place);
+                self.stretches(column(1), y + 3);
             }
             Tool::Looks => {
                 _ = self.small(Dial::Look, LOOKS.len(), [x, y, w, h - 1], LOOKS.len() as i32);
@@ -458,6 +599,9 @@ impl Laid {
             Tool::Select => {
                 self.picks(x, y, wide);
                 self.dials(tool, (x, y + 1, wide), 2, 0);
+                if shows.has_wand {
+                    self.ways(x, y + 3, tool);
+                }
                 let next = self.button(x, y + 4, Act::Mask, "Mask");
                 let next = self.button(next, y + 4, Act::Carve(false), "Copy");
                 self.button(next, y + 4, Act::Carve(true), "Cut out");
@@ -467,11 +611,22 @@ impl Laid {
             }
             Tool::Move => {
                 self.dials(tool, (x, y, wide), 2, 0);
+                self.ways(x, y + 2, tool);
                 let next = self.button(x, y + 3, Act::Fit, "Fit");
                 let next = self.button(next, y + 3, Act::Flip(true), "Mirror");
                 self.button(next, y + 3, Act::Flip(false), "Flip");
                 if columns > 1 {
                     self.put(column(1), y, wide, 3, Thing::Hint);
+                }
+            }
+            Tool::Save => {
+                self.ways_out([x, y, wide], 1);
+                let next = self.button(x, y + h - 1, Act::Export, "Save picture");
+                let next = self.button(next, y + h - 1, Act::Where, "Save as…");
+                self.button(next, y + h - 1, Act::Layers, "With layers");
+                if columns > 1 {
+                    self.put(column(1), y, wide, 1, Thing::Weight);
+                    self.put(column(1), y + 1, wide, 2, Thing::Tells);
                 }
             }
             _ if tool.paints() => {
@@ -487,8 +642,13 @@ impl Laid {
                 self.inks([x, y, wide], tool, 1);
                 self.put(x, y + h - 1, w, 1, Thing::Hint);
                 if tool.has_ink() && columns > 1 {
-                    for nth in 0..3 {
-                        self.put(column(1), y + nth, wide, 1, Thing::Dial(Dial::Ink(nth as usize)));
+                    let mut at = column(1);
+                    if tool == Tool::Text {
+                        self.script([at, y, wide], 1);
+                        at = column(2);
+                    }
+                    for nth in (0..3).filter(|_| tool != Tool::Text || columns > 2) {
+                        self.put(at, y + nth, wide, 1, Thing::Dial(Dial::Ink(nth as usize)));
                     }
                 }
             }
@@ -516,17 +676,46 @@ impl Laid {
             }
             row += step;
         }
-        if let Some(ways) = tool.ways() {
-            self.put(x, row, LABEL, 1, Thing::Label("way"));
-            let mut x = at;
-            for (name, is_other) in ways.into_iter().zip([false, true]) {
-                let wide = width::of_text(name) + 2;
-                self.put(x, row, wide, 1, Thing::Way(is_other));
-                x += wide;
-            }
+        if tool.ways().is_some() {
+            self.ways(x, row, tool);
+            row += step;
+        }
+        if tool == Tool::Text {
+            self.put(x, row, LABEL, 1, Thing::Label("font"));
+            self.put(at, row, (w - LABEL).min(26), 1, Thing::Font);
             row += step;
         }
         row - y
+    }
+
+    /// The two ways a tool has.
+    fn ways(&mut self, x: i32, y: i32, tool: Tool) {
+        let Some(ways) = tool.ways() else { return };
+        let label = match tool {
+            Tool::Move => "corners",
+            Tool::Select => "alike",
+            _ => "way",
+        };
+        self.put(x, y, LABEL, 1, Thing::Label(label));
+        let mut x = x + LABEL;
+        for (name, is_other) in ways.into_iter().zip([false, true]) {
+            let wide = width::of_text(name) + 2;
+            self.put(x, y, wide, 1, Thing::Way(is_other));
+            x += wide;
+        }
+    }
+
+    /// How a text is written. Answers the rows it took.
+    fn script(&mut self, [x, y, w]: [i32; 3], step: i32) -> i32 {
+        let room = [x + LABEL, y, w - LABEL];
+        self.put(x, y, LABEL, 1, Thing::Label("style"));
+        self.words(room, &[(4, Thing::Bold), (7, Thing::Leans)]);
+        self.put(x, y + step, LABEL, 1, Thing::Label("lines"));
+        let stands = STANDS.iter().enumerate();
+        let words: Vec<_> =
+            stands.map(|(n, (_, name))| (width::of_text(name), Thing::Stands(n))).collect();
+        self.words([room[0], y + step, room[2]], &words);
+        2 * step
     }
 
     /// Words beside each other, as far apart as there is room for: each with what is free around it.
@@ -555,6 +744,39 @@ impl Laid {
             .map(|nth| (width::of_text(&ratio(nth, false)), Thing::Ratio(nth)))
             .collect();
         self.words([x, y, w], &words);
+    }
+
+    /// As what it is saved: `step` rows between what belongs together and the next. Answers the row
+    /// after that.
+    fn ways_out(&mut self, [x, y, w]: [i32; 3], step: i32) -> i32 {
+        let room = [x + LABEL, y, w - LABEL];
+        self.put(x, y, LABEL, 1, Thing::Label("as"));
+        let formats = FORMATS.iter().enumerate();
+        let words: Vec<_> =
+            formats.map(|(n, (_, name, _))| (width::of_text(name), Thing::Format(n))).collect();
+        self.words(room, &words);
+        self.dials(Tool::Save, (x, y + step, w), 2, 0);
+        let y = y + 2 * step + 1;
+        self.put(x, y, LABEL, 1, Thing::Label("tells"));
+        let tells = TELLS.iter().enumerate();
+        let words: Vec<_> =
+            tells.map(|(n, (_, name))| (width::of_text(name), Thing::Keeps(n))).collect();
+        self.words([room[0], y, room[2]], &words);
+        y + 1
+    }
+
+    fn lines(&mut self, room: [i32; 3]) {
+        let words: Vec<_> = (0..)
+            .zip(crate::curve::OF)
+            .map(|(nth, name)| (width::of_text(name), Thing::Line(nth)))
+            .collect();
+        self.words(room, &words);
+    }
+
+    fn stretches(&mut self, x: i32, y: i32) {
+        let next = self.button(x, y, Act::Stretch(false), "Auto");
+        let next = self.button(next, y, Act::Stretch(true), "Balance");
+        self.button(next, y, Act::Straight, "Reset");
     }
 
     fn turns(&mut self, x: i32, y: i32) {
@@ -606,6 +828,11 @@ pub fn ratio(nth: usize, stands: bool) -> String {
     }
 }
 
+/// Whether a dial in `area` is pulled by what it says, as there is no room for a way.
+pub fn is_bare(area: Rect) -> bool {
+    area.w <= BARE
+}
+
 /// From which column to which a dial in `area` is slid. The name of a short one is short too.
 pub fn track(area: Rect) -> [i32; 2] {
     let name = if area.w < DIAL - 4 { NAME - 3 } else { NAME };
@@ -628,6 +855,12 @@ mod tests {
         }
     }
 
+    /// So many layers, of which some have a mask and some are groups.
+    fn some(many: usize) -> Vec<Row> {
+        let of = |nth| Row { nth, has_mask: nth % 2 == 1, is_group: nth % 3 == 0 };
+        (0..many).rev().map(of).collect()
+    }
+
     #[test]
     fn nothing_lies_on_something_else_and_every_tool_is_there() {
         for w in [20, 40, 60, 80, 94, 104, 120, 190, 260] {
@@ -640,7 +873,8 @@ mod tests {
                                 tools: Some([tool; 2]),
                                 dial: at,
                                 filter: Some(Filter::Motion),
-                                layers: vec![false, true, false, true, true],
+                                has_wand: at == 0,
+                                layers: some(5),
                                 first: 1,
                                 lists,
                             };
@@ -694,8 +928,7 @@ mod tests {
     fn a_wide_window_has_all_beside_the_picture() {
         let plan = Plan::of(150, 42, true);
         assert!(plan.is_wide && plan.has_menu && plan.has_top);
-        let shows =
-            Shows { tools: Some([Tool::Light; 2]), layers: vec![false; 9], ..Shows::default() };
+        let shows = Shows { tools: Some([Tool::Light; 2]), layers: some(9), ..Shows::default() };
         let laid = Laid::of(Side::Panel, plan, [plan.panel, 39], &shows);
         let reset = Thing::Button(Act::Reset, "Reset");
         assert!(laid.place(Thing::Lights).is_some() && laid.place(reset).is_some());

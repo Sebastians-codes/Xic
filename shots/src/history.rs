@@ -2,7 +2,7 @@
 
 use crate::layers::{Kind, Layer};
 use crate::marks::{Mark, What};
-use crate::mask::{Held, Map, Mask};
+use crate::mask::{Held, Mask, Stroke};
 use crate::shape::{Shape, around};
 use crate::stand::Stand;
 use crate::tune::Tune;
@@ -47,17 +47,17 @@ impl Doc {
     /// Has a picture `of` that size lie in another shape, and all that was laid on it go along.
     pub fn lie(&mut self, of: At, shape: Shape) {
         let was = std::mem::replace(&mut self.shape, shape);
-        let to = |at: At| shape.place(of, was.source(of, at));
-        let map = Map::of(to);
+        let map = was.lies(of).back.then(&shape.lies(of).to);
         self.layers.iter_mut().for_each(|layer| layer.carry(&map));
         self.pick = self.pick.as_ref().map(|pick| Held::new(pick.carry(&map)));
-        if was.lean != shape.lean && was.quarters == shape.quarters {
+        let is_other = (was.lean, was.tilts) != (shape.lean, shape.tilts);
+        if is_other && was.quarters == shape.quarters {
             // it is another piece of the picture in any case: as much of it as before
             let [before, now] = [was, shape].map(|shape| shape.size(of));
             let by = |at: At| [0, 1].map(|side| at[side] * now[side] / before[side]);
             self.cut = self.cut.map(|cut| cut.map(by));
         } else {
-            self.cut = self.cut.map(|cut| around(cut, to));
+            self.cut = self.cut.map(|cut| around(cut, |at| map.at(at)));
         }
     }
 
@@ -85,20 +85,25 @@ impl Doc {
     /// Lays something right over a layer, or over all. What is chosen becomes its mask, where it can
     /// have one. Answers where it is.
     pub fn push(&mut self, kind: Kind, over: Option<usize>) -> usize {
-        let nth = over.map_or(self.layers.len(), |over| (over + 1).min(self.layers.len()));
-        let mut layer = Layer::new(self.next, kind);
+        let (nth, within) = match (&kind, over) {
+            // none lies in another
+            (Kind::Group(_), Some(over)) => (self.whole(over).end, None),
+            _ => self.over(over),
+        };
+        let mut layer = Layer { within, ..Layer::new(self.next, kind) };
         self.next += 1;
-        if matches!(layer.kind, Kind::Light(_) | Kind::Filter(..) | Kind::Fill(_)) {
+        if matches!(layer.kind, Kind::Light(_) | Kind::Filter(..) | Kind::Curves(_) | Kind::Fill(_))
+        {
             layer.mask = self.pick.take();
         }
         self.layers.insert(nth, layer);
         nth
     }
 
-    /// Lays a layer that was made elsewhere right over another. Answers where it is.
-    pub fn insert(&mut self, layer: Layer, over: usize) -> usize {
-        let nth = (over + 1).min(self.layers.len());
-        self.layers.insert(nth, Layer { id: self.next, ..layer });
+    /// Has a layer that was made elsewhere be one of them, where and in which group [`Doc::over`] says.
+    /// Answers where it is.
+    pub fn insert(&mut self, layer: Layer, (nth, within): (usize, Option<u32>)) -> usize {
+        self.layers.insert(nth, Layer { id: self.next, within, ..layer });
         self.next += 1;
         nth
     }
@@ -123,8 +128,8 @@ impl Doc {
 
     /// Those that are to be seen.
     fn seen(&self) -> impl Iterator<Item = &Mark> {
-        let is_seen = |nth: &usize| self.layers[*nth].is_seen;
-        (0..self.layers.len()).filter(is_seen).filter_map(|nth| self.mark(nth))
+        let nths = (0..self.layers.len()).filter(|nth| self.is_seen(*nth));
+        nths.filter_map(|nth| self.mark(nth))
     }
 
     /// What is hidden has to be so before anything else is made of the picture.
@@ -183,6 +188,11 @@ pub struct History {
 }
 
 impl History {
+    /// Goes on with what was done another day, which can't be taken back.
+    pub fn of(now: Doc) -> Self {
+        Self { now, ..Self::default() }
+    }
+
     /// Something begins that is one step, however often it changes until [`History::settle`].
     pub fn begin(&mut self) {
         if self.before.is_none() {
@@ -276,6 +286,19 @@ impl History {
         true
     }
 
+    /// Has a stroke be another wherever it is, also in what can be taken back: what was still looked for
+    /// as it was made is no step by itself.
+    pub fn swap(&mut self, was: &Held<Stroke>, now: &Held<Stroke>) {
+        let docs = self.past.iter_mut().chain(&mut self.ahead).chain(&mut self.before);
+        for doc in docs.chain([&mut self.now]) {
+            for layer in &mut doc.layers {
+                if let Kind::Paint(strokes) = &mut layer.kind {
+                    strokes.iter_mut().filter(|of| *of == was).for_each(|of| *of = now.clone());
+                }
+            }
+        }
+    }
+
     pub fn can_go_back(&self) -> bool {
         !self.past.is_empty()
     }
@@ -354,14 +377,14 @@ mod tests {
         let marks = vec![mark(What::Blur(word)), mark(What::Box(word))];
         let mut doc = Doc { cut: Some(word), ..Doc::marked(marks) };
         let corners = [[100.0, 50.0], [180.0, 50.0], [180.0, 70.0], [100.0, 70.0]];
-        for lean in [0, 80, -210] {
+        for (lean, tilts) in [(0, [0, 0]), (80, [0, 0]), (-210, [0, 0]), (30, [-20, 60])] {
             for turn in [Turn::Right, Turn::Mirror, Turn::Left, Turn::Flip] {
-                let shape = Shape { lean, ..doc.shape.turned(turn) };
+                let shape = Shape { lean, tilts, ..doc.shape.turned(turn) };
                 doc.lie(of, shape);
                 let hidden = doc.mark(1).unwrap().area();
                 let grown = [hidden[0].map(|at| at - 0.01), hidden[1].map(|at| at + 0.01)];
                 for corner in corners {
-                    assert!(holds(grown, doc.shape.place(of, corner)), "{shape:?}");
+                    assert!(holds(grown, doc.shape.lies(of).to.at(corner)), "{shape:?}");
                 }
                 let [w, h] = sides(doc.mark(2).unwrap().area());
                 assert_eq!([w.max(h).round(), w.min(h).round()], [80.0, 20.0]);

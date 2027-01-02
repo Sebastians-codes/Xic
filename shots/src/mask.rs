@@ -6,7 +6,6 @@ use std::fmt;
 use std::ops::{Deref, Range};
 use std::sync::Arc;
 
-use crate::base::Base;
 use crate::draw::{from_box, from_oval, in_rows, smooth_by};
 use crate::pixels::Rgb;
 use crate::view::{Area, At, View, ordered};
@@ -46,23 +45,41 @@ impl<T> fmt::Debug for Held<T> {
     }
 }
 
-/// Where each place goes as something is moved, turned, mirrored or made larger.
+/// Where each place goes as something is moved, turned, mirrored or made larger, or seen from another
+/// side: what is straight stays so.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Map([[f32; 3]; 2]);
+pub struct Map([[f64; 3]; 3]);
+
+/// What comes of one after the other.
+fn times(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    a.map(|row| [0, 1, 2].map(|column| (0..3).map(|nth| row[nth] * b[nth][column]).sum()))
+}
 
 impl Map {
-    pub const SAME: Map = Map([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+    pub const SAME: Map = Map([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
 
-    /// Of anything that keeps what is straight so.
+    /// As numbers, to be written somewhere.
+    pub fn parts(&self) -> [[f32; 3]; 3] {
+        self.0.map(|row| row.map(|part| part as f32))
+    }
+
+    pub fn of_parts(parts: [[f32; 3]; 3]) -> Self {
+        Self(parts.map(|row| row.map(f64::from)))
+    }
+
+    /// Of anything that keeps what is alike far from each other so.
     pub fn of(to: impl Fn(At) -> At) -> Self {
         // from places far apart, so that little is lost
         const FAR: f32 = 1024.0;
-        let [o, x, y] = [[0.0; 2], [FAR, 0.0], [0.0, FAR]].map(to);
-        Self([0, 1].map(|side| [(x[side] - o[side]) / FAR, (y[side] - o[side]) / FAR, o[side]]))
+        let [o, x, y] = [[0.0; 2], [FAR, 0.0], [0.0, FAR]].map(|at| to(at).map(f64::from));
+        let far = f64::from(FAR);
+        let row = |side: usize| [(x[side] - o[side]) / far, (y[side] - o[side]) / far, o[side]];
+        Self([row(0), row(1), [0.0, 0.0, 1.0]])
     }
 
     pub fn shift(by: At) -> Self {
-        Self([[1.0, 0.0, by[0]], [0.0, 1.0, by[1]]])
+        let [x, y] = by.map(f64::from);
+        Self([[1.0, 0.0, x], [0.0, 1.0, y], [0.0, 0.0, 1.0]])
     }
 
     /// Turned by so much to the right and so many times as large, both around a place.
@@ -74,45 +91,126 @@ impl Map {
         })
     }
 
+    /// Seen from another side: what is at 0, 0 stays there, and the further one goes along `by` the
+    /// smaller all gets.
+    pub fn tilted(by: At) -> Self {
+        let [x, y] = by.map(f64::from);
+        Self([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [x, y, 1.0]])
+    }
+
+    /// Has the corners of an area, from the first around, be at four places. `None` where what these are
+    /// the corners of is bent in or hardly there.
+    pub fn onto([a, b]: Area, to: [At; 4]) -> Option<Self> {
+        let [w, h] = [0, 1].map(|side| f64::from(b[side] - a[side]));
+        let to = to.map(|at| at.map(f64::from));
+        let turns = |nth: usize| {
+            let [p, q, r] = [to[nth], to[(nth + 1) % 4], to[(nth + 2) % 4]];
+            (q[0] - p[0]) * (r[1] - q[1]) - (q[1] - p[1]) * (r[0] - q[0])
+        };
+        if !(0..4).all(|nth| turns(nth) > w * h * 0.004) {
+            return None;
+        }
+        let [o, x, far, y] = to;
+        let by = |a: [f64; 2], b: [f64; 2]| [a[0] - b[0], a[1] - b[1]];
+        let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
+        let (one, other, off) = (by(x, far), by(y, far), by(by(o, x), by(y, far)));
+        let all = cross(one, other);
+        let (g, h_) = (cross(off, other) / all, cross(one, off) / all);
+        let row = |side: usize| {
+            [x[side] - o[side] + g * x[side], y[side] - o[side] + h_ * y[side], o[side]]
+        };
+        let begins = Self::shift(a.map(|v| -v));
+        let unit = Self([[1.0 / w, 0.0, 0.0], [0.0, 1.0 / h, 0.0], [0.0, 0.0, 1.0]]);
+        Some(begins.then(&unit).then(&Self([row(0), row(1), [g, h_, 1.0]])))
+    }
+
     pub fn at(&self, [x, y]: At) -> At {
-        self.0.map(|[a, b, c]| a * x + b * y + c)
+        let [x, y] = [f64::from(x), f64::from(y)];
+        let [a, b, c] = self.0.map(|[a, b, c]| a * x + b * y + c);
+        if c == 1.0 { [a as f32, b as f32] } else { [(a / c) as f32, (b / c) as f32] }
     }
 
     pub fn then(&self, next: &Map) -> Self {
-        Self::of(|at| next.at(self.at(at)))
+        Self(times(next.0, self.0))
     }
 
     /// The way back. `None` where all ends in one line.
     pub fn back(&self) -> Option<Self> {
-        let [[a, b, c], [d, e, f]] = self.0;
-        let all = a * e - b * d;
-        (all.abs() > 1e-9).then(|| {
-            Self([
-                [e / all, -b / all, (b * f - c * e) / all],
-                [-d / all, a / all, (c * d - a * f) / all],
-            ])
-        })
+        let [[a, b, c], [d, e, f], [g, h, i]] = self.0;
+        let turned = [
+            [e * i - f * h, c * h - b * i, b * f - c * e],
+            [f * g - d * i, a * i - c * g, c * d - a * f],
+            [d * h - e * g, b * g - a * h, a * e - b * d],
+        ];
+        let all = a * turned[0][0] + b * turned[1][0] + c * turned[2][0];
+        let last = turned[2][2];
+        let most = turned[2].into_iter().map(f64::abs).fold(0.0, f64::max);
+        // where the first place is as far away as can be, any other measure will do
+        let by = if last.abs() > most * 1e-9 { last } else { most };
+        (all.abs() > 1e-9 && most > 0.0).then(|| Self(turned.map(|row| row.map(|part| part / by))))
     }
 
-    /// How many times as large all gets.
-    pub fn grows(&self) -> f32 {
-        let [[a, b, _], [d, e, _]] = self.0;
-        (a * e - b * d).abs().sqrt()
+    /// It is the same wherever one is: nothing is seen from another side.
+    fn is_flat(&self) -> bool {
+        self.0[2] == [0.0, 0.0, 1.0]
     }
 
-    /// How far to the right the way across is turned, and whether left and right changed places.
-    pub fn turns(&self) -> (f32, bool) {
-        let [[a, b, _], [d, e, _]] = self.0;
+    /// Where a step across and one down lead from a place.
+    fn steps(&self, at: At) -> [[f64; 2]; 2] {
+        let [[a, b, c], [d, e, f], [g, h, i]] = self.0;
+        let [x, y] = at.map(f64::from);
+        let all = g * x + h * y + i;
+        let [u, v] = [(a * x + b * y + c) / all, (d * x + e * y + f) / all];
+        [[(a - u * g) / all, (d - v * g) / all], [(b - u * h) / all, (e - v * h) / all]]
+    }
+
+    /// How many times as large all gets around a place.
+    pub fn grows(&self, at: At) -> f32 {
+        let [[a, d], [b, e]] = self.steps(at);
+        (a * e - b * d).abs().sqrt() as f32
+    }
+
+    /// How far to the right the way across is turned there, and whether left and right changed places.
+    pub fn turns(&self, at: At) -> (f32, bool) {
+        let [[a, d], [b, e]] = self.steps(at);
         let is_mirrored = a * e - b * d < 0.0;
         // what is mirrored is so first, and turned then
         let angle = if is_mirrored { (-d).atan2(-a) } else { d.atan2(a) };
-        (angle, is_mirrored)
+        (angle as f32, is_mirrored)
+    }
+
+    /// Where something leads that is so far from a place.
+    fn along(&self, at: At, by: At) -> At {
+        let [from, to] = [at, [at[0] + by[0], at[1] + by[1]]].map(|at| self.at(at));
+        [to[0] - from[0], to[1] - from[1]]
     }
 
     /// What was upright and level is so again.
     fn is_even(&self) -> bool {
-        let [[a, b, _], [d, e, _]] = self.0;
-        a.abs().max(e.abs()) < 1e-4 || b.abs().max(d.abs()) < 1e-4
+        let [[a, b, _], [d, e, _], _] = self.0;
+        self.is_flat() && (a.abs().max(e.abs()) < 1e-4 || b.abs().max(d.abs()) < 1e-4)
+    }
+}
+
+/// What a brush leaves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Lays {
+    Color(Rgb),
+    /// It takes away what was laid.
+    Nothing,
+    /// What is that far beside it.
+    Taken(At),
+    /// What could be there, by all that is around it: with what is fine of a place that far beside it,
+    /// once one was found.
+    Healed(Option<At>),
+    /// What is there with more light, up to 1, or less, down to -1.
+    Lit(f32),
+}
+
+impl Lays {
+    /// Whether it is made of what is below.
+    pub fn is_of_below(&self) -> bool {
+        matches!(self, Lays::Taken(_) | Lays::Healed(_) | Lays::Lit(_))
     }
 }
 
@@ -125,11 +223,7 @@ pub struct Stroke {
     pub soft: f32,
     /// How much of what is below it covers, 0 to 1.
     pub much: f32,
-    pub color: Rgb,
-    /// It takes away.
-    pub erases: bool,
-    /// It has no colour of its own, but what is that far beside it.
-    pub takes: Option<At>,
+    pub lays: Lays,
     /// It goes no further than that.
     pub within: Option<Held<Mask>>,
 }
@@ -145,16 +239,24 @@ pub struct Cover {
 
 impl Stroke {
     pub fn carry(&self, map: &Map) -> Self {
+        let [a, b] = self.area();
+        let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let along = |by: At| map.along(middle, by);
         Self {
             way: self.way.iter().map(|at| map.at(*at)).collect(),
-            wide: self.wide * map.grows(),
-            takes: self.takes.map(|by| {
-                let [from, to] = [[0.0; 2], by].map(|at| map.at(at));
-                [to[0] - from[0], to[1] - from[1]]
-            }),
+            wide: self.wide * map.grows(middle),
+            lays: match self.lays {
+                Lays::Taken(by) => Lays::Taken(along(by)),
+                Lays::Healed(by) => Lays::Healed(by.map(along)),
+                lays => lays,
+            },
             within: self.within.as_ref().map(|within| Held::new(within.carry(map))),
             ..self.clone()
         }
+    }
+
+    pub fn erases(&self) -> bool {
+        self.lays == Lays::Nothing
     }
 
     /// The area it lies in.
@@ -254,7 +356,7 @@ fn within([a, b]: Area, size: [usize; 2]) -> Option<([usize; 2], [usize; 2])> {
     (from[0] < to[0] && from[1] < to[1]).then_some((from, to))
 }
 
-/// What is alike in a picture, a byte for each of its pixels.
+/// A piece of a picture, a byte for each of its pixels.
 pub struct Bits {
     pub w: usize,
     pub h: usize,
@@ -277,86 +379,6 @@ impl Bits {
         let row = |y: f32| at(left, y) * (1.0 - over) + at(left + 1.0, y) * over;
         (row(top) * (1.0 - down) + row(top + 1.0) * down) / 255.0
     }
-}
-
-/// How large a picture is at most in which one looks for what is alike.
-const ENOUGH: usize = 2200;
-
-/// All that hangs together around a place of a picture and has a colour like the one there, up to
-/// `much` of 100 apart from it. With it comes how many pixels of the picture one of it is wide.
-pub fn alike(base: &Base, at: At, much: i16) -> (Bits, f32) {
-    let (from, wide) = base.up_to(ENOUGH);
-    let (w, h) = (from.w, from.h);
-    let mut of = vec![0u8; w * h];
-    let held = |v: f32, end: usize| (v / wide).clamp(0.0, (end - 1) as f32) as usize;
-    let first = held(at[1], h) * w + held(at[0], w);
-    let [_, r, g, b] = from.of[first].to_be_bytes().map(i32::from);
-    let most = (f32::from(much) / 100.0 * 255.0) as i32;
-    let apart = |nth: usize| {
-        let [_, x, y, z] = from.of[nth].to_be_bytes().map(i32::from);
-        // the eye is keenest for green
-        ((x - r).abs() * 3 + (y - g).abs() * 5 + (z - b).abs() * 2) / 10
-    };
-    let is_like = |nth: usize| apart(nth) <= most;
-    let mut ahead = vec![first];
-    while let Some(seed) = ahead.pop() {
-        if of[seed] != 0 || !is_like(seed) {
-            continue;
-        }
-        let row = seed / w * w;
-        let (mut left, mut right) = (seed, seed);
-        while left > row && of[left - 1] == 0 && is_like(left - 1) {
-            left -= 1;
-        }
-        while right + 1 < row + w && of[right + 1] == 0 && is_like(right + 1) {
-            right += 1;
-        }
-        of[left..=right].fill(255);
-        for beside in [row.checked_sub(w), Some(row + w).filter(|next| next / w < h)] {
-            let Some(beside) = beside else { continue };
-            let mut is_on = false;
-            for nth in left..=right {
-                let at = beside + nth - row;
-                let is_next = of[at] == 0 && is_like(at);
-                if is_next && !is_on {
-                    ahead.push(at);
-                }
-                is_on = is_next;
-            }
-        }
-    }
-    (Bits { w, h, of: smooth(&of, w, most, apart) }, wide)
-}
-
-/// The same with an edge that is no stair where the colours go over into each other: there it runs
-/// between the pixels, as far along as their colours tell. Where they don't it stays as it is.
-fn smooth(of: &[u8], w: usize, most: i32, apart: impl Fn(usize) -> i32) -> Vec<u8> {
-    let (h, most) = (of.len() / w, most as f32);
-    let edge = |nth: usize| -> u8 {
-        let (x, y) = (nth % w, nth / w);
-        let beside = [
-            (x > 0).then(|| nth - 1),
-            (x + 1 < w).then(|| nth + 1),
-            (y > 0).then(|| nth - w),
-            (y + 1 < h).then(|| nth + w),
-        ];
-        let (is_in, many) =
-            (of[nth] > 0, beside.iter().flatten().filter(|at| of[**at] > 0).count());
-        if many == beside.iter().flatten().count() && is_in || many == 0 {
-            return of[nth];
-        }
-        let own = apart(nth) as f32;
-        if !is_in && many >= 3 && own <= most * 1.6 {
-            // one that is hardly apart from all that is around it
-            return 255;
-        }
-        // how steeply the colour changes there
-        let steep = |at: &usize| (apart(*at) as f32 - own).abs();
-        let steep = beside.iter().flatten().map(steep).fold(0.5, f32::max);
-        let inside = 0.5 + (most + 0.5 - own) / (2.0 * steep).min(most + 1.0);
-        (inside.clamp(0.0, 1.0) * 255.0) as u8
-    };
-    (0..of.len()).map(edge).collect()
 }
 
 /// What shows or hides something, or does something with all that was laid before.
@@ -426,8 +448,55 @@ impl Mask {
         mask
     }
 
+    /// Only what was fitted to an edge of a picture, where that is as sharp as it was: what it shows half
+    /// is half of something else there, and not half to be seen because somebody wants it so.
+    pub fn edge(&self) -> Option<Self> {
+        let (mut of, mut has) = (Vec::new(), false);
+        for piece in self.of.iter().filter(|_| self.is_on) {
+            match piece {
+                Piece::Fade(_) => return None,
+                Piece::Soften(far) if has && *far > 0.0 => return None,
+                Piece::Stroke(_) => {}
+                Piece::In(mask, shows) => match mask.edge() {
+                    Some(edge) => {
+                        has = true;
+                        // the same one stays the same, so that one sees that nothing is left out
+                        let is_same = edge == **mask;
+                        let edge = if is_same { mask.clone() } else { Held::new(edge) };
+                        of.push(Piece::In(edge, *shows));
+                    }
+                    None => of.push(piece.clone()),
+                },
+                _ => {
+                    has |= matches!(piece, Piece::Alike(..));
+                    of.push(piece.clone());
+                }
+            }
+        }
+        has.then_some(Self { of, ..*self })
+    }
+
+    /// A place in the middle of what it is made of.
+    fn middle(&self) -> At {
+        let of = |piece: &Piece| {
+            let area = match piece {
+                Piece::Stroke(stroke) => stroke.area(),
+                Piece::Box(area, _) | Piece::Oval(area, _) | Piece::Fade(area) => *area,
+                Piece::Way(way, _) => {
+                    let all = way.iter().fold([0.0; 2], |sum, at| [sum[0] + at[0], sum[1] + at[1]]);
+                    return Some(all.map(|sum| sum / way.len().max(1) as f32));
+                }
+                Piece::In(mask, _) => return Some(mask.middle()),
+                Piece::Alike(..) | Piece::Turn | Piece::Soften(_) => return None,
+            };
+            Some([0, 1].map(|side| (area[0][side] + area[1][side]) / 2.0))
+        };
+        self.of.iter().find_map(of).unwrap_or_default()
+    }
+
     /// The same after all of the picture was moved, turned or made larger.
     pub fn carry(&self, map: &Map) -> Self {
+        let middle = self.middle();
         let area = |area: &Area| {
             let [a, b] = ordered(*area).map(|at| map.at(at));
             ordered([a, b])
@@ -464,7 +533,7 @@ impl Mask {
             }
             Piece::In(mask, shows) => Piece::In(Held::new(mask.carry(map)), *shows),
             Piece::Turn => Piece::Turn,
-            Piece::Soften(far) => Piece::Soften(far * map.grows()),
+            Piece::Soften(far) => Piece::Soften(far * map.grows(middle)),
         };
         Self { of: self.of.iter().map(carried).collect(), ..self.clone() }
     }
@@ -535,7 +604,7 @@ fn lay(cover: &mut Vec<u8>, size @ [w, h]: [usize; 2], view: View, piece: &Piece
             for (row, much) in laid.of.chunks_exact(laid.w).enumerate() {
                 let line = &mut cover[(laid.at[1] + row) * w + laid.at[0]..][..laid.w];
                 for (cover, much) in line.iter_mut().zip(much) {
-                    mix(cover, to(!stroke.erases), f32::from(*much) / 255.0);
+                    mix(cover, to(!stroke.erases()), f32::from(*much) / 255.0);
                 }
             }
         }
@@ -648,7 +717,6 @@ fn spread(of: &[u8], [w, h]: [usize; 2], far: usize) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pixels::{Pixels, word};
 
     const SIZE: [usize; 2] = [40, 20];
 
@@ -666,9 +734,7 @@ mod tests {
             wide: 6.0,
             soft: 0.0,
             much: 1.0,
-            color: [0; 3],
-            erases,
-            takes: None,
+            lays: if erases { Lays::Nothing } else { Lays::Color([0; 3]) },
             within: None,
         })
     }
@@ -709,6 +775,22 @@ mod tests {
     }
 
     #[test]
+    fn only_what_was_fitted_to_an_edge_is_half_something_else() {
+        let bits = Held::new(Bits { w: 2, h: 1, of: vec![255, 90] });
+        let found = Mask::of(Piece::Alike(bits, Map::SAME, true));
+        assert_eq!(found.edge(), Some(found.clone()));
+        // a brush that went over it has an edge of its own, which is soft because one wants it so
+        let painted = found.with(Piece::Stroke(stroke(&[[4.0, 4.0]], true)));
+        assert_eq!(painted.edge(), Some(found.clone()));
+        let taken_out = Mask::plain(true).with(Piece::In(Held::new(painted), false));
+        let edge = Mask::plain(true).with(Piece::In(Held::new(found.clone()), false));
+        assert_eq!(edge.edge(), Some(edge.clone()));
+        assert_eq!(covered(&taken_out.edge().unwrap()), covered(&edge));
+        assert_eq!(found.with(Piece::Soften(6.0)).edge(), None);
+        assert_eq!(Mask::of(Piece::Oval([[2.0, 2.0], [9.0, 9.0]], true)).edge(), None);
+    }
+
+    #[test]
     fn what_was_laid_before_is_gone_on_from() {
         let mut mask = Mask::plain(true);
         let mut baked = None;
@@ -724,9 +806,9 @@ mod tests {
     fn a_mask_goes_along_with_what_it_is_of() {
         let map = Map::of(|[x, y]| [20.0 - y, x]);
         assert!(map.then(&map.back().unwrap()).at([3.0, 7.0])[0] - 3.0 < 0.001);
-        let (turn, is_mirrored) = map.turns();
+        let (turn, is_mirrored) = map.turns([0.0; 2]);
         assert!((turn - std::f32::consts::FRAC_PI_2).abs() < 1e-4 && !is_mirrored);
-        assert!(Map::of(|[x, y]| [-x, y]).turns() == (0.0, true));
+        assert!(Map::of(|[x, y]| [-x, y]).turns([0.0; 2]) == (0.0, true));
         let mask = Mask::of(Piece::Box([[2.0, 4.0], [6.0, 12.0]], true));
         assert_eq!(mask.carry(&map).of, [Piece::Box([[8.0, 2.0], [16.0, 6.0]], true)]);
         // one that leans is no box any more, and holds the same
@@ -735,49 +817,6 @@ mod tests {
         let boxed = Mask::of(Piece::Box([[15.0, 6.0], [25.0, 14.0]], true));
         assert!(matches!(boxed.carry(&lean).of[0], Piece::Way(..)));
         assert!(sum(&boxed).abs_diff(sum(&boxed.carry(&lean))) < 800);
-    }
-
-    #[test]
-    fn what_is_alike_is_found_up_to_the_next_edge() {
-        let (w, h) = (40, 20);
-        let of = (0..w * h)
-            .map(|nth| word([if (10..14).contains(&(nth % w)) { 200 } else { 60 }; 3], 255))
-            .collect();
-        let base = Base::new(Pixels { w, h, of });
-        let (bits, wide) = alike(&base, [3.0, 3.0], 10);
-        assert_eq!((wide, bits.w, bits.h), (1.0, w, h));
-        assert_eq!((bits.of[5], bits.of[12], bits.of[20]), (255, 0, 0), "not beyond the line");
-        assert!(alike(&base, [3.0, 3.0], 100).0.of.iter().all(|v| *v == 255));
-        let mask = Mask::of(Piece::Alike(Held::new(bits), Map::SAME, true));
-        let moved = covered(&mask.carry(&Map::shift([5.0, 0.0])));
-        assert_eq!((at(&moved, 2, 5), at(&moved, 12, 5), at(&moved, 20, 5)), (0, 255, 0));
-    }
-
-    #[test]
-    fn what_is_alike_has_an_edge_between_the_pixels() {
-        // it gets darker from the left, a little later in each row
-        let light = |x: usize, y: usize| (200 - (x * 8).saturating_sub(y * 2 + 40).min(150)) as u8;
-        let of = (0..40 * 20).map(|nth| word([light(nth % 40, nth / 40); 3], 255)).collect();
-        let (bits, _) = alike(&Base::new(Pixels { w: 40, h: 20, of }), [1.0, 1.0], 14);
-        for row in bits.of.as_chunks::<40>().0 {
-            let between = row.iter().filter(|v| !matches!(v, 0 | 255)).count();
-            assert!((1..=3).contains(&between) && row.is_sorted_by(|a, b| a >= b), "{row:?}");
-        }
-        let sums: Vec<u32> = bits
-            .of
-            .as_chunks::<40>()
-            .0
-            .iter()
-            .map(|row| row.iter().map(|v| u32::from(*v)).sum())
-            .collect();
-        // each row ends a quarter of a pixel after the one above it
-        assert!(sums.windows(2).all(|two| (40..90).contains(&(two[1] - two[0]))), "{sums:?}");
-        // where it is another colour at once, all of a pixel is in it or nothing
-        let of = (0..40 * 20).map(|nth| word([if nth % 40 < 17 { 200 } else { 90 }; 3], 255));
-        let (bits, _) = alike(&Base::new(Pixels { w: 40, h: 20, of: of.collect() }), [1.0; 2], 14);
-        assert!(
-            bits.of.iter().enumerate().all(|(nth, v)| *v == if nth % 40 < 17 { 255 } else { 0 })
-        );
     }
 
     #[test]

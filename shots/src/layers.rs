@@ -4,14 +4,15 @@
 use std::sync::Arc;
 
 use crate::base::{Base, Care};
+use crate::curve::Curves;
 use crate::draw::Sheet;
 use crate::filter::{Filter, Set};
 use crate::marks::{Mark, What, corners};
-use crate::mask::{Held, Map, Mask, Stroke};
+use crate::mask::{Held, Lays, Map, Mask, Stroke};
 use crate::mix::Blend;
 use crate::pixels::Rgb;
 use crate::tune::Tune;
-use crate::view::{Area, At, View, holds, sides};
+use crate::view::{Area, At, View, around_all, holds, sides};
 
 /// Another picture that lies on this one. It is turned around its middle.
 #[derive(Clone, Debug)]
@@ -29,6 +30,8 @@ pub struct Placed {
     pub tune: Tune,
     /// Where that is which is seen of it, in its own pixels, if its mask hides all else.
     pub piece: Option<Area>,
+    /// Where its corners were pulled to, from the first around: in its own pixels, before all else is done.
+    pub pulled: Option<[At; 4]>,
 }
 
 impl PartialEq for Placed {
@@ -37,18 +40,39 @@ impl PartialEq for Placed {
             && self.name == other.name
             && (self.middle, self.scale, self.turn) == (other.middle, other.scale, other.turn)
             && (self.is_mirrored, self.tune) == (other.is_mirrored, other.tune)
-            && self.piece == other.piece
+            && (self.piece, self.pulled) == (other.piece, other.pulled)
     }
 }
 
 impl Placed {
     pub fn new(base: Arc<Base>, name: String, middle: At) -> Self {
-        let (tune, piece) = (Tune::default(), None);
-        Self { base, name, middle, scale: 1.0, turn: 0.0, is_mirrored: false, tune, piece }
+        let (tune, piece, pulled) = (Tune::default(), None, None);
+        Self { base, name, middle, scale: 1.0, turn: 0.0, is_mirrored: false, tune, piece, pulled }
     }
 
     /// From a place of its own picture to where that lies.
     pub fn map(&self) -> Map {
+        let pulled = self.pulled.and_then(|to| Map::onto(self.base.area(), to));
+        pulled.map_or_else(|| self.even_map(), |pulled| pulled.then(&self.even_map()))
+    }
+
+    /// Pulls one of its corners, from the first around, to a place of the picture below. Answers whether
+    /// it can have that shape: one that can't stays as it is.
+    pub fn pull(&mut self, corner: usize, to: At) -> bool {
+        let Some(back) = self.even_map().back() else { return false };
+        // in a mirror left and right have changed places
+        let corner = if self.is_mirrored { corner ^ 1 } else { corner };
+        let mut pulled = self.pulled.unwrap_or(corners(self.base.area()));
+        pulled[corner] = back.at(to);
+        let can = Map::onto(self.base.area(), pulled).is_some();
+        if can {
+            self.pulled = Some(pulled);
+        }
+        can
+    }
+
+    /// The same where its corners are as they were.
+    fn even_map(&self) -> Map {
         let [w, h] = self.base.size();
         let (sin, cos) = self.turn.sin_cos();
         Map::of(|[x, y]| {
@@ -68,11 +92,10 @@ impl Placed {
         self.around(self.base.area())
     }
 
-    fn around(&self, [a, b]: Area) -> [At; 4] {
-        let upright = Self { is_mirrored: false, ..self.clone() };
-        let w = self.base.size()[0];
-        let area = if self.is_mirrored { [[w - b[0], a[1]], [w - a[0], b[1]]] } else { [a, b] };
-        corners(area).map(|at| upright.map().at(at))
+    fn around(&self, area: Area) -> [At; 4] {
+        let map = self.map();
+        let [a, b, c, d] = corners(area).map(|at| map.at(at));
+        if self.is_mirrored { [b, a, d, c] } else { [a, b, c, d] }
     }
 
     /// The middle of what is seen of it.
@@ -108,7 +131,7 @@ impl Placed {
         let Some([from, to]) = sheet.touched(area, 1.0) else { return };
         let (w, size) = (sheet.w, self.base.size());
         let scale = self.scale * view.scale;
-        let is_even = self.turn == 0.0 && !self.is_mirrored;
+        let is_even = self.turn == 0.0 && !self.is_mirrored && self.pulled.is_none();
         if is_even && view.scale < 2.0 {
             // as the picture itself is laid, so that the same is the same
             let at = [0, 1]
@@ -123,7 +146,13 @@ impl Placed {
                     continue;
                 }
                 for (x, pixel) in pixels.iter_mut().enumerate().take(to[0]).skip(from[0]) {
-                    let at = back.at(view.place([x as f32 + 0.5, y as f32 + 0.5]));
+                    let place = view.place([x as f32 + 0.5, y as f32 + 0.5]);
+                    let at = back.at(place);
+                    // one that is seen from the side is not as large everywhere
+                    let scale = match self.pulled {
+                        Some(_) => view.scale / back.grows(place).max(1e-4),
+                        None => scale,
+                    };
                     // how far inside its edge, in pixels of the sheet
                     let inside = [0, 1].map(|side| at[side].min(size[side] - at[side]) * scale);
                     let seen = (inside[0].min(inside[1]) + 0.5).clamp(0.0, 1.0);
@@ -160,6 +189,11 @@ pub enum Kind {
     Light(Tune),
     /// Something else is made of that.
     Filter(Filter, Set),
+    /// How light each light of it becomes.
+    Curves(Curves),
+    /// Those right below it that are in it go together, and may lie over each other before they lie over
+    /// the rest.
+    Group(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -174,12 +208,14 @@ pub struct Layer {
     pub much: i16,
     pub blend: Blend,
     pub mask: Option<Held<Mask>>,
+    /// The group it is in.
+    pub within: Option<u32>,
 }
 
 impl Layer {
     pub fn new(id: u32, kind: Kind) -> Self {
         let (is_seen, much, blend) = (true, 100, Blend::Normal);
-        Self { id, name: None, kind, is_seen, much, blend, mask: None }
+        Self { id, name: None, kind, is_seen, much, blend, mask: None, within: None }
     }
 
     /// What it is called where nobody gave it a name.
@@ -190,11 +226,24 @@ impl Layer {
         match &self.kind {
             Kind::Photo => "Picture".into(),
             Kind::Placed(placed) => placed.name.clone(),
-            Kind::Paint(_) => "Paint".into(),
+            Kind::Paint(strokes) => {
+                let all = |is: fn(&Lays) -> bool| {
+                    !strokes.is_empty() && strokes.iter().all(|of| of.erases() || is(&of.lays))
+                };
+                match () {
+                    () if all(|of| matches!(of, Lays::Healed(_))) => "Healed",
+                    () if all(|of| matches!(of, Lays::Taken(_))) => "Cloned",
+                    () if all(|of| matches!(of, Lays::Lit(_))) => "Lit",
+                    () => "Paint",
+                }
+                .into()
+            }
             Kind::Fill(Fill::Plain(_)) => "Colour".into(),
             Kind::Fill(Fill::Fade(..)) => "Gradient".into(),
             Kind::Light(_) => "Light".into(),
             Kind::Filter(filter, _) => capital(filter.name()),
+            Kind::Curves(_) => "Curves".into(),
+            Kind::Group(_) => "Group".into(),
             Kind::Mark(mark) => match &mark.what {
                 What::Arrow(_) => "Arrow".into(),
                 What::Line(_) => "Line".into(),
@@ -220,7 +269,10 @@ impl Layer {
     pub fn is_change(&self) -> bool {
         matches!(
             &self.kind,
-            Kind::Light(_) | Kind::Filter(..) | Kind::Mark(Mark { what: What::Spot(_), .. })
+            Kind::Light(_)
+                | Kind::Filter(..)
+                | Kind::Curves(_)
+                | Kind::Mark(Mark { what: What::Spot(_), .. })
         )
     }
 
@@ -249,16 +301,17 @@ impl Layer {
     /// Goes along with something, its mask too.
     pub fn carry(&mut self, map: &Map) {
         match &mut self.kind {
-            Kind::Photo | Kind::Light(_) | Kind::Filter(..) | Kind::Fill(Fill::Plain(_)) => {}
+            Kind::Photo | Kind::Light(_) | Kind::Filter(..) | Kind::Curves(_) => {}
+            Kind::Fill(Fill::Plain(_)) | Kind::Group(_) => {}
             Kind::Mark(mark) => mark.carry(|at| map.at(at)),
             Kind::Paint(strokes) => {
                 strokes.iter_mut().for_each(|stroke| *stroke = Held::new(stroke.carry(map)));
             }
             Kind::Fill(Fill::Fade(ends, ..)) => *ends = ends.map(|at| map.at(at)),
             Kind::Placed(placed) => {
-                let (turn, is_mirrored) = map.turns();
+                let (turn, is_mirrored) = map.turns(placed.middle);
+                placed.scale *= map.grows(placed.middle);
                 placed.middle = map.at(placed.middle);
-                placed.scale *= map.grows();
                 // in a mirror it is turned the other way
                 let was = if is_mirrored { -placed.turn } else { placed.turn };
                 placed.turn = even(was + turn);
@@ -288,7 +341,7 @@ impl Layer {
                     || matches!(mark.what, What::Text { .. }) && holds(mark.area(), at)
             }
             Kind::Paint(strokes) => strokes.iter().any(|stroke| {
-                !stroke.erases
+                !stroke.erases()
                     && holds(stroke.area(), at)
                     && (stroke.way.len() == 1
                         || stroke.way.windows(2).any(|two| {
@@ -301,17 +354,11 @@ impl Layer {
 
     /// The area it lies in, where it has one.
     pub fn area(&self) -> Option<Area> {
-        let around = |all: &mut dyn Iterator<Item = Area>| {
-            let first = all.next()?;
-            Some(all.fold(first, |[a, b], [c, d]| {
-                [[a[0].min(c[0]), a[1].min(c[1])], [b[0].max(d[0]), b[1].max(d[1])]]
-            }))
-        };
         match &self.kind {
-            Kind::Placed(placed) => around(&mut placed.corners().into_iter().map(|at| [at; 2])),
+            Kind::Placed(placed) => around_all(placed.corners().map(|at| [at; 2])),
             Kind::Mark(mark) => Some(mark.area()),
-            Kind::Paint(strokes) => around(
-                &mut strokes.iter().filter(|stroke| !stroke.erases).map(|stroke| stroke.area()),
+            Kind::Paint(strokes) => around_all(
+                strokes.iter().filter(|stroke| !stroke.erases()).map(|stroke| stroke.area()),
             ),
             _ => None,
         }
@@ -388,17 +435,70 @@ mod tests {
     }
 
     #[test]
+    fn one_corner_is_pulled_and_the_others_stay() {
+        for (turn, is_mirrored) in [(0.0, false), (0.4, false), (0.4, true), (-2.0, true)] {
+            let mut of = Placed { scale: 1.5, turn, is_mirrored, ..placed() };
+            let before = of.corners();
+            for nth in 0..4 {
+                let was = of.corners();
+                let to = [was[nth][0] + 4.0, was[nth][1] - 3.0];
+                assert!(of.pull(nth, to));
+                for (at, now) in of.corners().into_iter().enumerate() {
+                    let meant = if at == nth { to } else { was[at] };
+                    let far = (now[0] - meant[0]).hypot(now[1] - meant[1]);
+                    assert!(far < 0.01, "{turn} {is_mirrored} {nth}: {now:?} {meant:?}");
+                }
+            }
+            // all of them went as far, so it is as it was and lies beside that
+            let (now, by) = (of.map(), [4.0, -3.0]);
+            let even = Placed { pulled: None, ..of.clone() }.map();
+            for at in [[0.0, 0.0], [11.0, 7.0], [40.0, 20.0]] {
+                let (a, b) = (now.at(at), even.at(at));
+                assert!((a[0] - b[0] - by[0]).abs() + (a[1] - b[1] - by[1]).abs() < 0.01);
+            }
+            // one that would bend in stays where it is
+            let (was, middle) = (of.clone(), of.center());
+            let across = of.corners()[2];
+            let beyond = [0, 1].map(|n| middle[n] + (across[n] - middle[n]) * 0.5);
+            assert!(!of.pull(0, beyond) && of == was && before != of.corners());
+        }
+    }
+
+    #[test]
+    fn what_was_pulled_is_there_up_to_its_edges_and_no_further() {
+        let plain = Base::new(Pixels { w: 40, h: 20, of: vec![0xff40_80c0; 800] });
+        let mut of =
+            Placed { scale: 2.0, ..Placed::new(Arc::new(plain), "x".into(), [50.0, 30.0]) };
+        // narrow at its top, as what goes away from who looks
+        assert!(of.pull(0, [35.0, 10.0]) && of.pull(1, [65.0, 10.0]));
+        let out = laid(&of);
+        for (nth, pixel) in out.of.iter().enumerate() {
+            let [x, y] = [nth % 100, nth / 100].map(|v| v as f32 + 0.5);
+            let left = 35.0 - (y - 10.0) / 40.0 * 25.0;
+            let inside = (x - left).min(100.0 - left - x).min(y - 10.0).min(50.0 - y);
+            match inside {
+                _ if inside > 1.0 => assert_eq!(*pixel, 0xff40_80c0, "{x} {y}"),
+                _ if inside < -1.0 => assert_eq!(*pixel, 0, "{x} {y}"),
+                _ => {}
+            }
+        }
+        // its middle is where its diagonals meet, and that is nearer to what is far away
+        let [_, y] = of.map().at([20.0, 10.0]);
+        assert!((y - 20.9).abs() < 0.2, "{y}");
+    }
+
+    #[test]
     fn it_goes_along_as_the_picture_below_is_turned() {
         let of = [100.0, 60.0];
         for turn in [Turn::Left, Turn::Right, Turn::Mirror, Turn::Flip] {
             let (was, now) = (Shape::default(), Shape::default().turned(turn));
-            let to = |at: At| now.place(of, was.source(of, at));
             let mut layer = Layer::new(1, Kind::Placed(Placed { turn: 0.3, ..placed() }));
             let Kind::Placed(before) = layer.kind.clone() else { panic!() };
-            layer.carry(&Map::of(to));
+            let map = was.lies(of).back.then(&now.lies(of).to);
+            layer.carry(&map);
             let Kind::Placed(after) = &layer.kind else { panic!() };
             for at in [[0.0, 0.0], [40.0, 0.0], [7.0, 19.0]] {
-                let [a, b] = [to(before.map().at(at)), after.map().at(at)];
+                let [a, b] = [map.at(before.map().at(at)), after.map().at(at)];
                 let far = (a[0] - b[0]).hypot(a[1] - b[1]);
                 assert!(far < 0.01, "{turn:?}: {a:?} {b:?}");
             }

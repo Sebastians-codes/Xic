@@ -59,15 +59,15 @@ impl Thumbs {
 
 /// Whether there is anything of it to be seen by itself.
 pub fn is_shown(layer: &Layer) -> bool {
-    !layer.is_change() && !layer.hides()
+    !layer.is_change() && !layer.hides() && !layer.is_group()
 }
 
 impl Shots {
     fn thumb(&self, layer: &Layer, room: Size) -> Thumb {
         let now = &self.history.now;
         // how it lies over the others is no part of it
-        let layer =
-            Layer { name: None, is_seen: true, much: 100, blend: Blend::Normal, ..layer.clone() };
+        let layer = Layer { name: None, is_seen: true, within: None, ..layer.clone() };
+        let layer = Layer { much: 100, blend: Blend::Normal, ..layer };
         let tune = if layer.kind == Kind::Photo { now.tune } else { Tune::default() };
         Thumb { layer, shape: now.shape, tune, hidden: now.hidden().cloned().collect(), room }
     }

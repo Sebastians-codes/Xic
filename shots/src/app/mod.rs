@@ -1,11 +1,15 @@
 //! The screen: menus above all, the tools, the picture, and at its side what there is to set and the
 //! layers.
 
+mod bend;
 mod board;
 mod dial;
 mod edits;
+mod export;
 mod foot;
+mod groups;
 mod hand;
+mod ink;
 mod lay;
 mod menus;
 mod signs;
@@ -17,6 +21,8 @@ mod thumbs;
 mod tools;
 mod touch;
 mod typing;
+mod wave;
+mod wheel;
 
 use std::io;
 use std::path::PathBuf;
@@ -32,35 +38,40 @@ use qxtui::terminal::{Key, KeyEvent, PosixTerminal};
 use qxtui::widgets::{Container, MenuBar, Prompt, PromptEvent};
 use qxtui::{Color, Point, Size};
 
+use crate::about::Keeps;
 use crate::base::{Base, Care};
+use crate::curve::{self, Counts};
 use crate::deliver;
 use crate::draw::Sheet;
 use crate::filter::FILTERS;
 use crate::history::{Doc, History};
-use crate::layers::{Fill, Kind};
-use crate::letters::Letters;
+use crate::layers::{Fill, Kind, Layer};
+use crate::letters::{Letters, STANDS, Script};
 use crate::marks::{Mark, What, letters};
-use crate::mask::Mask;
+use crate::mask::{Held, Mask, Stroke};
 use crate::mix::Blend;
 use crate::painter::{Lights, STEPS};
 use crate::pixels::Rgb;
-use crate::save;
+use crate::save::{self, Export};
 use crate::scene::{self, Scene, finished};
 use crate::shape::Turn;
 use crate::tune::{self, Tune, Tuner};
 use crate::view::{Area, At, View, holds};
+use crate::work::Work;
 
+use bend::{Below, Bend};
 use board::{BoardView, Said};
 use dial::{Bristle, Dial};
 use edits::{Merged, New};
+use export::{Saved, Weight};
 use foot::FootView;
 use hand::Hand;
-use lay::{Plan, Shows, Side};
+use lay::{Plan, Row, Shows, Side};
 use menus::Of;
 use small::{Made, Small};
 use stage::StageView;
 use thumbs::{Thumb, Thumbs};
-use tools::{MANY, Tool, WAND};
+use tools::{Tool, WAND};
 use typing::Typing;
 
 /// What is free around the picture, in pixels: there one can take its corners.
@@ -82,6 +93,9 @@ pub enum Act {
     Color(usize),
     /// Takes the next colour from the picture, or does not after all.
     Pick,
+    /// Asks for one as it is written, or takes one that one had before.
+    Code,
+    Used(usize),
     Wide(usize),
     /// Draws in the other of a tool's two ways, or in the usual one.
     Way(bool),
@@ -99,10 +113,29 @@ pub enum Act {
     LookBack,
     /// Keeps the piece that was cut out and goes on with it.
     Keep,
+    /// Goes back to the tool that was there before.
+    Leave,
     /// Copies it and closes.
     Done,
     Copy,
     Save,
+    /// As the picture that is seen, or with all its layers, or wherever one wants it.
+    Export,
+    Layers,
+    Where,
+    /// Which of [`save::FORMATS`] it is saved as, and which of [`tools::TELLS`] goes along.
+    Format(usize),
+    Keeps(usize),
+    /// Which of the lines is bent, the one place of it after another, and what is done with all of it.
+    Line(usize),
+    Place(isize),
+    Stretch(bool),
+    Straight,
+    /// How a text is written: with which font, how its letters are and where its lines stand.
+    Font,
+    Bold(bool),
+    Leans(bool),
+    Stands(usize),
     Back,
     Again,
     /// Has what is chosen be gone: that piece of the picture, or else the layer.
@@ -125,6 +158,14 @@ pub enum Act {
     Order(bool),
     Merge,
     MergeAll,
+    /// Marks a layer beside the chosen one, or all up to it.
+    With(usize, bool),
+    /// Has what is marked be a group, has one be none, or takes a layer out of it.
+    Group,
+    Ungroup,
+    /// What is in a group changes nothing but what is in it, or all below it.
+    Apart,
+    Fold(usize),
     Mask,
     MaskTurn,
     MaskOn,
@@ -140,6 +181,11 @@ pub enum Act {
     CarryTo(u32),
     Fit,
     Flip(bool),
+    /// Has it be a picture of what is seen of it, or have its corners where they were.
+    Bake,
+    Unpull,
+    /// Has the corners of a layer pull it into shape, or size it.
+    Pull,
     /// With or without the panel.
     Panel,
     /// All of the picture in sight, or each of its pixels as one.
@@ -158,14 +204,29 @@ pub enum Msg {
     Menu(Of, Point),
     /// What the layer with that number is to be called.
     Named(u32, String),
+    /// The colour one draws with, as it was written.
+    Ink(String),
     /// The file that is to lie on the picture.
     Path(String),
     Placed(Result<(Arc<Base>, String), String>),
     Merged(Merged),
     /// What is chosen now, if all is still as it was when that was looked for.
-    Alike(Box<Doc>, Mask),
+    Waved(Box<wave::Waved>),
+    /// What a stroke is once it is known what could be there.
+    Healed(Held<Stroke>, Held<Stroke>),
+    /// The fonts there are, to choose one from; and which one it is, or the usual one.
+    Fonts(Arc<[String]>),
+    Font(Option<String>),
     Copied(Result<(), String>),
-    Saved(Result<PathBuf, String>),
+    Saved(Result<Saved, String>),
+    /// Where the picture is to be saved.
+    Where(String),
+    /// How large its file would be.
+    Weighed(Option<usize>),
+    /// How much there is of each light below the line that is bent.
+    Below(Box<Counts>),
+    /// The same for what is to go from black to white, or each colour of it, if all is as it was.
+    Stretched(Box<Doc>, Box<Counts>, bool),
     /// How much there is of each light in what is shown.
     Lights(Box<Lights>),
     /// The small pictures to choose from were made.
@@ -197,8 +258,11 @@ pub struct Shots {
     pub picks: bool,
     spot: Option<Rgb>,
     wide: usize,
+    /// How a new text is written, and the fonts there are as soon as somebody asked.
+    script: Script,
+    families: Arc<[String]>,
     /// Which tools draw in their other way.
-    others: [bool; MANY],
+    others: [bool; Tool::ALL.len()],
     /// Which of a tool's dials the keys slide, and the one that is in the hand.
     pub dial: usize,
     pub holds: Option<Dial>,
@@ -208,6 +272,9 @@ pub struct Shots {
     /// The picture is seen as it was.
     pub looks_back: bool,
     pub lights: Lights,
+    /// The line that is bent, and the lights below it.
+    pub bend: Bend,
+    pub below: Below,
     /// The light this picture wants.
     pub auto: Tune,
     pub small: Small,
@@ -218,13 +285,22 @@ pub struct Shots {
     pub on_mask: bool,
     /// How many of the layers are out of sight above those that are seen.
     pub first: usize,
+    /// The layers that are marked beside one of them, and that one.
+    with: Vec<u32>,
+    with_which: u32,
+    /// The groups of which one does not see what is in them, and the one that is in the hand.
+    shut: Vec<u32>,
+    carried: Option<u32>,
     /// How large the brush is, how soft and how strong.
     brush: [i16; 3],
     /// What the wand takes for alike, and how soft the edge is of what is chosen.
     alike: i16,
     edge: i16,
+    waves: wave::Waves,
     /// The colour one draws with, by its hue, fullness and lightness.
     tells: [i16; 3],
+    /// Those of one's own one had last, the newest first.
+    pub used: Vec<Rgb>,
     /// Which of [`tools::PICKS`].
     pub by: usize,
     /// Where a piece of the picture is to be taken from, and how far that is from where it goes.
@@ -250,6 +326,12 @@ pub struct Shots {
     /// What was copied or saved last: until then nothing is lost.
     safe: Doc,
     saved: Option<PathBuf>,
+    /// The file that has its layers, and what the picture in that was called.
+    pub work: Option<PathBuf>,
+    name: Option<String>,
+    /// How it is saved, and how large that gets.
+    pub export: Export,
+    pub weight: Weight,
     /// Something is on its way out; and then this is done.
     busy: bool,
     leaves: bool,
@@ -303,10 +385,6 @@ impl Shots {
         WIDES[self.wide] * self.unit()
     }
 
-    fn ink(&self) -> Rgb {
-        COLORS.get(self.color).copied().or(self.own).unwrap_or(COLORS[0])
-    }
-
     /// The piece that is kept.
     pub fn kept(&self) -> Area {
         scene::kept(self.all(), self.history.now.cut)
@@ -352,12 +430,27 @@ impl Shots {
             Tool::Eraser if self.on_mask => "On a mask the eraser hides the layer there.",
             Tool::Fade if self.on_mask => "Drag from where the layer is not seen to where it is.",
             Tool::Select if self.by == WAND => {
-                "Click on what is alike. Shift adds, Ctrl takes away."
+                "Click for what is alike, once more for the whole thing, or paint over it. Shift adds, Ctrl takes."
             }
             Tool::Move if self.mark().is_some() => "Drag it, or pull it by its handles.",
+            Tool::Move if self.has_group() => {
+                "All in it goes together. What is new lies in it, as its highest."
+            }
+            Tool::Move if self.others[Tool::Move as usize] => {
+                "Pull a corner: what is straight stays so. With Ctrl it sizes it."
+            }
             Tool::Move => Tool::Move.hint(),
+            Tool::Save if self.history.now.hidden().next().is_some() => {
+                "With its layers goes all of the picture, also what is hidden in it."
+            }
             _ => self.subject().hint(),
         }
+    }
+
+    /// Whether a group is chosen.
+    fn has_group(&self) -> bool {
+        let chosen = self.chosen.and_then(|nth| self.history.now.layers.get(nth));
+        chosen.is_some_and(Layer::is_group)
     }
 
     /// Whether what there is to set is that of the chosen mark.
@@ -437,7 +530,11 @@ impl Shots {
 
     /// Nothing comes of a dial as things are.
     pub fn is_idle(&self, dial: Dial) -> bool {
-        dial == Dial::Alike && self.by != WAND || dial.is_idle(&self.history.now, self.chosen)
+        match dial {
+            Dial::Alike => !self.can_reach(),
+            Dial::Quality => !self.format().has_quality(),
+            _ => dial.is_idle(&self.history.now, self.chosen),
+        }
     }
 
     pub fn shows(&self) -> Shows {
@@ -445,19 +542,26 @@ impl Shots {
             tools: Some([self.tool, self.subject()]),
             dial: self.dial,
             filter: self.filter(),
-            layers: self.history.now.layers.iter().map(|layer| layer.mask.is_some()).collect(),
+            has_wand: self.has_wand(),
+            layers: self.rows().into_iter().map(|nth| self.row(nth)).collect(),
             first: self.first,
             lists: self.lists,
         }
     }
 
+    fn row(&self, nth: usize) -> Row {
+        let layer = &self.history.now.layers[nth];
+        Row { nth, has_mask: layer.mask.is_some(), is_group: layer.is_group() }
+    }
+
     /// What the picture is called.
     pub fn title(&self) -> String {
-        match &self.source {
-            Source::File(path) => {
-                path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into())
-            }
-            Source::Copy(_) => "copy".into(),
+        let name = |path: &PathBuf| {
+            path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into())
+        };
+        match (&self.work, &self.source) {
+            (Some(path), _) | (_, Source::File(path)) => name(path),
+            (_, Source::Copy(_)) => "copy".into(),
         }
     }
 
@@ -472,14 +576,14 @@ impl Shots {
         if tool == self.tool {
             return;
         }
-        if self.tool != Tool::Cut {
+        if !matches!(self.tool, Tool::Cut | Tool::Save) {
             self.before = self.tool;
         }
         if [tool, self.tool].iter().any(|tool| matches!(tool, Tool::Cut | Tool::Frame)) {
             self.is_whole = true;
         }
         // what was drawn is let go of by what has nothing to do with it
-        let is_by = !tool.draws() && !tool.looks() && tool != Tool::Cut;
+        let is_by = self.tool == Tool::Save || !tool.draws() && !tool.looks() && tool != Tool::Cut;
         if self.mark().is_some() && !is_by || tool == Tool::Cut || tool == Tool::Frame {
             self.chosen = None;
         }
@@ -493,6 +597,7 @@ impl Shots {
         if tool == Tool::Select {
             self.choose_by(self.by);
         }
+        self.take_line();
         self.look();
     }
 
@@ -511,40 +616,52 @@ impl Shots {
 
     /// Has a text know how large it is.
     fn measure(&mut self, nth: usize) {
-        if let (Some(fonts), Some(mark)) = (&self.fonts, self.history.now.mark_mut(nth))
-            && let What::Text { says, room, .. } = &mut mark.what
-        {
-            *room = fonts.room(says, letters(mark.wide));
-        }
+        fit(&mut self.history.now, nth, self.fonts.as_deref());
+    }
+
+    /// The same for all that is in a group.
+    fn measure_all(&mut self, nth: usize) {
+        self.history.now.parts(nth).for_each(|nth| self.measure(nth));
     }
 
     fn act(&mut self, ui: &mut Ui<Self>, act: Act) {
         let asked = std::mem::take(&mut self.asks);
         // what is written is there for whatever is done with it
-        if !matches!(act, Act::Color(_) | Act::Wide(_) | Act::Way(_) | Act::Pick) {
+        let is_look = matches!(
+            act,
+            Act::Color(_) | Act::Wide(_) | Act::Way(_) | Act::Pick | Act::Code | Act::Used(_)
+        );
+        if !is_look && !matches!(act, Act::Font | Act::Bold(_) | Act::Leans(_) | Act::Stands(_)) {
             self.write_out();
         }
         match act {
             // one after the other, and nothing that was asked for is forgotten
-            Act::Done | Act::Copy | Act::Save if self.busy => self.waits = Some(act),
+            Act::Done | Act::Copy | Act::Save | Act::Export | Act::Layers if self.busy => {
+                self.waits = Some(act);
+            }
             Act::Take(tool) => self.take(tool),
             Act::Color(OWN) if self.own.is_none() => self.act(ui, Act::Pick),
-            Act::Color(nth) => {
-                self.color = nth.min(OWN);
-                self.picks = false;
-                let color = self.ink();
-                self.tells = edits::told(color);
-                self.recolor(color, false);
+            Act::Color(nth) => self.take_color(nth),
+            Act::Used(nth) => {
+                if let Some(color) = self.used.get(nth) {
+                    self.take_ink(*color);
+                }
             }
+            Act::Code => self.ask_ink(ui),
             Act::Pick => (self.picks, self.spot) = (!self.picks, None),
             Act::Wide(nth) => {
                 self.wide = nth.min(WIDES.len() - 1);
                 let wide = self.width();
                 self.change(|mark| mark.wide = wide);
             }
+            Act::Font => self.ask_font(ui),
+            Act::Bold(is_bold) => self.rescript(|script| script.is_bold = is_bold),
+            Act::Leans(leans) => self.rescript(|script| script.leans = leans),
+            Act::Stands(nth) => self.rescript(|script| script.stands = STANDS[nth].0),
             Act::Way(is_other) => {
                 self.others[self.subject() as usize] = is_other;
                 match self.fill() {
+                    _ if self.has_wand() => self.reach_again(),
                     Some(Fill::Fade(ends, colors, _)) => {
                         let fill = Fill::Fade(ends, colors, !is_other);
                         self.alter(|layer| layer.kind = Kind::Fill(fill));
@@ -575,10 +692,25 @@ impl Shots {
                 self.history.step(|doc| *doc.tune_mut(nth) = Tune::default());
             }
             Act::LookBack => self.looks_back = !self.looks_back,
-            Act::Keep => self.take(self.before),
+            Act::Keep | Act::Leave => self.take(self.before),
             Act::Done => self.copy(ui, true),
             Act::Copy => self.copy(ui, false),
-            Act::Save => self.save(ui),
+            Act::Save | Act::Export | Act::Layers => {
+                // what is kept as one closes it is closed after
+                self.leaves = asked;
+                match act {
+                    Act::Save => self.save(ui),
+                    Act::Export => self.save_picture(ui, None),
+                    _ => self.save_layers(ui, None),
+                }
+            }
+            Act::Line(nth) => self.line(nth),
+            Act::Place(by) => self.step_place(by),
+            Act::Stretch(each) => self.stretch(ui, each),
+            Act::Straight => self.straighten(),
+            Act::Where => self.ask_where(ui),
+            Act::Format(nth) => self.export.format = Some(save::FORMATS[nth].0),
+            Act::Keeps(nth) => self.export.keeps = tools::TELLS[nth].0,
             Act::Back => self.turn(History::back),
             Act::Again => self.turn(History::again),
             Act::Remove => self.remove(),
@@ -596,6 +728,11 @@ impl Shots {
             Act::Order(up) => self.order(up),
             Act::Merge => self.merge_down(ui),
             Act::MergeAll => self.merge_all(ui),
+            Act::With(nth, all) => self.mark_with(nth, all),
+            Act::Group => self.group(),
+            Act::Ungroup => self.ungroup(),
+            Act::Apart => self.part(),
+            Act::Fold(nth) => self.fold(nth),
             Act::Mask => self.mask(),
             Act::MaskTurn => self.mask_turned(),
             Act::MaskOn => self.mask_is_on(),
@@ -609,6 +746,12 @@ impl Shots {
             Act::CarryTo(id) => self.carry_to(ui, id),
             Act::Fit => self.fit(),
             Act::Flip(across) => self.flip(across),
+            Act::Bake => self.bake(ui),
+            Act::Unpull => self.unpull(),
+            Act::Pull => {
+                self.take(Tool::Move);
+                self.others[Tool::Move as usize] ^= true;
+            }
             Act::Panel => self.turn_panel(ui),
             Act::Whole => {
                 self.is_whole = true;
@@ -667,7 +810,10 @@ impl Shots {
 
     fn remove(&mut self) {
         let has_pick = self.history.now.pick.is_some();
-        if self.is_cutting() && self.dial == 0 && self.history.now.shape.lean == 0 {
+        if self.tool == Tool::Curves && self.unbend(self.place_of(&self.curves())) {
+            return;
+        }
+        if self.is_cutting() && self.dial == 0 && self.history.now.shape.is_even() {
             self.history.step(|doc| doc.cut = None);
             self.look();
         } else if has_pick && self.tool != Tool::Cut && !self.layer().hides() {
@@ -680,12 +826,16 @@ impl Shots {
     }
 
     fn drop_layer(&mut self) {
-        let nth = self.active();
-        if self.history.now.layers.len() == 1 {
-            self.said = Some(("It is all there is: there has to be something".into(), true));
-            return;
+        let (now, mut marked) = (&self.history.now, self.marked());
+        if marked.is_empty() {
+            marked.push(self.layer().id);
         }
-        self.history.step(|doc| _ = doc.layers.remove(nth));
+        let parts = marked.iter().filter_map(|id| now.nth(*id)).flat_map(|nth| now.parts(nth));
+        let ids: Vec<u32> = parts.map(|nth| now.layers[nth].id).collect();
+        if now.layers.iter().all(|layer| ids.contains(&layer.id)) {
+            return self.tell("It is all there is: there has to be something");
+        }
+        self.history.step(|doc| doc.layers.retain(|layer| !ids.contains(&layer.id)));
         (self.chosen, self.on_mask) = (None, false);
     }
 
@@ -776,7 +926,7 @@ impl Shots {
             scene.lay_all(sheet, view, Care::Quick);
         } else {
             // to have all of it lie another way takes too long for one place
-            sheet.of[0] = base.pixel(doc.shape.source(base.size(), at));
+            sheet.of[0] = base.pixel(doc.shape.lies(base.size()).back.at(at));
             if let Some(tuner) = Tuner::new(doc.tune) {
                 tuner.lay(sheet, self.kept().map(|corner| view.shown(corner)));
             }
@@ -793,6 +943,9 @@ impl Shots {
             self.chosen = id.and_then(|id| self.history.now.nth(id));
             self.on_mask &= self.chosen.is_some() && self.layer().mask.is_some();
             self.jumps = self.history.now.shape != was;
+            if self.chosen.is_none() {
+                self.take_line();
+            }
             self.look();
         }
     }
@@ -806,45 +959,21 @@ impl Shots {
         let Ok(base) = &self.base else { return };
         let (base, fonts, doc) = (Arc::clone(base), self.fonts.clone(), self.history.now.clone());
         (self.busy, self.leaves) = (true, leaves);
-        self.safe = doc.clone();
+        if self.work.is_none() {
+            self.safe = doc.clone();
+        }
         let way = Arc::clone(&self.deliver);
         ui.spawn(move |_| {
-            let png = finished(&base, &doc, fonts.as_deref()).png();
+            // what its colours are goes along, and nothing else that its file tells
+            let about = base.about.kept(Keeps::Nothing);
+            let png = finished(&base, &doc, fonts.as_deref()).png().map(|png| about.into_png(png));
             Msg::Copied(png.ok_or_else(|| "it has no pixels".to_owned()).and_then(|png| way(png)))
-        });
-    }
-
-    fn save(&mut self, ui: &mut Ui<Self>) {
-        let Ok(base) = &self.base else { return };
-        let (base, fonts, doc) = (Arc::clone(base), self.fonts.clone(), self.history.now.clone());
-        self.busy = true;
-        self.safe = doc.clone();
-        let (source, saved) = (self.source.clone(), self.saved.clone());
-        ui.spawn(move |_| {
-            let save = || {
-                let of = match source {
-                    Source::File(path) => path,
-                    Source::Copy(_) => {
-                        let folder = save::folder(|name| std::env::var(name).ok());
-                        let folder = folder.ok_or_else(|| io::Error::other("there is no home"))?;
-                        std::fs::create_dir_all(&folder)?;
-                        folder.join("copy.png")
-                    }
-                };
-                let made = finished(&base, &doc, fonts.as_deref());
-                let (bytes, ending) = save::packed(&made, &of)?;
-                match saved.filter(|saved| saved.extension().is_some_and(|was| was == ending)) {
-                    Some(saved) => save::again(&saved, &bytes).map(|()| saved),
-                    None => save::beside(&of, ending, &bytes),
-                }
-            };
-            Msg::Saved(save().map_err(|why: io::Error| why.to_string()))
         });
     }
 
     /// Goes some pixels with the chosen layer, or along the picture.
     fn nudge(&mut self, by: At) {
-        if self.chosen.is_some() && self.layer().is_free() {
+        if self.chosen.is_some_and(|nth| self.history.now.is_free(nth)) {
             self.history.begin();
             self.carry(by);
             self.history.settle();
@@ -859,6 +988,9 @@ impl Shots {
     /// An arrow goes that way, `far` or just a step.
     fn arrow(&mut self, [x, y]: [i8; 2], far: bool) {
         let by = if far { 10 } else { 1 };
+        if self.tool == Tool::Curves {
+            return self.nudge_line([x, y], by);
+        }
         let slides = !self.tool.draws() && self.tool != Tool::Move && !self.dials().is_empty();
         match (slides, x, y) {
             (true, 0, y) => self.go_dial(y.into()),
@@ -870,8 +1002,14 @@ impl Shots {
     fn key(&mut self, ui: &mut Ui<Self>, key: &KeyEvent) -> bool {
         self.said = None;
         if self.asks {
-            let yes = key.key == Key::Enter || key.ch == 'y';
-            self.act(ui, if yes { Act::Yes } else { Act::No });
+            let act = match key.ch {
+                _ if key.key == Key::Enter => Act::Yes,
+                'y' => Act::Yes,
+                's' => Act::Save,
+                'l' => Act::Layers,
+                _ => Act::No,
+            };
+            self.act(ui, act);
             return true;
         }
         let way = match key.key {
@@ -885,6 +1023,7 @@ impl Shots {
             _ if key.is_ctrl('z') && key.shift || key.is_ctrl('y') => Act::Again,
             _ if key.is_ctrl('z') => Act::Back,
             _ if key.is_ctrl('c') => Act::Copy,
+            _ if key.is_ctrl('s') && key.shift => Act::Take(Tool::Save),
             _ if key.is_ctrl('s') => Act::Save,
             _ if key.is_ctrl('q') => Act::Close,
             _ if self.typing.is_none() && key.ctrl && key.key == Key::Char => {
@@ -906,7 +1045,9 @@ impl Shots {
             }
             Key::Escape if self.picks => Act::Pick,
             Key::Escape if self.looks_back => Act::LookBack,
+            Key::Escape if self.tool == Tool::Save => Act::Leave,
             Key::Enter if self.is_cutting() => Act::Keep,
+            Key::Enter if self.tool == Tool::Save => Act::Export,
             Key::Enter => Act::Done,
             Key::Delete | Key::Backspace => Act::Remove,
             Key::Tab => Act::Panel,
@@ -936,8 +1077,13 @@ impl Shots {
         let (_, wide, is_other) = self.set();
         let wide = wide.unwrap_or(self.wide);
         Some(match letter {
-            'f' if self.subject().ways().is_some() => Act::Way(!is_other),
+            'f' if self.subject().ways().is_some()
+                && (self.by == WAND || self.tool != Tool::Select) =>
+            {
+                Act::Way(!is_other)
+            }
             'i' if self.subject().has_ink() => Act::Pick,
+            '#' if self.subject().has_ink() => Act::Code,
             'y' => Act::LookBack,
             'w' => Act::By(WAND),
             '0' => Act::Whole,
@@ -949,12 +1095,15 @@ impl Shots {
             }
             '+' | '=' => Act::Wide(wide + 1),
             '-' => Act::Wide(wide.saturating_sub(1)),
+            ',' if self.tool == Tool::Curves => Act::Place(-1),
+            '.' if self.tool == Tool::Curves => Act::Place(1),
             '[' => Act::Order(false),
             ']' => Act::Order(true),
             '1'..='9' => {
                 let nth = letter as usize - '1' as usize;
                 match (self.tool, self.at_dial()) {
                     (Tool::Cut, _) if nth < lay::RATIOS.len() => Act::Ratio(nth),
+                    (Tool::Curves, _) if nth < curve::OF.len() => Act::Line(nth),
                     (Tool::Looks, _) if nth < tune::LOOKS.len() => {
                         Act::Slide(Dial::Look, nth as i16)
                     }
@@ -977,6 +1126,8 @@ impl Shots {
             ('j', false) | ('d', _) => Act::Double,
             ('e', true) => Act::MergeAll,
             ('e', false) => Act::Merge,
+            ('g', true) => Act::Ungroup,
+            ('g', false) => Act::Group,
             ('a', true) => Act::PickNone,
             ('a', false) => Act::PickAll,
             ('i', _) => Act::PickTurn,
@@ -1033,38 +1184,34 @@ impl App for Shots {
                     }
                 });
             }
+            Msg::Ink(text) => self.has_ink(&text),
             Msg::Path(path) => self.place_file(ui, at_home(path.trim(), std::env::home_dir())),
             Msg::Placed(of) => self.place(of),
             Msg::Merged(of) => self.has_merged(of),
-            Msg::Alike(doc, pick) => {
-                if self.history.now == *doc {
-                    self.pick(Some(pick));
-                }
+            Msg::Fonts(of) => {
+                self.families = of;
+                self.pick_font(ui);
             }
+            Msg::Font(font) => self.rescript(|script| script.font = font),
+            Msg::Healed(was, now) => {
+                self.history.swap(&was, &now);
+            }
+            Msg::Waved(waved) => self.has_waved(*waved),
             Msg::Copied(done) => {
                 self.busy = false;
                 let is_done = done.is_ok();
                 match done {
-                    Ok(()) if self.leaves => self.close(ui),
+                    Ok(()) if self.leaves => self.act(ui, Act::Close),
                     Ok(()) => self.said = Some(("Copied".into(), false)),
                     Err(why) => self.failed(format!("Not copied: {why}")),
                 }
                 self.go_on(ui, is_done);
             }
-            Msg::Saved(done) => {
-                self.busy = false;
-                let is_done = done.is_ok();
-                match done {
-                    Ok(path) => {
-                        let home = std::env::home_dir();
-                        let told = save::told(&path, home.as_deref());
-                        self.said = Some((format!("Saved as {told}"), false));
-                        self.saved = Some(path);
-                    }
-                    Err(why) => self.failed(format!("Not saved: {why}")),
-                }
-                self.go_on(ui, is_done);
-            }
+            Msg::Saved(done) => self.has_saved(ui, done),
+            Msg::Where(path) => self.save_as(ui, &path),
+            Msg::Below(many) => self.has_below(&many),
+            Msg::Stretched(doc, many, each) => self.has_counted(&doc, &many, each),
+            Msg::Weighed(bytes) => self.has_weighed(bytes),
         }
         self.repaint(ui);
     }
@@ -1118,7 +1265,7 @@ fn at_home(path: &str, home: Option<PathBuf>) -> PathBuf {
 
 pub fn build(
     ui: &mut Ui<Shots>,
-    (source, base): (Source, Result<Base, String>),
+    (source, work): (Source, Result<Work, String>),
     (deliver, fetch): (deliver::Way, deliver::From),
 ) -> Shots {
     ui.set_theme(Theme::very_vague());
@@ -1146,12 +1293,27 @@ pub fn build(
     ui.paste_into_inputs(true);
     // other pictures are laid on this one by dropping them there
     ui.accept_drops(true);
+    let (base, mut doc, name) = match work {
+        Ok(Work { base, doc, name }) => (Ok(base), doc, name),
+        Err(why) => (Err(why), Doc::default(), None),
+    };
+    let fonts = Letters::find().map(Arc::new);
+    // one that was written on another machine may not be as wide here
+    (0..doc.layers.len()).for_each(|nth| fit(&mut doc, nth, fonts.as_deref()));
+    // it has a name of its own only where it comes out of a file with its layers
+    let work = match &source {
+        Source::File(path) if name.is_some() => Some(path.clone()),
+        _ => None,
+    };
     Shots {
         auto: base.as_ref().map_or_else(|_| Tune::default(), |base| tune::auto(base.small())),
-        base: base.map(Arc::new),
+        base,
         source,
-        fonts: Letters::find().map(Arc::new),
-        history: History::default(),
+        fonts,
+        script: Script::default(),
+        families: Arc::new([]),
+        safe: doc.clone(),
+        history: History::of(doc),
         tool: Tool::Arrow,
         before: Tool::Arrow,
         color: 0,
@@ -1159,22 +1321,30 @@ pub fn build(
         picks: false,
         spot: None,
         wide: 1,
-        others: [false; MANY],
+        others: [false; Tool::ALL.len()],
         dial: 0,
         holds: None,
         ratio: 0,
         stands: false,
         looks_back: false,
         lights: [[0.0; STEPS]; 3],
+        bend: Bend::default(),
+        below: Below::default(),
         small: Small::default(),
         thumbs: Thumbs::default(),
         chosen: None,
         on_mask: false,
         first: 0,
+        with: Vec::new(),
+        with_which: 0,
+        shut: Vec::new(),
+        carried: None,
         brush: [Bristle::Size, Bristle::Soft, Bristle::Much].map(|of| Dial::Brush(of).range()[2]),
         alike: Dial::Alike.range()[2],
+        waves: wave::Waves::default(),
         edge: 0,
-        tells: edits::told(COLORS[0]),
+        tells: ink::told(COLORS[0]),
+        used: Vec::new(),
         by: 0,
         source_at: None,
         takes: None,
@@ -1188,8 +1358,11 @@ pub fn build(
         jumps: false,
         said: None,
         asks: false,
-        safe: Doc::default(),
         saved: None,
+        work,
+        name,
+        export: Export::default(),
+        weight: Weight::default(),
         busy: false,
         leaves: false,
         waits: None,
@@ -1211,8 +1384,20 @@ fn pixels(cells: Size, cell: Size) -> Size {
     Size::new(cells.w * cell.w, cells.h * cell.h)
 }
 
+/// Has a text know how large it is, if it is one.
+fn fit(doc: &mut Doc, nth: usize, fonts: Option<&Letters>) {
+    if let (Some(fonts), Some(mark)) = (fonts, doc.mark_mut(nth))
+        && let What::Text { at, says, room, script } = &mut mark.what
+    {
+        let now = fonts.face(script).room(says, letters(mark.wide));
+        // it grows to where its lines are free
+        at[0] += (room[0] - now[0]) * script.stands.before();
+        *room = now;
+    }
+}
+
 /// Runs it on this terminal. Without an `accent` it takes the desktop's, if that has one to tell.
-pub fn run(picture: (Source, Result<Base, String>), accent: Option<Color>) -> io::Result<()> {
+pub fn run(picture: (Source, Result<Work, String>), accent: Option<Color>) -> io::Result<()> {
     let title = Title::new("shots")?;
     let mut ui = Ui::new(80, 24);
     ui.connect(PosixTerminal::new()?)?;

@@ -29,6 +29,9 @@ installed=$HOME/.local/bin/$name
 data=$HOME/.local/share
 entry=$data/applications/$name.desktop
 icon=$data/icons/hicolor/scalable/apps/$name.svg
+# What kind its own files are, for the one that has some.
+kind=$repo/$name/assets/$name.xml
+kinds=$data/mime/packages/xic-$name.xml
 
 # The launcher's entry for it: with the whole path, as not every desktop's
 # session has ~/.local/bin on its PATH.
@@ -43,7 +46,8 @@ entry_kept() {
 
 shown() {
     { entry_kept || [ "$(entry_text)" = "$(cat "$entry" 2>/dev/null)" ]; } &&
-        cmp -s "$repo/$name/assets/$name.svg" "$icon"
+        cmp -s "$repo/$name/assets/$name.svg" "$icon" &&
+        { [ ! -e "$kind" ] || cmp -s "$kind" "$kinds"; }
 }
 
 show() {
@@ -55,6 +59,11 @@ show() {
         mv -f "$entry.new" "$entry"
     fi
     cp "$repo/$name/assets/$name.svg" "$icon"
+    if [ -e "$kind" ]; then
+        mkdir -p "${kinds%/*}"
+        cp "$kind" "$kinds"
+        ! command -v update-mime-database >/dev/null || update-mime-database "$data/mime" || true
+    fi
     # Caches that are not there are not missed.
     ! command -v update-desktop-database >/dev/null || update-desktop-database -q "${entry%/*}" || true
     ! command -v gtk-update-icon-cache >/dev/null || gtk-update-icon-cache -qtf "$data/icons/hicolor" || true

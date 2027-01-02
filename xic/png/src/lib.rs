@@ -136,8 +136,15 @@ fn adler(bytes: &[u8]) -> u32 {
     b << 16 | a
 }
 
+/// Appends `data` packed, as all that is packed in a file is.
+pub fn pack(data: &[u8], out: &mut Vec<u8>) {
+    out.extend([0x78, 0x5e]);
+    deflate::deflate(data, out);
+    out.extend(adler(data).to_be_bytes());
+}
+
 /// Appends a chunk whose content `write` appends.
-fn chunk(kind: &[u8; 4], out: &mut Vec<u8>, write: impl FnOnce(&mut Vec<u8>)) {
+pub fn chunk(kind: &[u8; 4], out: &mut Vec<u8>, write: impl FnOnce(&mut Vec<u8>)) {
     let start = out.len();
     out.extend([0; 4]);
     out.extend(kind);
@@ -169,9 +176,7 @@ pub fn encode(words: &[u32], width: usize, clear: bool) -> Option<Vec<u8>> {
         out.extend([8, if clear { 6 } else { 2 }, 0, 0, 0]);
     });
     chunk(b"IDAT", &mut out, |out| {
-        out.extend([0x78, 0x5e]);
-        deflate::deflate(&told, out);
-        out.extend(adler(&told).to_be_bytes());
+        pack(&told, out);
     });
     chunk(b"IEND", &mut out, |_| {});
     Some(out)

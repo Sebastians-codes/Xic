@@ -118,6 +118,7 @@ impl Widget<Shots> for StageView {
         let is_cutting = cx.app.tool == Tool::Cut;
         moving |= go(&mut self.frame, if is_cutting { 1.0 } else { 0.0 }, part(since * 2.0), 0.01);
         self.beat.goes_on(cx, moving);
+        cx.app.wave(&mut cx.ui);
         let now = &cx.app.history.now;
         let doc = if cx.app.looks_back { &now.bare() } else { now };
         if *self.doc != *doc {
@@ -144,13 +145,15 @@ impl Widget<Shots> for StageView {
             accent: [accent.r(), accent.g(), accent.b()],
             is_still: !moving && cx.app.holds.is_none(),
             is_cutting,
-            is_turning: cx.app.holds == Some(Dial::Lean),
+            is_turning: matches!(cx.app.holds, Some(Dial::Lean | Dial::Tilt(_))),
             counts: cx.app.tool == Tool::Light,
             masks: cx.app.chosen.filter(|_| cx.app.on_mask),
             brush: match self.pointer {
                 Some(at) if cx.app.tool.paints() => Some((seen.place(at), cx.app.brush_wide())),
                 _ => None,
             },
+            trail: cx.app.trail(),
+            ahead: cx.app.ahead(),
         };
         if self.picture.is_none() {
             let (picture, frames) = cx.ui.video(room, Format::Bgra);
@@ -185,7 +188,7 @@ impl Widget<Shots> for StageView {
         let held = Held { shift: event.shift, ctrl: event.ctrl };
         self.pointer = Some(at);
         match event.kind {
-            MouseKind::Press if event.button == 0 => cx.app.press(&mut cx.ui, at, held),
+            MouseKind::Press if event.button == 0 => cx.app.press(at, held),
             MouseKind::Press if event.button == 2 && cx.app.has_menu(at) => {
                 let place = Point::new(event.x, event.y);
                 let of = if cx.app.history.now.pick.is_some() { Of::Pick } else { Of::Layer };
@@ -197,7 +200,7 @@ impl Widget<Shots> for StageView {
                 cx.app.point(at);
                 cx.app.moved(at, held);
             }
-            MouseKind::Release => cx.app.let_go(),
+            MouseKind::Release => cx.app.let_go(&mut cx.ui),
             MouseKind::WheelUp => cx.app.nearer(NOTCH, at),
             MouseKind::WheelDown => cx.app.nearer(1.0 / NOTCH, at),
             _ => return false,
@@ -208,6 +211,7 @@ impl Widget<Shots> for StageView {
 
     fn pointer_left(&mut self, cx: &mut Cx<'_, Shots, ()>, _to: WidgetId) {
         self.pointer = None;
+        cx.app.wand_points(None);
         cx.ui.repaint();
     }
 

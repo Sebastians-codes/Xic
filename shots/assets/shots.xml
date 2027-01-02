@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-shots">
+    <comment>picture with its layers</comment>
+    <icon name="shots"/>
+    <magic priority="60">
+      <match type="string" offset="0" value="shots\0\r\n"/>
+    </magic>
+    <glob pattern="*.shots"/>
+  </mime-type>
+</mime-info>

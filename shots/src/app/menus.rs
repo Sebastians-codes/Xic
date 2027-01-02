@@ -9,8 +9,8 @@ use super::edits::New;
 use super::tools::Tool;
 use super::{Act, Msg, Shots};
 use crate::filter::FILTERS;
-use crate::layers::{Kind, capital};
-use crate::mix::BLENDS;
+use crate::layers::{Kind, Layer, capital};
+use crate::mix::{BLENDS, Blend};
 use crate::shape::Turn;
 use crate::stand::GROUNDS;
 use crate::tune::LOOKS;
@@ -38,9 +38,11 @@ fn news() -> Vec<Item> {
     vec![
         item("Paint", Act::Add(New::Paint)),
         item("Light", Act::Add(New::Light)),
+        item("Curves", Act::Add(New::Curves)),
         item("Colour", Act::Add(New::Colour)),
         item("Gradient", Act::Take(Tool::Fade)),
         MenuItem::sub("Filter", filters()),
+        item("Group with nothing in it", Act::Add(New::Group)),
         MenuItem::separator(),
         item("Picture from a file…", Act::Ask),
         by("Picture from the clipboard", "Ctrl+V", Act::Paste),
@@ -60,14 +62,14 @@ fn blends(app: &Shots) -> Vec<Item> {
 
 /// The layers into which what is chosen can go.
 fn others(app: &Shots) -> Vec<Item> {
-    let (layers, active) = (&app.history.now.layers, app.active());
-    let can = |(nth, layer): &(usize, &crate::layers::Layer)| {
-        *nth != active && layer.is_seen && !layer.is_change() && !layer.hides()
+    let (now, active) = (&app.history.now, app.active());
+    let can = |(nth, layer): &(usize, &Layer)| {
+        let is_one = !layer.is_change() && !layer.hides() && !layer.is_group();
+        *nth != active && is_one && now.is_seen(*nth)
     };
-    let one =
-        |(_, layer): (usize, &crate::layers::Layer)| item(&layer.name(), Act::CarryTo(layer.id));
+    let one = |(_, layer): (usize, &Layer)| item(&layer.name(), Act::CarryTo(layer.id));
     let mut items = vec![by("A new layer", "Ctrl+Shift+J", Act::Carve(true))];
-    items.extend(layers.iter().enumerate().rev().filter(can).map(one));
+    items.extend(now.layers.iter().enumerate().rev().filter(can).map(one));
     items
 }
 
@@ -85,11 +87,32 @@ fn masks(app: &Shots) -> Vec<Item> {
     ]
 }
 
+/// What can be done with groups.
+fn groups(app: &Shots) -> Vec<Item> {
+    let (layer, now) = (app.layer(), &app.history.now);
+    let is_plain = layer.blend == Blend::Normal;
+    let has_many = app.marked().len() > 1;
+    let name = if has_many { "Group those that are marked" } else { "Group it" };
+    let mut items = vec![when(app.no_group().is_none(), by(name, "Ctrl+G", Act::Group))];
+    if layer.is_group() {
+        let apart = one_of(layer.is_apart(), "changes only what is in it", Act::Apart);
+        items.push(by("Ungroup", "Ctrl+Shift+G", Act::Ungroup));
+        items.push(when(is_plain, apart));
+    } else {
+        let is_in = now.group_of(app.active()).is_some();
+        items.push(when(is_in, by("Take it out of its group", "Ctrl+Shift+G", Act::Ungroup)));
+    }
+    items
+}
+
 fn layer(app: &Shots) -> Vec<Item> {
     let (layer, nth) = (app.layer(), app.active());
-    let many = app.history.now.layers.len();
     let is_photo = layer.kind == Kind::Photo;
-    vec![
+    let goes = |up| app.history.now.step(nth, up, |id| app.is_shut(id)).is_some();
+    let merge = if layer.is_group() { "Merge all that is in it" } else { "Merge down" };
+    let can_merge = nth > 0 || layer.is_group();
+    let can_bake = !layer.is_change() && !layer.hides() && !layer.is_group() && !is_photo;
+    let mut items = vec![
         MenuItem::sub("New", news()),
         by("Copy of it", "Ctrl+J", Act::Double),
         by("Rename…", "F2", Act::Rename),
@@ -99,12 +122,18 @@ fn layer(app: &Shots) -> Vec<Item> {
         MenuItem::sub("Lies over the rest as", blends(app)),
         item(if layer.is_seen { "Hide" } else { "Show" }, Act::Eye(nth)),
         MenuItem::separator(),
-        when(nth + 1 < many, by("Up", "]", Act::Order(true))),
-        when(nth > 0, by("Down", "[", Act::Order(false))),
+    ];
+    items.extend(groups(app));
+    items.extend([
         MenuItem::separator(),
-        when(nth > 0, by("Merge down", "Ctrl+E", Act::Merge)),
+        when(goes(true), by("Up", "]", Act::Order(true))),
+        when(goes(false), by("Down", "[", Act::Order(false))),
+        MenuItem::separator(),
+        when(can_merge, by(merge, "Ctrl+E", Act::Merge)),
+        when(can_bake, item("Make a picture of it", Act::Bake)),
         by("Merge all that is seen", "Ctrl+Shift+E", Act::MergeAll),
-    ]
+    ]);
+    items
 }
 
 fn select(app: &Shots) -> Vec<Item> {
@@ -139,9 +168,14 @@ fn edit(app: &Shots) -> Vec<Item> {
         by("Copy of the layer", "Ctrl+J", Act::Double),
         by("Delete", "Del", Act::Remove),
         MenuItem::separator(),
+        when(app.subject().has_ink(), by("Take a colour from the picture", "I", Act::Pick)),
+        when(app.subject().has_ink(), by("A colour by its code…", "#", Act::Code)),
+        MenuItem::separator(),
         item("Fit the layer to the picture", Act::Fit),
         item("Mirror the layer", Act::Flip(true)),
         item("Flip the layer", Act::Flip(false)),
+        one_of(app.pulls(), "its corners pull it into shape", Act::Pull),
+        when(app.is_pulled(), item("Have its corners where they were", Act::Unpull)),
     ]
 }
 
@@ -153,7 +187,14 @@ fn picture(app: &Shots) -> Vec<Item> {
     vec![
         item("Lay a file on it…", Act::Ask),
         MenuItem::separator(),
-        by("Save beside it", "Ctrl+S", Act::Save),
+        match app.work {
+            Some(_) => by("Save its layers", "Ctrl+S", Act::Save),
+            None => by("Save beside it", "Ctrl+S", Act::Save),
+        },
+        by("As what, and how good…", "Ctrl+Shift+S", Act::Take(Tool::Save)),
+        item("Save as…", Act::Where),
+        when(app.work.is_none(), item("Save with its layers", Act::Layers)),
+        when(app.work.is_some(), item("Save as a picture", Act::Export)),
         by("Copy", "Ctrl+C", Act::Copy),
         by("Copy and close", "Enter", Act::Done),
         MenuItem::separator(),
@@ -175,8 +216,11 @@ fn filter(app: &Shots) -> Vec<Item> {
     });
     let mut items = vec![
         by("Light and colours", "G", Act::Take(Tool::Light)),
+        by("Curves", "Shift+G", Act::Take(Tool::Curves)),
         MenuItem::sub("Look", looks.collect()),
         item("What does it good", Act::Auto),
+        item("From black to white", Act::Stretch(false)),
+        item("Each colour from black to white", Act::Stretch(true)),
         MenuItem::separator(),
     ];
     items.extend(filters());

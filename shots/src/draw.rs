@@ -50,7 +50,17 @@ fn threads(pixels: usize) -> usize {
 /// Has threads do all rows of something `w` wide, each some that follow each other: it is told the
 /// first of them and has what is in them.
 pub fn in_rows<T: Send>(of: &mut [T], w: usize, does: impl Fn(usize, &mut [T]) + Sync) {
-    let many = threads(of.len());
+    in_rows_of(of, w, 1, does);
+}
+
+/// The same where each of them is as much work as so many pixels are.
+pub fn in_rows_of<T: Send>(
+    of: &mut [T],
+    w: usize,
+    work: usize,
+    does: impl Fn(usize, &mut [T]) + Sync,
+) {
+    let many = threads(of.len() * work);
     if many == 1 || w == 0 {
         return does(0, of);
     }
@@ -139,7 +149,7 @@ impl Sheet<'_> {
         let long = by[0].hypot(by[1]);
         // a stroke, and the gap to the next one: its ends are round and reach into that
         let (stroke, gap) = (wide * 2.2, wide * 2.4);
-        let many = ((long + gap) / (stroke + gap)).round().max(1.0);
+        let many = ((long + gap) / (stroke + gap).max(0.01)).round().clamp(1.0, 5000.0);
         let stretch = long / (many * (stroke + gap) - gap).max(0.01);
         let place = |along: f32| [0, 1].map(|side| from[side] + by[side] * along / long.max(0.01));
         let pieces: Vec<Area> = (0..many as usize)

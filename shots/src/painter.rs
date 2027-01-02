@@ -52,9 +52,16 @@ pub struct Shown {
     pub masks: Option<usize>,
     /// Around what the brush would touch: a place, and how wide.
     pub brush: Option<(At, f32)>,
+    /// What the wand is painted over right now, and whether that is taken away.
+    pub trail: Option<(Vec<At>, bool)>,
+    /// What a click with it would take, or take away.
+    pub ahead: Option<(Held<Mask>, bool)>,
     /// It is to be told how much there is of each light.
     pub counts: bool,
 }
+
+/// The colour of what is taken away.
+const TAKES: Rgb = [236, 44, 64];
 
 #[derive(Default)]
 struct Board {
@@ -185,6 +192,23 @@ pub struct Ground {
 
 const WHITE: Rgb = [255; 3];
 
+/// How many of the lowest layers lie as they did before. What lies in a group that is laid down as one
+/// does so only with all of that.
+fn like(doc: &Doc, before: &[Layer]) -> usize {
+    let like = doc.layers.iter().zip(before).take_while(|(a, b)| a == b).count();
+    let Some(group) = doc.layers.get(like).map(|layer| match layer.is_group() {
+        true => Some(like),
+        false => doc.group_of(like),
+    }) else {
+        return like;
+    };
+    let is_same = |nth: usize| before.iter().any(|layer| *layer == doc.layers[nth]);
+    match group {
+        Some(nth) if !doc.layers[nth].is_bond() || !is_same(nth) => doc.parts(nth).start,
+        _ => like,
+    }
+}
+
 impl Ground {
     pub fn painted(&mut self, base: &Base, fonts: Option<&Letters>, shown: &Shown) -> &[u32] {
         let (doc, view) = (&*shown.doc, shown.view);
@@ -231,8 +255,7 @@ impl Ground {
                 scene.finish_ground(&mut Sheet { w, h, of: &mut self.of }, wider);
                 self.of_by = Some(by);
             }
-            // up to the first that is another than it was, all is as it was
-            let like = doc.layers.iter().zip(&self.layers).take_while(|(a, b)| a == b).count();
+            let like = like(doc, &self.layers);
             if !is_same || self.spots != spots || self.below_by > like {
                 self.below_by = 0;
             }
@@ -240,10 +263,11 @@ impl Ground {
                 0 => vec![0; w * h],
                 _ => self.below.clone(),
             };
-            for nth in self.below_by..doc.layers.len() {
-                if nth == like && nth > self.below_by {
+            let many = doc.layers.len();
+            for nth in (self.below_by..many).filter(|nth| doc.is_laid(*nth, |_| true)) {
+                if nth >= like && like > self.below_by {
                     self.below.clone_from(&all);
-                    self.below_by = nth;
+                    self.below_by = like;
                 }
                 let sheet = &mut Sheet { w, h, of: &mut all };
                 scene.lay_layer(nth, sheet, (wider, care), Some(&self.of), &mut self.kept);
@@ -268,6 +292,10 @@ impl Ground {
         } else if doc.cut.is_some() {
             sheet.fade_around(area, shown.around);
         }
+        if let Some((mask, takes)) = &shown.ahead {
+            let color = if *takes { TAKES } else { shown.accent };
+            tinted(&mut sheet, mask, view, color);
+        }
         if let Some(pick) = &doc.pick {
             edged(&mut sheet, pick, view);
         }
@@ -290,6 +318,11 @@ impl Ground {
         if let Some(caret) = shown.caret {
             let ink = Ink { color: shown.accent, cover: 1.0, shadow: 3.0 };
             sheet.line(&caret.map(|at| view.shown(at)), 2.0, ink);
+        }
+        if let Some((way, takes)) = &shown.trail {
+            let way: Vec<At> = way.iter().map(|at| view.shown(*at)).collect();
+            let color = if *takes { TAKES } else { shown.accent };
+            sheet.line(&way, 7.0, Ink { color, cover: 0.6, shadow: 2.5 });
         }
         if let Some((at, wide)) = shown.brush {
             let (at, round) = (view.shown(at), (wide / 2.0 * view.scale).max(1.5));
@@ -343,7 +376,23 @@ fn veiled(sheet: &mut Sheet<'_>, mask: &Mask, view: View, [a, b]: Area) {
     for (nth, (pixel, cover)) in sheet.of.iter_mut().zip(cover).enumerate() {
         let at = [nth % w, nth / w].map(|v| v as f32 + 0.5);
         if cover < 255 && (0..2).all(|side| at[side] > a[side] && at[side] < b[side]) {
-            over(pixel, [236, 44, 64], f32::from(255 - cover) / 255.0 * 0.5);
+            over(pixel, TAKES, f32::from(255 - cover) / 255.0 * 0.5);
+        }
+    }
+}
+
+/// What could be chosen, in a colour that lets all of it be seen, and strong along its edge.
+fn tinted(sheet: &mut Sheet<'_>, mask: &Mask, view: View, color: Rgb) {
+    let (w, h) = (sheet.w, sheet.h);
+    let cover = mask.cover([w, h], view, &mut None);
+    let is_in = |x: usize, y: usize| cover[y * w + x] > 127;
+    for y in 0..h {
+        for x in (0..w).filter(|x| is_in(*x, y)) {
+            let is_edge = x > 0 && !is_in(x - 1, y)
+                || x + 1 < w && !is_in(x + 1, y)
+                || y > 0 && !is_in(x, y - 1)
+                || y + 1 < h && !is_in(x, y + 1);
+            over(&mut sheet.of[y * w + x], color, if is_edge { 0.9 } else { 0.3 });
         }
     }
 }
@@ -407,12 +456,12 @@ fn grip(sheet: &mut Sheet<'_>, at: At, accent: Rgb) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::pixels::{Pixels, word};
     use crate::stand::{Ground as On, Stand};
 
-    fn shown(cut: Option<Area>) -> Shown {
+    pub fn shown(cut: Option<Area>) -> Shown {
         Shown {
             doc: Arc::new(Doc { cut, ..Doc::default() }),
             view: View::PLAIN,
@@ -427,6 +476,8 @@ mod tests {
             is_turning: false,
             masks: None,
             brush: None,
+            trail: None,
+            ahead: None,
             counts: false,
         }
     }

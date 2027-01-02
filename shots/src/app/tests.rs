@@ -2,7 +2,12 @@
 //! cells of the room the picture has.
 
 mod any;
+mod bends;
+mod files;
+mod groups;
 mod layers;
+mod waves;
+mod wheels;
 
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
@@ -13,7 +18,6 @@ use qxtui::terminal::{MouseEvent, MouseKind};
 use super::lay::{Laid, Thing};
 use super::signs::Draws;
 use super::*;
-use crate::layers::Layer;
 use crate::pixels::{Pixels, word};
 use crate::stand::GROUNDS;
 use crate::tune::Knob;
@@ -49,6 +53,10 @@ impl Rig {
     }
 
     fn of(w: i32, h: i32, base: Result<Base, String>) -> Self {
+        Self::with(w, h, "/nowhere/xic-1.png".into(), base.map(Work::from))
+    }
+
+    fn with(w: i32, h: i32, path: PathBuf, work: Result<Work, String>) -> Self {
         let mut ui = Ui::new(w, h);
         *ui.clock_mut() = Clock::Virtual(Duration::ZERO);
         ui.hold_jobs();
@@ -56,10 +64,11 @@ impl Rig {
         let deliver = move |png| {
             to.send(Pixels::of_png(png).unwrap()).map_err(|_| "nobody has it".to_owned())
         };
-        let source = Source::File("/nowhere/xic-1.png".into());
+        let source = Source::File(path);
         // what was copied elsewhere: all of it in one colour
-        let fetch = || Ok(Pixels { w: 200, h: 100, of: vec![GREEN; 200 * 100] });
-        let app = build(&mut ui, (source, base), (Arc::new(deliver), Arc::new(fetch)));
+        let fetch = || Ok(Arc::new(Base::new(Pixels { w: 200, h: 100, of: vec![GREEN; 20_000] })));
+        let ways: (deliver::Way, deliver::From) = (Arc::new(deliver), Arc::new(fetch));
+        let app = build(&mut ui, (source, work), ways);
         let mut rig = Self { ui, app, copied };
         rig.settle();
         rig
@@ -224,6 +233,7 @@ fn any_window_shows_what_it_can() {
             rig.jobs();
             rig.key(Key::Tab);
         }
+        rig.key(Key::Escape);
         if w >= 60 {
             assert!(rig.has("copy and close"), "{w}x{h}\n{}", rig.text());
         }
@@ -370,14 +380,64 @@ fn a_text_is_pulled_larger_by_a_corner_in_one_step() {
     assert!(now.wide > was.wide * 1.5, "{} {}", was.wide, now.wide);
     assert!((now.places()[0][0] - first[0]).abs() < 0.01, "it goes on from where it began");
     let What::Text { says, room, .. } = &now.what else { panic!() };
-    let real = rig.app.fonts.as_ref().unwrap().room(says, crate::marks::letters(now.wide));
-    assert!(
-        (real[0] - room[0]).abs() < 0.5 && (real[1] - room[1]).abs() < 0.5,
-        "{real:?} {room:?}"
-    );
+    let face = rig.app.fonts.as_ref().unwrap().face(&Script::default());
+    let real = face.room(says, crate::marks::letters(now.wide));
+    let off = [0, 1].map(|side| (real[side] - room[side]).abs());
+    assert!(off[0] < 0.5 && off[1] < 0.5, "{real:?} {room:?}");
     assert!(rig.app.typing.is_none());
     rig.ctrl('z');
     assert_eq!(rig.marks()[0], was);
+}
+
+#[test]
+fn a_text_has_the_font_and_the_way_that_is_chosen() {
+    let sand = Pixels { w: 800, h: 400, of: vec![word([240, 220, 160], 255); 800 * 400] };
+    let mut rig = Rig::of(150, 46, Ok(Base::new(sand)));
+    if rig.app.fonts.is_none() {
+        return;
+    }
+    let text = |rig: &Rig| match &rig.marks()[0].what {
+        What::Text { at, room, script, .. } => (*at, *room, script.clone()),
+        _ => panic!(),
+    };
+    rig.typed("t");
+    let at = rig.cell([300.0, 200.0]);
+    rig.click(at);
+    rig.typed("wide");
+    let (at, room, _) = text(&rig);
+    // it is still written while that is chosen
+    rig.click_on("bold");
+    rig.click_on("middle");
+    rig.typed("!!");
+    let (now, grown, script) = text(&rig);
+    assert!(!script.is_bold && script.stands == STANDS[1].0 && rig.app.typing.is_some());
+    assert!(grown[0] > room[0]);
+    let [was, is] = [at[0] + room[0] / 2.0, now[0] + grown[0] / 2.0];
+    assert!((was - is).abs() < 6.0, "its middle stays: {was} {is}");
+    rig.key(Key::Enter);
+    rig.ctrl('z');
+    assert!(rig.marks().is_empty(), "all of that is one step");
+    rig.ctrl('y');
+
+    // a font is looked for by parts of its name
+    rig.app.chosen = Some(1);
+    rig.app.families = ["One Serif", "Two Sans Mono"].map(String::from).into();
+    rig.click_on("The usual one");
+    assert!(rig.has("Two Sans Mono") && rig.has("One Serif"), "{}", rig.text());
+    rig.typed("mono two");
+    assert!(!rig.has("One Serif"));
+    rig.key(Key::Enter);
+    assert_eq!(text(&rig).2.font.as_deref(), Some("Two Sans Mono"));
+    assert!(rig.has("Two Sans Mono"), "{}", rig.text());
+    rig.ctrl('z');
+    assert_eq!(text(&rig).2.font, None);
+    // and what is written next is written so too
+    let at = rig.cell([300.0, 300.0]);
+    rig.click(at);
+    rig.typed("x");
+    rig.key(Key::Enter);
+    let What::Text { script, .. } = &rig.marks()[1].what else { panic!() };
+    assert!(script.font.is_some() && !script.is_bold);
 }
 
 #[test]

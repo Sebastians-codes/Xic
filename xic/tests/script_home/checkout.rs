@@ -41,6 +41,9 @@ pub fn checkout(name: &str) -> Scratch {
             write(&root.join(&file), &text);
         }
     }
+    let kind = "shots/assets/shots.xml";
+    let text = fs::read_to_string(repo().join(kind)).unwrap();
+    write(&root.join(kind), &text);
     git(&root, &["init", "-q"]);
     git(&root, &["add", "-A"]);
     git(&root, &["commit", "-qm", "one"]);

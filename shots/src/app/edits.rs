@@ -7,8 +7,9 @@ use qxtui::core::Ui;
 
 use super::dial::{Bristle, Dial};
 use super::tools::Tool;
-use super::{BESIDE, Msg, OWN, Shots};
+use super::{BESIDE, Msg, Shots};
 use crate::base::Base;
+use crate::curve::Curves;
 use crate::filter::Filter;
 use crate::history::Doc;
 use crate::layers::{Fill, Kind, Layer, Placed, fitting};
@@ -16,7 +17,6 @@ use crate::marks::What;
 use crate::mask::{Held, Map, Mask, Piece};
 use crate::mix::Blend;
 use crate::open;
-use crate::pixels::{Pixels, Rgb};
 use crate::scene::merged;
 use crate::tune::Tune;
 use crate::view::{At, sides};
@@ -26,42 +26,22 @@ use crate::view::{At, sides};
 pub enum New {
     Paint,
     Light,
+    Curves,
     Colour,
     Filter(Filter),
+    Group,
 }
 
-/// What came of layers that were merged: their picture and where its middle is.
-pub type Merged = (Box<Doc>, Vec<usize>, Option<(Arc<Base>, At)>);
-
-/// Hue, fullness and lightness: turns of 360 and parts of 100.
-pub fn told([r, g, b]: Rgb) -> [i16; 3] {
-    let of = [r, g, b].map(|part| f32::from(part) / 255.0);
-    let (most, least) = (of[0].max(of[1]).max(of[2]), of[0].min(of[1]).min(of[2]));
-    let (light, apart) = ((most + least) / 2.0, most - least);
-    if apart < 0.001 {
-        return [0, 0, (light * 100.0).round() as i16];
-    }
-    let full = apart / (1.0 - (2.0 * light - 1.0).abs());
-    let turn = match () {
-        () if most == of[0] => ((of[1] - of[2]) / apart).rem_euclid(6.0),
-        () if most == of[1] => (of[2] - of[0]) / apart + 2.0,
-        () => (of[0] - of[1]) / apart + 4.0,
-    };
-    [
-        (turn * 60.0).round() as i16 % 360,
-        (full * 100.0).round() as i16,
-        (light * 100.0).round() as i16,
-    ]
-}
-
-pub fn mixed([turn, full, light]: [i16; 3]) -> Rgb {
-    let (full, light) = (f32::from(full) / 100.0, f32::from(light) / 100.0);
-    let reach = full * light.min(1.0 - light);
-    [0.0, 8.0, 4.0].map(|by| {
-        let at = (by + f32::from(turn) / 30.0) % 12.0;
-        let part = light - reach * (at - 3.0).min(9.0 - at).clamp(-1.0, 1.0);
-        (part * 255.0 + 0.5) as u8
-    })
+/// What came of layers that were merged.
+pub struct Merged {
+    /// How all was when that began.
+    doc: Box<Doc>,
+    which: Vec<usize>,
+    /// What they are all there is to see of, a group or the only one of them: what comes of them takes its
+    /// place, and lies as it did.
+    into: Option<usize>,
+    /// Their picture, and where its middle is.
+    of: Option<(Arc<Base>, At)>,
 }
 
 impl Shots {
@@ -75,7 +55,7 @@ impl Shots {
         &self.history.now.layers[self.active()]
     }
 
-    fn tell(&mut self, says: &str) {
+    pub fn tell(&mut self, says: &str) {
         self.said = Some((says.into(), true));
     }
 
@@ -88,13 +68,18 @@ impl Shots {
             _ if on_mask => Tool::Brush,
             Kind::Light(_) => Tool::Light,
             Kind::Filter(..) => Tool::Filter,
+            Kind::Curves(_) => Tool::Curves,
             Kind::Paint(_) if self.tool.paints() => self.tool,
             Kind::Paint(_) if self.tool != Tool::Move => Tool::Brush,
-            Kind::Photo if !self.tool.draws() && self.tool != Tool::Filter => self.tool,
+            Kind::Photo if !self.tool.draws() && !self.tool.is_layer() => self.tool,
             _ => Tool::Move,
         };
         self.take(tool);
         (self.chosen, self.on_mask) = (Some(nth), on_mask);
+        let group = self.history.now.layers[nth].within;
+        // what one works on is to be seen
+        self.shut.retain(|id| Some(*id) != group);
+        self.with.clear();
     }
 
     /// Lays something over the chosen layer, or over all.
@@ -113,12 +98,15 @@ impl Shots {
     }
 
     pub fn add_new(&mut self, new: New) {
-        self.add(match new {
+        let kind = match new {
             New::Paint => Kind::Paint(Vec::new()),
             New::Light => Kind::Light(Tune::default()),
-            New::Colour => Kind::Fill(Fill::Plain(self.ink())),
+            New::Curves => Kind::Curves(Curves::default()),
+            New::Colour => Kind::Fill(Fill::Plain(self.lay_ink())),
             New::Filter(filter) => Kind::Filter(filter, filter.rest()),
-        });
+            New::Group => Kind::Group(false),
+        };
+        self.add(kind);
     }
 
     /// Changes the chosen layer: a step of its own.
@@ -228,7 +216,9 @@ impl Shots {
             pick.of.push(Piece::Soften(far));
         }
         let kind = Dial::Edge.kind();
+        let was = self.history.now.pick.clone();
         self.history.step_on(kind, |_, doc| doc.pick = Some(Held::new(pick)));
+        self.waves.follow(&was, &self.history.now.pick);
     }
 
     /// Keeps what is chosen and no more around it than that takes.
@@ -255,7 +245,7 @@ impl Shots {
     fn photo_placed(&self) -> Option<Kind> {
         let base = self.base.as_ref().ok()?;
         let (of, shape) = (base.size(), self.history.now.shape);
-        let middle = shape.place(of, of.map(|side| side / 2.0));
+        let middle = shape.lies(of).to.at(of.map(|side| side / 2.0));
         let turn = f32::from(shape.quarters) * 90.0 + f32::from(shape.lean) / 10.0;
         let placed = Placed::new(Arc::clone(base), "Picture".into(), middle);
         Some(Kind::Placed(Placed {
@@ -266,21 +256,33 @@ impl Shots {
         }))
     }
 
+    /// What is seen of a layer, as a picture of its own.
+    fn baked(&self, nth: usize, layer: Layer) -> Option<Layer> {
+        let plain = Layer { much: 100, blend: Blend::Normal, ..layer.clone() };
+        let mut doc = self.history.now.clone();
+        doc.layers[nth] = Layer { is_seen: true, ..plain };
+        if let Some(group) = doc.group_of(nth) {
+            doc.layers[group].is_seen = true;
+        }
+        let (base, which) = (self.base.as_ref().ok()?, doc.parts(nth).collect::<Vec<usize>>());
+        let (base, middle) = merged(base, &doc, self.fonts.as_deref(), &which)?;
+        let kind = Kind::Placed(Placed::new(base, layer.name(), middle));
+        Some(Layer { kind, mask: None, ..layer })
+    }
+
     /// The layer once more with another mask, as one that can go anywhere.
-    fn copied(&self, nth: usize, mask: Option<Held<Mask>>) -> Option<Layer> {
+    pub fn copied(&self, nth: usize, mask: Option<Held<Mask>>) -> Option<Layer> {
         let now = &self.history.now;
         let layer = Layer { mask, ..now.layers.get(nth)?.clone() };
         let kind = match &layer.kind {
+            Kind::Group(_) => return self.baked(nth, layer),
+            // as it is seen from the side it can only be taken as it is seen
+            Kind::Photo if now.shape.is_tilted() => return self.baked(nth, layer),
+            Kind::Placed(placed) if placed.pulled.is_some() => return self.baked(nth, layer),
             Kind::Photo | Kind::Placed(_) if now.hidden().next().is_some() => {
                 // what is hidden of it would be there to read wherever it goes: it takes along what
                 // is seen and no more
-                let plain = Layer { much: 100, blend: Blend::Normal, ..layer.clone() };
-                let mut doc = now.clone();
-                doc.layers[nth] = Layer { is_seen: true, ..plain };
-                let base = self.base.as_ref().ok()?;
-                let (base, middle) = merged(base, &doc, self.fonts.as_deref(), &[nth])?;
-                let kind = Kind::Placed(Placed::new(base, layer.name(), middle));
-                return Some(Layer { kind, mask: None, ..layer });
+                return self.baked(nth, layer);
             }
             Kind::Photo => self.photo_placed()?,
             kind => kind.clone(),
@@ -314,7 +316,11 @@ impl Shots {
         {
             placed.only(area);
         }
-        let over = over.unwrap_or(nth);
+        let over = match over {
+            // what is taken out of a group as a whole is not in it
+            None if self.layer().is_group() => (nth + 1, None),
+            over => self.history.now.over(over.or(Some(nth))),
+        };
         let mut at = 0;
         self.history.step(|doc| {
             if cuts {
@@ -333,7 +339,7 @@ impl Shots {
     pub fn carry_to(&mut self, ui: &mut Ui<Self>, id: u32) {
         let Some(over) = self.history.now.nth(id) else { return };
         if let Some(at) = self.carve(true, Some(over)) {
-            self.merge(ui, vec![at - 1, at]);
+            self.merge(ui, vec![at - 1, at], None);
         }
     }
 
@@ -343,6 +349,9 @@ impl Shots {
             return;
         }
         let nth = self.active();
+        if self.layer().is_group() {
+            return self.double_group(nth);
+        }
         let Some(mut layer) = self.copied(nth, self.layer().mask.clone()) else { return };
         let by = [BESIDE / self.view.scale; 2];
         let next = self.next_number();
@@ -354,69 +363,38 @@ impl Shots {
             layer.carry_mask(&Map::shift(by));
         }
         let mut at = 0;
-        self.history.step(|doc| at = doc.insert(layer, nth));
+        let over = self.history.now.over(Some(nth));
+        self.history.step(|doc| at = doc.insert(layer, over));
         self.choose(at, false);
-    }
-
-    /// One further up or down among the layers.
-    pub fn order(&mut self, up: bool) {
-        let nth = self.active();
-        let to = if up { nth + 1 } else { nth.wrapping_sub(1) };
-        self.reorder(nth, to, true);
-    }
-
-    /// Has a layer lie at another place. `is_step`: by itself, and not as a part of a drag.
-    pub fn reorder(&mut self, from: usize, to: usize, is_step: bool) {
-        let many = self.history.now.layers.len();
-        if from == to || from >= many || to >= many {
-            return;
-        }
-        let does = |doc: &mut Doc| {
-            let layer = doc.layers.remove(from);
-            doc.layers.insert(to, layer);
-        };
-        match is_step {
-            true => _ = self.history.step(does),
-            false => does(&mut self.history.now),
-        }
-        self.chosen = Some(to);
     }
 
     /// Goes some pixels with the chosen layer.
     pub fn carry(&mut self, by: At) {
-        let Some(layer) = self.chosen.and_then(|nth| self.history.now.layers.get_mut(nth)) else {
-            return;
-        };
-        let map = Map::shift(by);
-        match &mut layer.kind {
-            Kind::Mark(mark) => {
-                mark.shift(by);
-                layer.carry_mask(&map);
-            }
-            _ => layer.carry(&map),
+        if let Some(nth) = self.chosen {
+            self.history.now.go(nth, by);
         }
     }
 
     /// Mirrors the chosen layer where it lies.
     pub fn flip(&mut self, across: bool) {
-        let Some(nth) = self.chosen.filter(|_| self.layer().is_free()) else {
+        let Some(nth) = self.chosen.filter(|nth| self.history.now.is_free(*nth)) else {
             return self.tell("Choose a layer that lies on the picture first");
         };
-        let Some([a, b]) = self.layer().area() else { return };
+        let Some([a, b]) = self.history.now.area(nth) else { return };
         let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
         let map = Map::of(|[x, y]| match across {
             true => [2.0 * middle[0] - x, y],
             false => [x, 2.0 * middle[1] - y],
         });
-        self.history.step(|doc| doc.layers[nth].carry(&map));
+        self.history.step(|doc| doc.mirror(nth, &map));
     }
 
     /// Has the chosen layer fill the picture, in its middle.
     pub fn fit(&mut self) {
-        let Some(nth) = self.chosen.filter(|_| self.layer().is_free()) else {
+        let Some(nth) = self.chosen.filter(|nth| self.history.now.is_free(*nth)) else {
             return self.tell("Choose a layer that lies on the picture first");
         };
-        let Some(area @ [a, b]) = self.layer().area() else { return };
+        let Some(area @ [a, b]) = self.history.now.area(nth) else { return };
         let kept = self.kept();
         let [room, of] = [sides(kept), sides(area)];
         let grows = (room[0] / of[0].max(1.0)).min(room[1] / of[1].max(1.0));
@@ -424,53 +402,137 @@ impl Shots {
         let to = [0, 1].map(|side| (kept[0][side] + kept[1][side]) / 2.0 - middle[side]);
         let is_mark = matches!(self.layer().kind, Kind::Mark(_));
         // a mark has the width it has
-        let map = Map::around(middle, 0.0, if is_mark { 1.0 } else { grows }).then(&Map::shift(to));
-        self.history.step(|doc| doc.layers[nth].carry(&map));
+        let grows = if is_mark { 1.0 } else { grows };
+        self.history.step(|doc| {
+            doc.reshape(nth, middle, 0.0, grows);
+            doc.go(nth, to);
+        });
+        self.measure_all(nth);
     }
 
     /// Has the chosen layer and the one below it be one.
     pub fn merge_down(&mut self, ui: &mut Ui<Self>) {
-        let (nth, layers) = (self.active(), &self.history.now.layers);
-        let below = (0..nth).rev().find(|below| !layers[*below].hides());
+        let (nth, now) = (self.active(), &self.history.now);
+        let layers = &now.layers;
+        if layers[nth].is_group() {
+            return self.merge_group(ui, nth);
+        }
+        // no further than its group goes
+        let group = now.group_of(nth);
+        let first = group.map_or(0, |group| now.parts(group).start);
+        let below = (first..nth).rev().find(|below| !layers[*below].hides());
         let why = match below {
             _ if layers[nth].hides() => "What hides something stays by itself: merge all instead",
+            None if group.is_some() => {
+                "It is the lowest in its group: choose that to merge all of it"
+            }
             None => "There is nothing below this layer",
             Some(below) if layers[below].is_change() => {
                 "Below it lies what changes the layers under it: merge that one first"
             }
-            Some(below) if !layers[below].is_seen || !layers[nth].is_seen => {
+            Some(below) if !now.is_seen(below) || !now.is_seen(nth) => {
                 "Only what is seen can be merged"
             }
-            Some(below) => return self.merge(ui, vec![below, nth]),
+            Some(below) => {
+                // one that is a group has all in it that is seen there
+                let is_in = |nth: &usize| now.is_seen(*nth) && !layers[*nth].hides();
+                let which = now.parts(below).filter(is_in).chain([nth]).collect();
+                return self.merge(ui, which, None);
+            }
         };
         self.tell(why);
     }
 
-    /// Has all that is seen be one picture.
-    pub fn merge_all(&mut self, ui: &mut Ui<Self>) {
-        let layers = &self.history.now.layers;
-        let is_in = |nth: &usize| layers[*nth].is_seen && !layers[*nth].hides();
-        let which: Vec<usize> = (0..layers.len()).filter(is_in).collect();
-        let hides = layers.iter().any(|layer| layer.is_seen && layer.hides());
-        match which.len() {
-            0 => self.tell("Nothing is seen"),
-            1 if !hides => self.tell("It is one already"),
-            _ => self.merge(ui, which),
+    /// Has all that is seen in a group be one layer in its place.
+    fn merge_group(&mut self, ui: &mut Ui<Self>, nth: usize) {
+        let now = &self.history.now;
+        let is_in = |own: &usize| *own != nth && now.is_seen(*own) && !now.layers[*own].hides();
+        let which: Vec<usize> = now.parts(nth).filter(is_in).collect();
+        match which.is_empty() {
+            true => self.tell("Nothing is seen in this group"),
+            false => self.merge(ui, which, Some(nth)),
         }
     }
 
-    fn merge(&mut self, ui: &mut Ui<Self>, which: Vec<usize>) {
+    /// Has the chosen layer be a picture of what is seen of it.
+    pub fn bake(&mut self, ui: &mut Ui<Self>) {
+        let (nth, layer) = (self.active(), self.layer());
+        if layer.is_change() || layer.hides() {
+            return self.tell("There is nothing of it by itself that could be a picture");
+        }
+        match () {
+            () if layer.is_group() => self.merge_group(ui, nth),
+            () if !self.history.now.is_seen(nth) => self.tell("Only what is seen can be a picture"),
+            () => self.merge(ui, vec![nth], Some(nth)),
+        }
+    }
+
+    /// Whether it was pulled by its corners.
+    pub fn is_pulled(&self) -> bool {
+        matches!(&self.layer().kind, Kind::Placed(placed) if placed.pulled.is_some())
+    }
+
+    /// Has it be as it was before it was pulled by its corners, where its middle is.
+    pub fn unpull(&mut self) {
+        self.alter(|layer| {
+            if let Kind::Placed(placed) = &mut layer.kind {
+                let (was, back) = (placed.center(), placed.map().back());
+                placed.pulled = None;
+                let now = placed.center();
+                let map = Map::shift([was[0] - now[0], was[1] - now[1]]);
+                placed.middle = map.at(placed.middle);
+                let map = back.map(|back| back.then(&placed.map()));
+                map.iter().for_each(|map| layer.carry_mask(map));
+            }
+        });
+    }
+
+    /// A layer that can be pulled by its corners: a picture of which one sees all. Of anything else it is
+    /// what is seen of that. `None` where there is none of that.
+    pub fn with_corners(&self, nth: usize) -> Option<Layer> {
+        let layer = self.history.now.layers.get(nth)?;
+        match &layer.kind {
+            Kind::Placed(placed) if layer.mask.is_none() && placed.piece.is_none() => {
+                Some(layer.clone())
+            }
+            Kind::Placed(_) | Kind::Paint(_) => self.baked(nth, layer.clone()),
+            _ => None,
+        }
+    }
+
+    /// Has all that is seen be one picture.
+    pub fn merge_all(&mut self, ui: &mut Ui<Self>) {
+        let now = &self.history.now;
+        let is_in = |nth: &usize| now.is_seen(*nth) && !now.layers[*nth].hides();
+        let which: Vec<usize> = (0..now.layers.len()).filter(is_in).collect();
+        let hides = now.hidden().next().is_some();
+        match which.len() {
+            0 => self.tell("Nothing is seen"),
+            1 if !hides => self.tell("It is one already"),
+            _ => self.merge(ui, which, None),
+        }
+    }
+
+    fn merge(&mut self, ui: &mut Ui<Self>, which: Vec<usize>, into: Option<usize>) {
         let Ok(base) = &self.base else { return };
         let (base, fonts) = (Arc::clone(base), self.fonts.clone());
         let doc = Box::new(self.history.now.clone());
         self.said = Some(("Merging…".into(), false));
         ui.spawn(move |_| {
-            let of = merged(&base, &doc, fonts.as_deref(), &which);
-            Msg::Merged((doc, which, of))
+            let of = match into.filter(|nth| which.contains(nth)) {
+                // how it lies is not in it, as it will lie so again
+                Some(nth) => {
+                    let mut doc = doc.clone();
+                    (doc.layers[nth].much, doc.layers[nth].blend) = (100, Blend::Normal);
+                    merged(&base, &doc, fonts.as_deref(), &which)
+                }
+                None => merged(&base, &doc, fonts.as_deref(), &which),
+            };
+            Msg::Merged(Merged { doc, which, into, of })
         });
     }
 
-    pub fn has_merged(&mut self, (doc, which, of): Merged) {
+    pub fn has_merged(&mut self, Merged { doc, which, into, of }: Merged) {
         self.said = None;
         if self.history.now != *doc {
             return self.tell("Not merged: something else was changed meanwhile");
@@ -478,37 +540,47 @@ impl Shots {
         let Some(((base, middle), first)) = of.zip(which.first().copied()) else {
             return self.tell("Not merged: nothing is seen of these layers");
         };
-        let is_in = |nth: usize| which.contains(&nth);
+        let is_in = |nth: usize| which.contains(&nth) || into == Some(nth);
         let is_picture = |layer: &Layer| matches!(layer.kind, Kind::Photo | Kind::Placed(_));
         // what hides goes only when nothing is left that it has to hide something in
         let rest = doc.layers.iter().enumerate().filter(|(nth, _)| !is_in(*nth));
         let is_all = !rest.clone().any(|(_, layer)| is_picture(layer)) && {
-            rest.clone().all(|(_, layer)| !layer.is_seen || layer.hides())
+            rest.clone().all(|(nth, layer)| !doc.is_seen(nth) || layer.hides())
         };
         let has_photo = which.iter().any(|nth| doc.layers[*nth].kind == Kind::Photo);
-        let name = if is_all { "Merged".into() } else { doc.layers[first].name() };
-        let mut at = 0;
+        let name = match into {
+            Some(nth) => doc.layers[nth].name(),
+            None if is_all => "Merged".into(),
+            None => doc.layers[first].name(),
+        };
+        let kind = Kind::Placed(Placed::new(base, name, middle));
+        let layer = match into {
+            Some(nth) => {
+                let was = doc.layers[nth].clone();
+                // the mask of a group is still that of all in it
+                let mask = was.mask.clone().filter(|_| was.is_group());
+                Layer { kind, id: doc.next, mask, ..was }
+            }
+            None => Layer { within: doc.layers[first].within, ..Layer::new(doc.next, kind) },
+        };
+        let (place, id) = (into.unwrap_or(first), doc.next);
         self.history.step(|doc| {
             if has_photo {
                 // its light is in it now
                 doc.tune = Tune::default();
             }
-            let was = std::mem::take(&mut doc.layers);
-            let mut of = Some(Kind::Placed(Placed::new(base, name, middle)));
-            for (nth, layer) in was.into_iter().enumerate() {
-                if nth == first
-                    && let Some(kind) = of.take()
-                {
-                    let pick = doc.pick.take();
-                    at = doc.push(kind, None);
-                    doc.pick = pick;
-                } else if !(is_in(nth) || is_all && layer.hides() && layer.is_seen) {
-                    doc.layers.push(layer);
-                }
-            }
+            let is_gone =
+                |nth: usize| is_in(nth) || is_all && doc.layers[nth].hides() && doc.is_seen(nth);
+            let was = (0..doc.layers.len()).filter(|nth| *nth == place || !is_gone(*nth));
+            let layers = was.map(|nth| if nth == place { &layer } else { &doc.layers[nth] });
+            doc.layers = layers.cloned().collect();
+            doc.next += 1;
+            doc.tidy();
         });
         self.chosen = None;
-        self.choose(at, false);
+        if let Some(nth) = self.history.now.nth(id) {
+            self.choose(nth, false);
+        }
     }
 
     /// Has the picture in a file lie on this one.
@@ -516,16 +588,14 @@ impl Shots {
         self.said = Some(("Opening…".into(), false));
         ui.spawn(move |_| {
             let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-            Msg::Placed(open::picture(&path).map(|of| (Arc::new(Base::new(of)), name)))
+            Msg::Placed(open::base(&path).map(|base| (base, name)))
         });
     }
 
     /// The same with what is on the clipboard.
     pub fn paste_picture(&mut self, ui: &mut Ui<Self>) {
         let fetch = Arc::clone(&self.fetch);
-        ui.spawn(move |_| {
-            Msg::Placed(fetch().map(|of: Pixels| (Arc::new(Base::new(of)), "Pasted".into())))
-        });
+        ui.spawn(move |_| Msg::Placed(fetch().map(|base| (base, "Pasted".into()))));
     }
 
     pub fn place(&mut self, of: Result<(Arc<Base>, String), String>) {
@@ -551,7 +621,8 @@ impl Shots {
             Dial::Brush(of) => self.brush[of as usize],
             Dial::Alike => self.alike,
             Dial::Edge => self.edge,
-            Dial::Ink(nth) => self.tells[nth],
+            Dial::Ink(nth) => self.mixes()[nth],
+            Dial::Quality => self.export.quality,
             _ => 0,
         }
     }
@@ -561,45 +632,18 @@ impl Shots {
         let to = to.clamp(least, most);
         match dial {
             Dial::Brush(of) => self.brush[of as usize] = to,
-            Dial::Alike => self.alike = to,
+            Dial::Alike => {
+                self.alike = to;
+                self.reach_again();
+            }
             Dial::Edge => self.soften(to),
+            Dial::Quality => self.export.quality = to,
             Dial::Ink(nth) => {
-                self.tells[nth] = to;
-                let color = mixed(self.tells);
-                (self.own, self.color) = (Some(color), OWN);
-                self.recolor(color, true);
+                let mut of = self.mixes();
+                of[nth] = to;
+                self.mix(of);
             }
             _ => {}
         }
-    }
-
-    /// Has the chosen mark, or the chosen colour that lies over the picture, be of another one.
-    pub fn recolor(&mut self, color: Rgb, slides: bool) {
-        let Some(nth) = self.chosen else { return };
-        let does = |_: &Doc, doc: &mut Doc| match doc.layers.get_mut(nth).map(|of| &mut of.kind) {
-            Some(Kind::Mark(mark)) => mark.color = color,
-            Some(Kind::Fill(Fill::Plain(of))) => *of = color,
-            Some(Kind::Fill(Fill::Fade(_, [of, _], _))) => *of = color,
-            _ => {}
-        };
-        match slides {
-            true => self.history.step_on(Dial::Ink(0).kind(), does),
-            false => _ = self.history.step(|doc| does(&Doc::default(), doc)),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_colour_is_the_same_by_its_hue() {
-        for color in super::super::COLORS {
-            let back = mixed(told(color));
-            let far = color.iter().zip(back).map(|(a, b)| a.abs_diff(b)).max();
-            assert!(far < Some(5), "{color:?} {back:?}");
-        }
-        assert_eq!((told([255, 0, 0]), mixed([120, 100, 50])), ([0, 100, 50], [0, 255, 0]));
     }
 }

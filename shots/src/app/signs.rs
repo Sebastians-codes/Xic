@@ -17,6 +17,8 @@ pub fn letter(tool: Tool) -> &'static str {
         Tool::Brush => "✎",
         Tool::Eraser => "▱",
         Tool::Clone => "⧉",
+        Tool::Heal => "✚",
+        Tool::Lighten => "☽",
         Tool::Fade => "▒",
         Tool::Filter => "✦",
         Tool::Arrow => "↗",
@@ -32,8 +34,10 @@ pub fn letter(tool: Tool) -> &'static str {
         Tool::Zoom => "⌕",
         Tool::Cut => "⌗",
         Tool::Light => "☼",
+        Tool::Curves => "∫",
         Tool::Looks => "◑",
         Tool::Frame => "▣",
+        Tool::Save => "⤓",
     }
 }
 
@@ -91,6 +95,28 @@ pub fn sign(marks: &mut Sketch, tool: Tool, at: At, side: f32, color: Color) {
             path(&[[0.58, 0.46], [0.64, 0.66]], LINE, 1.0);
             path(&around([[0.10, 0.66], [0.90, 0.80]]), LINE, 1.0);
             path(&[[0.10, 0.95], [0.90, 0.95]], LINE, 1.0);
+        }
+        Tool::Heal => {
+            // a plaster that leans
+            let at = |x: f32, y: f32| [0.5 + (x + y) * 0.707, 0.5 + (y - x) * 0.707];
+            let (long, half) = (0.30, 0.19);
+            let end = |way: f32| -> Vec<At> {
+                let angle = |step: i32| (step as f32 / 12.0 - 0.5) * TAU / 2.0;
+                let of =
+                    |step| at(way * (long + angle(step).cos() * half), angle(step).sin() * half);
+                (0..=12).map(of).collect()
+            };
+            let (one, other) = (end(1.0), end(-1.0));
+            path(&one, LINE, 1.0);
+            path(&other, LINE, 1.0);
+            path(&[one[0], other[0]], LINE, 1.0);
+            path(&[one[12], other[12]], LINE, 1.0);
+            path(&[at(-0.13, -half), at(-0.13, half)], LINE * 0.8, 0.6);
+            path(&[at(0.13, -half), at(0.13, half)], LINE * 0.8, 0.6);
+        }
+        Tool::Lighten => {
+            path(&arc([0.5, 0.5], 0.42, [0.0, 1.0]), LINE, 1.0);
+            marks.glow(place([0.40, 0.38]), side * 0.10, side * 0.24, color, 1.0);
         }
         Tool::Fade => {
             for step in 0..10 {
@@ -169,6 +195,41 @@ pub fn sign(marks: &mut Sketch, tool: Tool, at: At, side: f32, color: Color) {
             path(&around([[0.02, 0.08], [0.98, 0.92]]), LINE, 0.55);
             path(&[[0.26, 0.5], [0.74, 0.5]], side * 0.34, 1.0);
         }
+        Tool::Curves => {
+            path(&[[0.06, 0.06], [0.06, 0.94], [0.94, 0.94]], LINE, 0.55);
+            let way: Vec<At> = (0..=16)
+                .map(|step| {
+                    let x = step as f32 / 16.0;
+                    let y = x * x * (3.0 - 2.0 * x);
+                    [0.14 + 0.80 * x, 0.86 - 0.78 * y]
+                })
+                .collect();
+            path(&way, LINE, 1.0);
+        }
+        Tool::Save => {
+            path(&[[0.5, 0.04], [0.5, 0.62]], LINE, 1.0);
+            path(&[[0.26, 0.40], [0.5, 0.64], [0.74, 0.40]], LINE, 1.0);
+            path(&[[0.06, 0.66], [0.06, 0.94], [0.94, 0.94], [0.94, 0.66]], LINE, 1.0);
+        }
+    }
+}
+
+/// The sign of a group: a folder, and where one sees what is in it that is open.
+pub fn folder(marks: &mut Sketch, is_open: bool, at: At, side: f32, color: Color) {
+    let place = |[x, y]: At| [at[0] + x * side, at[1] + y * side];
+    let mut path = |points: &[At], alpha: f32| {
+        for two in points.windows(2) {
+            marks.stroke(place(two[0]), place(two[1]), LINE, color, alpha);
+        }
+    };
+    let back = [[0.04, 0.84], [0.04, 0.18], [0.36, 0.18], [0.46, 0.32], [0.90, 0.32]];
+    path(&back, 1.0);
+    match is_open {
+        true => {
+            path(&[[0.90, 0.32], [0.90, 0.46]], 1.0);
+            path(&[[0.04, 0.84], [0.22, 0.48], [1.06, 0.48], [0.88, 0.84], [0.04, 0.84]], 1.0);
+        }
+        false => path(&[[0.90, 0.32], [0.96, 0.38], [0.96, 0.84], [0.04, 0.84]], 1.0),
     }
 }
 
@@ -196,6 +257,11 @@ pub enum Draws {
     Flip,
     /// Takes a colour from somewhere.
     Drop,
+    /// There is more to choose.
+    More,
+    /// A group, of which one sees what is in it, or not.
+    Open,
+    Closed,
 }
 
 impl Draws {
@@ -220,6 +286,9 @@ impl Draws {
             Draws::Mirror => "⇆",
             Draws::Flip => "⇅",
             Draws::Drop => "⌖",
+            Draws::More => "…",
+            Draws::Open => "▾",
+            Draws::Closed => "▸",
         }
     }
 }
@@ -317,6 +386,18 @@ pub fn draws(marks: &mut Sketch, of: Draws, at: At, side: f32, color: Color, see
             let side = [[0.34, 0.20], [0.34, 0.84], [0.02, 0.84], [0.34, 0.20]];
             path(&turn(&side));
             path(&turn(&flipped(&side, true)));
+        }
+        Draws::Open | Draws::Closed => {
+            let turn = |points: &[At]| -> Vec<At> {
+                let is_open = of == Draws::Open;
+                points.iter().map(|[x, y]| if is_open { [*y, *x] } else { [*x, *y] }).collect()
+            };
+            path(&turn(&[[0.34, 0.16], [0.68, 0.50], [0.34, 0.84]]));
+        }
+        Draws::More => {
+            for x in [0.14, 0.5, 0.86] {
+                marks.disc(place([x, 0.5]), side * 0.10, color, seen);
+            }
         }
         Draws::Drop => {
             path(&[

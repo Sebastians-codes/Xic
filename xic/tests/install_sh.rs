@@ -281,11 +281,14 @@ fn files_and_pulse_get_a_place_in_the_launcher_and_take_nobodys() {
     assert!(m.install().1);
     let bin = m.home.join(".local/bin/files").display().to_string();
     let text = fs::read_to_string(entry("files")).unwrap();
-    assert!(text.contains(&format!("\nExec={bin} %f\n")), "{text}");
+    assert!(text.contains(&format!("\nExec={bin} %F\n")), "{text}");
     let icon = m
         .home
         .join(".local/share/icons/hicolor/scalable/apps/files.svg");
     assert!(icon.exists());
+    // What kind shots' own files are is told too, so that they open in it.
+    let kind = m.home.join(".local/share/mime/packages/xic-shots.xml");
+    assert!(fs::read_to_string(kind).unwrap().contains("*.shots"));
     let text = fs::read_to_string(entry("pulse")).unwrap();
     assert!(text.contains("/opt/pulse"), "another program's: {text}");
     m.ran();

@@ -1,6 +1,7 @@
 //! What is drawn on a picture, in its own pixels. Pure.
 
 use crate::draw::from_oval;
+use crate::letters::Script;
 use crate::pixels::Rgb;
 use crate::shape::around;
 use crate::view::{Area, At, holds, ordered};
@@ -23,6 +24,7 @@ pub enum What {
         says: String,
         /// How wide and high it is, as the letters are.
         room: At,
+        script: Script,
     },
     /// A figure in a disc around a place: what to look at first, and then.
     Number(At, u32),
@@ -302,6 +304,43 @@ impl Mark {
         }
     }
 
+    /// So many times as large around a place: its lines and letters too.
+    pub fn grow(&mut self, around: At, by: f32) {
+        let to = |at: At| [0, 1].map(|side| around[side] + (at[side] - around[side]) * by);
+        let before = self.wide;
+        let wide = match &mut self.what {
+            What::Arrow(area)
+            | What::Line(area)
+            | What::Box(area)
+            | What::Oval(area)
+            | What::Blur(area)
+            | What::Spot(area) => {
+                *area = area.map(to);
+                before * by
+            }
+            What::Pen { way, .. } => {
+                way.iter_mut().for_each(|at| *at = to(*at));
+                before * by
+            }
+            What::Number(at, _) => {
+                *at = to(*at);
+                beside_letters(letters(before) * by)
+            }
+            What::Zoom { from, to: there } => {
+                (*from, *there) = (to(*from), to(*there));
+                beside_lens(lens(before) * by)
+            }
+            What::Text { at, room, .. } => {
+                let wide = beside_letters(letters(before) * by);
+                let middle = to([at[0] + room[0] / 2.0, at[1] + room[1] / 2.0]);
+                *room = room.map(|side| side * letters(wide) / letters(before));
+                *at = [middle[0] - room[0] / 2.0, middle[1] - room[1] / 2.0];
+                wide
+            }
+        };
+        self.wide = wide.clamp(0.05, 1e4);
+    }
+
     /// Whether it is so small that nobody meant to draw it.
     pub fn is_slip(&self, least: f32) -> bool {
         let [a, b] = self.area();
@@ -380,7 +419,12 @@ mod tests {
 
     #[test]
     fn a_text_gets_larger_and_smaller_by_its_corners_and_the_one_across_stays() {
-        let text = mark(What::Text { at: [100.0, 50.0], says: "ab".into(), room: [64.0, 32.0] });
+        let text = mark(What::Text {
+            at: [100.0, 50.0],
+            says: "ab".into(),
+            room: [64.0, 32.0],
+            script: Script::default(),
+        });
         let close = |a: At, b: At| far(a, b) < 0.01;
         for (nth, corner) in text.places().into_iter().enumerate() {
             assert_eq!(text.grip(corner, 4.0), Some(Grip::Place(nth)));
@@ -424,7 +468,12 @@ mod tests {
         assert!(mark(What::Arrow([[0.0, 0.0], [3.0, 3.0]])).is_slip(4.0));
         assert!(!mark(What::Arrow([[0.0, 0.0], [30.0, 0.0]])).is_slip(4.0));
         assert!(mark(What::Blur([[0.0, 0.0], [30.0, 1.0]])).is_slip(4.0));
-        let text = |says: &str| What::Text { at: [0.0; 2], says: says.into(), room: [0.0; 2] };
+        let text = |says: &str| What::Text {
+            at: [0.0; 2],
+            says: says.into(),
+            room: [0.0; 2],
+            script: Script::default(),
+        };
         assert!(mark(text("  ")).is_slip(4.0) && !mark(text("a")).is_slip(4.0));
         assert!(!mark(What::Number([0.0; 2], 3)).is_slip(4.0));
     }

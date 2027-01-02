@@ -72,6 +72,24 @@ impl Pixels {
         Some(Self { w: w as usize, h: h as usize, of: pixels.iter().map(word).collect() })
     }
 
+    /// Set upright, by the way it lies as cameras count them.
+    pub fn upright(self, way: usize) -> Self {
+        let Self { w, h, .. } = self;
+        let from: fn([usize; 2], [usize; 2]) -> [usize; 2] = match way {
+            2 => |[x, y], [w, _]| [w - x, y],
+            3 => |[x, y], [w, h]| [w - x, h - y],
+            4 => |[x, y], [_, h]| [x, h - y],
+            5 => |[x, y], _| [y, x],
+            6 => |[x, y], [_, h]| [y, h - x],
+            7 => |[x, y], [w, h]| [w - y, h - x],
+            8 => |[x, y], [w, _]| [w - y, x],
+            _ => return self,
+        };
+        let [wide, high] = if way > 4 { [h, w] } else { [w, h] };
+        let all = (0..wide * high).map(|at| from([at % wide, at / wide], [w - 1, h - 1]));
+        Self { w: wide, h: high, of: all.map(|[x, y]| self.of[y * w + x]).collect() }
+    }
+
     /// The file of it, packed as xic packs its screenshots.
     pub fn png(&self) -> Option<Vec<u8>> {
         if self.of.iter().all(|pixel| pixel >> 24 == 255) {
