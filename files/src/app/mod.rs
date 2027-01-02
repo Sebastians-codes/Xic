@@ -294,6 +294,8 @@ pub enum Msg {
     /// The viewer, on these files.
     View(open::Way),
     ViewedWay(open::Way),
+    GaveWay,
+    ViewedKind(u64, Option<crate::preview::Kind>),
     Viewed(ViewerEvent),
     /// The line between the folder and the preview was moved.
     PreviewSized,
@@ -843,6 +845,19 @@ impl Files {
         if self.settings.split {
             self.add_half(ui, path);
         }
+        self.titles(ui);
+    }
+
+    /// Gives each of these folders a tab after the one that shows, which stays there.
+    fn open_beside_it(&mut self, ui: &mut Ui<Self>, folders: Vec<PathBuf>) {
+        if folders.is_empty() {
+            return;
+        }
+        let shown = self.current;
+        for folder in folders {
+            self.new_tab(ui, folder);
+        }
+        self.go_to_tab(shown);
         self.titles(ui);
     }
 
@@ -1669,6 +1684,7 @@ impl App for Files {
                     }
                 });
                 self.open_menu_due(ui);
+                self.seek_neighbours(ui);
             }
             Msg::Walked(shown) => {
                 let mut shown = Some(shown);
@@ -1747,7 +1763,10 @@ impl App for Files {
             }
             Msg::CutOff(jobs) => {
                 self.cut_off = jobs;
-                self.offer(ui);
+                // whoever looks at a picture is asked no questions about copies
+                if !self.is_only_viewer() {
+                    self.offer(ui);
+                }
             }
             Msg::Offered(modal, chip) => self.offered(ui, modal, chip),
             Msg::Quit => ui.quit(),
@@ -1848,6 +1867,8 @@ impl App for Files {
             Msg::Preview(event) => self.previewed(ui, event),
             Msg::View(way) => self.view(ui, way),
             Msg::ViewedWay(way) => self.viewed_way(ui, way),
+            Msg::GaveWay => self.gave_way(ui),
+            Msg::ViewedKind(turn, kind) => self.viewed_kind(ui, turn, kind),
             Msg::Viewed(event) => self.viewed(ui, event),
             Msg::PreviewSized => self.keep_preview_size(ui),
             Msg::Search => self.open_find(ui, Within::Names),
@@ -2460,8 +2481,12 @@ impl Drop for Saver {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Start {
     pub folder: Option<PathBuf>,
+    /// More folders, each in a tab of its own.
+    pub beside: Vec<PathBuf>,
     /// Picked in `folder` once it is read.
     pub select: Vec<OsString>,
+    /// Files to be looked at, with the folder only behind them.
+    pub view: Vec<PathBuf>,
 }
 
 /// Opens the window and runs it until it is closed.
@@ -2483,6 +2508,8 @@ pub fn run(start: Start) -> io::Result<()> {
     };
     let mut files = build(&mut ui, env, begin);
     files.listing_mut().seek(start.select);
+    files.open_beside_it(&mut ui, start.beside);
+    files.view_alone(&mut ui, start.view);
     // Shift+click takes a range; a terminal that keeps Shift leaves v and Shift+arrows
     ui.shift_mouse(true);
     let watch = files.watch_drives(&ui);

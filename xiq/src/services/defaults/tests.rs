@@ -244,6 +244,27 @@ fn a_choice_is_kept_where_there_was_no_file_and_where_the_desktops_own_goes_firs
     assert!(!home.0.join("config/xic-mimeapps.list").exists());
 }
 
+/// As files is, by the entry it is installed with.
+#[test]
+fn one_that_opens_pictures_only_if_chosen_can_be_chosen_for_them() {
+    let home = Home::new("if-chosen");
+    let entry = include_str!("../../../../files/assets/files.desktop");
+    home.put("bin/files", "");
+    home.put("data/applications/files.desktop", &entry.replace("@BIN@", &home.0.join("bin/files").display().to_string()));
+    assert!(!entry.contains("\nMimeType"), "it would be the default where nothing was chosen");
+    for (kind, kinds_first) in [("Pictures", "image/png"), ("Videos", "video/mp4"), ("PDF documents", "application/pdf")] {
+        let row = home.row(kind);
+        assert_eq!((row.now, row.on), (None, None), "{kind}: not by itself");
+        assert_eq!(row.choices.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["files"], "{kind}");
+        home.choose(kind, "files.desktop").unwrap();
+        assert_eq!(home.row(kind).on, Some(0), "{kind}");
+        let text = home.text("config/mimeapps.list");
+        assert!(text.contains(&format!("\n{kinds_first}=files.desktop\n")), "{text}");
+    }
+    assert!(home.row("Music").choices.is_empty() && home.row("Text editor").choices.is_empty());
+    assert!(!home.text("config/mimeapps.list").contains("inode/directory"), "folders are another choice");
+}
+
 #[test]
 fn a_file_that_cannot_be_read_is_left_alone_and_a_link_stays_one() {
     let home = Home::new("safe");

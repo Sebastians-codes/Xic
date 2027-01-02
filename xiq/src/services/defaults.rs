@@ -150,6 +150,11 @@ impl Default for Terminal {
     }
 }
 
+/// It can open these, whether or not it says so to every desktop.
+fn can_open(app: &App, kind: &str) -> bool {
+    app.types.iter().chain(&app.if_chosen).any(|t| t == kind)
+}
+
 /// It is installed: an entry can be left of what is not.
 fn runs(app: &App) -> bool {
     app.argv.first().is_some_and(|program| desktop::which(program).is_some())
@@ -310,7 +315,7 @@ impl Places {
             let can = |a: &&App| match kind.types.first() {
                 None => is_terminal(a),
                 Some(_) if !kind.category.is_empty() => a.categories.iter().any(|c| c == kind.category),
-                Some(first) => a.types.iter().any(|t| t == first),
+                Some(first) => can_open(a, first),
             };
             let able: Vec<&App> = apps.iter().filter(can).collect();
             let now = match kind.types.first() {
@@ -336,7 +341,7 @@ impl Places {
             let path = self.names(TERMINALS).map(|name| own.join(name)).find(|p| p.is_file()).unwrap_or_else(|| usual(TERMINALS));
             return write(&path, &with_first(&read(&path)?, &app.id));
         }
-        let its: Vec<&str> = kind.types.iter().copied().filter(|t| app.types.iter().any(|a| a == t)).collect();
+        let its: Vec<&str> = kind.types.iter().copied().filter(|t| can_open(app, t)).collect();
         let types = if its.is_empty() { kind.types.to_vec() } else { its };
         for path in self.names(LIST).map(|name| own.join(name)) {
             let was = read(&path)?;

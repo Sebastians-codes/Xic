@@ -28,6 +28,10 @@ const SIDE: i32 = 3;
 /// The smallest box that has rows to spare for the small pictures.
 const LEAST: (i32, i32) = (56, 22);
 
+/// Its signs that say what they are for.
+const PROGRAM: u64 = 0;
+const FOLDER: u64 = 1;
+
 /// Its timers.
 const GLIDING: u32 = 1;
 const AGAIN: u32 = 2;
@@ -46,6 +50,8 @@ pub enum ViewerEvent {
     Unreadable,
     /// The file on the screen is asked for in the program [`Viewer::set_program`] named.
     Elsewhere,
+    /// The file on the screen is asked for among the others of its folder.
+    Folder,
     /// The viewer is gone: how far the file it showed last had played, and how loud, of 100, and
     /// whether heard at all.
     Closed { standing: Option<(PathBuf, f64)>, volume: (i32, bool) },
@@ -63,6 +69,9 @@ pub struct Viewer {
     /// How much of the row above the content is to be seen.
     light: f32,
     over_close: bool,
+    /// There is no window around it: it has all of the screen, and leads to the folder.
+    is_alone: bool,
+    over_folder: bool,
     /// The program the file on the screen can be handed to.
     program: Option<String>,
     over_program: bool,
@@ -102,6 +111,8 @@ impl Viewer {
             whole: false,
             light: 1.0,
             over_close: false,
+            is_alone: false,
+            over_folder: false,
             program: None,
             over_program: false,
             new: Some(preview),
@@ -148,9 +159,15 @@ impl Viewer {
         cx.ui.repaint();
     }
 
+    /// From here on there is nothing behind it that one could go back to.
+    pub fn stand_alone<A: App>(&mut self, cx: &mut Cx<'_, A, ViewerEvent>) {
+        self.is_alone = true;
+        cx.ui.repaint();
+    }
+
     /// Its box: nearly the whole screen, and all of a small one.
-    fn boxed(whole: bool, screen: Rect) -> Rect {
-        if whole || screen.w < 60 || screen.h < 18 {
+    fn boxed(&self, whole: bool, screen: Rect) -> Rect {
+        if whole || self.is_alone || screen.w < 60 || screen.h < 18 {
             return screen;
         }
         Rect::new(screen.x + 2, screen.y + 1, screen.w - 4, screen.h - 2)
@@ -162,7 +179,7 @@ impl Viewer {
 
     /// Where everything would be if the picture had the whole window, or hadn't.
     fn places_if(&self, whole: bool, screen: Rect, colors: Colors) -> Places {
-        let stage = Self::boxed(whole, screen);
+        let stage = self.boxed(whole, screen);
         if whole {
             return Places { stage, content: stage, strip: Rect::default() };
         }
@@ -188,8 +205,15 @@ impl Viewer {
 
     /// The cells of the sign that opens the file elsewhere, where there is a program for it.
     fn program_sign(&self, stage: Rect) -> Option<Rect> {
+        // it comes last, as the program is only known after a while
+        let beside = self.folder_sign(stage).unwrap_or(Self::close_sign(stage));
+        self.program.as_ref().map(|_| Rect::new(beside.x - 4, beside.y, 3, 1))
+    }
+
+    /// The cells of the sign that leads to the file's folder.
+    fn folder_sign(&self, stage: Rect) -> Option<Rect> {
         let close = Self::close_sign(stage);
-        self.program.as_ref().map(|_| Rect::new(close.x - 4, close.y, 3, 1))
+        self.is_alone.then(|| Rect::new(close.x - 4, close.y, 3, 1))
     }
 
     fn go<A: App>(&mut self, cx: &mut Cx<'_, A, ViewerEvent>, to: usize)
@@ -287,8 +311,8 @@ impl Viewer {
         }
         rest.extend(self.facts.iter().cloned());
         let x = stage.x + SIDE;
-        let sign = self.program_sign(stage);
-        let end = sign.map_or(close.x, |sign| sign.x) - 2;
+        let (sign, folder) = (self.program_sign(stage), self.folder_sign(stage));
+        let end = sign.or(folder).unwrap_or(close).x - 2;
         let room = end - x;
         // the name is cut before all of the rest is gone
         let kept = rest.first().map_or(0, |first| first.chars().count() as i32 + 3);
@@ -303,9 +327,12 @@ impl Viewer {
             let (ground, ink) = if over { (ground, ink) } else { (tones.stage, quiet) };
             paint_sign(canvas, area, look, (faint(ground.to_rgb()), faint(ink.to_rgb())), over);
         };
+        let lit = (tones.track, tones.text);
         if let Some(sign) = sign {
-            let lit = (tones.track, tones.text);
             paint(sign, (Sign::ArrowUpRight, "↗"), self.over_program, lit);
+        }
+        if let Some(folder) = folder {
+            paint(folder, (Sign::Folder, "■"), self.over_folder, lit);
         }
         paint(close, (Sign::Close, "x"), self.over_close, (danger, on_danger));
     }
@@ -350,7 +377,7 @@ where
     }
 
     fn overlay_box(&self, _cx: &View<'_, A>, screen: Rect) -> Option<Rect> {
-        Some(Self::boxed(self.whole, screen))
+        Some(self.boxed(self.whole, screen))
     }
 
     fn body_rect(&self, cx: &View<'_, A>, screen: Rect) -> Option<Rect> {
@@ -414,6 +441,10 @@ where
         if asks && self.program.is_some() {
             cx.ui.emit(ViewerEvent::Elsewhere);
         }
+        let folder = meant.key == Key::Char && meant.ch == 'L' && !meant.ctrl && !meant.alt;
+        if folder && self.is_alone {
+            cx.ui.emit(ViewerEvent::Folder);
+        }
         // the window's way back; in a field the preview has taken it before it comes here
         if key.key == Key::Left && key.alt && !key.ctrl && !key.shift {
             self.close(cx);
@@ -423,23 +454,33 @@ where
 
     fn hover_item(&self, cx: &View<'_, A>, x: i32, y: i32) -> Option<u64> {
         let Places { stage, .. } = self.places(cx.rect(), cx.graphics().colors);
-        let sign = self.program_sign(stage).filter(|_| !self.whole);
-        sign.filter(|sign| sign.contains(x, y)).map(|_| 0)
+        let over = |sign: Option<Rect>| sign.is_some_and(|sign| sign.contains(x, y));
+        if self.whole {
+            return None;
+        }
+        let program = over(self.program_sign(stage)).then_some(PROGRAM);
+        program.or(over(self.folder_sign(stage)).then_some(FOLDER))
     }
 
-    fn tooltip(&self, _cx: &View<'_, A>, _item: u64) -> Option<String> {
-        let key = self.keys.as_ref().and_then(|keys| {
-            let open = keys.commands().iter().find(|command| command.name == "view_open")?;
-            open.keys().first().map(|key| format!(" ({key})"))
-        });
-        let key = key.unwrap_or_default();
+    fn tooltip(&self, _cx: &View<'_, A>, item: u64) -> Option<String> {
+        let key = |name: &str| {
+            let commands = self.keys.as_ref()?.commands();
+            let command = commands.iter().find(|command| command.name == name)?;
+            command.keys().first().map(|key| format!(" ({key})"))
+        };
+        if item == FOLDER {
+            let key = key("view_folder").unwrap_or_default();
+            return Some(format!("Show in its folder{key}"));
+        }
+        let key = key("view_open").unwrap_or_default();
         self.program.as_ref().map(|name| format!("Open in {name}{key}"))
     }
 
     // the sign that closes it and the small pictures of the other files
     fn pointer_shape(&self, cx: &View<'_, A>, at: Point) -> Option<PointerShape> {
         let Places { stage, strip, .. } = self.places(cx.rect(), cx.graphics().colors);
-        let sign = self.program_sign(stage).is_some_and(|sign| sign.contains(at.x, at.y));
+        let signs = [self.program_sign(stage), self.folder_sign(stage)];
+        let sign = signs.into_iter().flatten().any(|sign| sign.contains(at.x, at.y));
         let close = !self.whole && (sign || Self::close_sign(stage).contains(at.x, at.y));
         let over = self.strip.hit(at, self.paths.len()).filter(|_| !strip.is_empty());
         (close || over.is_some_and(|n| n != self.at)).then_some(PointerShape::Hand)
@@ -451,11 +492,14 @@ where
         let at = Point::new(event.x, event.y);
         let over_close = !self.whole && Self::close_sign(stage).contains(at.x, at.y);
         let over = self.strip.hit(at, self.paths.len()).filter(|_| !strip.is_empty());
-        let over_program = self.program_sign(stage).filter(|_| !self.whole);
-        let over_program = over_program.is_some_and(|sign| sign.contains(at.x, at.y));
-        let signs = (over_close, over_program) != (self.over_close, self.over_program);
+        let is_over =
+            |sign: Option<Rect>| !self.whole && sign.is_some_and(|sign| sign.contains(at.x, at.y));
+        let over_program = is_over(self.program_sign(stage));
+        let over_folder = is_over(self.folder_sign(stage));
+        let now = (over_close, over_program, over_folder);
+        let signs = now != (self.over_close, self.over_program, self.over_folder);
         if signs | self.strip.point(over.filter(|&n| n != self.at)) {
-            (self.over_close, self.over_program) = (over_close, over_program);
+            (self.over_close, self.over_program, self.over_folder) = now;
             cx.ui.repaint();
         }
         match event.kind {
@@ -465,6 +509,10 @@ where
             }
             MouseKind::Press if event.button == 0 && over_program => {
                 cx.ui.emit(ViewerEvent::Elsewhere);
+                return true;
+            }
+            MouseKind::Press if event.button == 0 && over_folder => {
+                cx.ui.emit(ViewerEvent::Folder);
                 return true;
             }
             MouseKind::Press if event.button == 0 => {
@@ -490,7 +538,8 @@ where
     }
 
     fn pointer_left(&mut self, cx: &mut Cx<'_, A, ViewerEvent>, _to: WidgetId) {
-        let signs = std::mem::take(&mut self.over_close) | std::mem::take(&mut self.over_program);
+        let signs = [&mut self.over_close, &mut self.over_program, &mut self.over_folder];
+        let signs = signs.map(std::mem::take).contains(&true);
         if signs | self.strip.point(None) {
             cx.ui.repaint();
         }
@@ -535,7 +584,11 @@ where
         let tones = Tones::of(canvas.theme());
         canvas.shape(Shape {
             area: stage,
-            radius: if self.whole { 0 } else { canvas.theme().shapes.popup_radius },
+            radius: if self.whole || self.is_alone {
+                0
+            } else {
+                canvas.theme().shapes.popup_radius
+            },
             fill: tones.stage,
             stands: Some(tones.stage),
             ..Shape::default()

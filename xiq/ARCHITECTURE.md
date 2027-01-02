@@ -365,7 +365,10 @@ each that has a window as the page opens, so nobody has to know an app id.
 The Default apps page (`settings/defaults.rs`) is for every compositor and has
 nothing of xiq's own: `services/defaults.rs` reads and writes `mimeapps.list` and
 `xdg-terminals.list` in the user's config folder, where `xdg-open`, GTK and
-`xdg-terminal-exec` look too, and leaves the rest of them as it was. All that
+`xdg-terminal-exec` look too, and leaves the rest of them as it was. What can be
+chosen for a kind is what names it as `MimeType`, and what names it as
+`X-Xic-Opens`: an entry with the first is the default wherever nobody chose, and
+files, which shows pictures, videos and PDFs, is not to be that. All that
 starts a terminal asks there (`Places::terminal`): the launcher, the dock, a key
 of the user's, the updates pill and `xiq terminal`, which is what xic's terminal
 key runs; `xiq terminal pulse` starts that in it, the one beside xiq if there is

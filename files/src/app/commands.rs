@@ -136,6 +136,7 @@ commands! {
     ViewClose "view_close" "In the viewer: close" IN_VIEW "Space";
     ViewQuit "view_quit" "In the viewer: quit" IN_VIEW "q";
     ViewOpen "view_open" "In the viewer: open in its program" IN_VIEW "o";
+    ViewFolder "view_folder" "In a viewer by itself: show in its folder" IN_VIEW "L";
     ViewFind "view_find" "In the preview: find in the file" IN_VIEW "/, Ctrl+F";
     ViewSource "view_source" "In the preview: a page or its source" IN_VIEW "s";
     ViewWrap "view_wrap" "In the preview: wrap long lines" IN_VIEW "w";
@@ -370,6 +371,7 @@ impl Files {
             Do::ViewClose
             | Do::ViewQuit
             | Do::ViewOpen
+            | Do::ViewFolder
             | Do::ViewFind
             | Do::ViewSource
             | Do::ViewWrap

@@ -243,7 +243,7 @@ fn the_pointer_is_a_hand_over_the_viewer_s_buttons() {
     let placed = rig.stage().unwrap().placed();
     let sign = placed.plan.cells(Does::Whole, placed.bar).unwrap();
     let sign = Point::new(own.x + sign.x, own.y + sign.y);
-    let close = Viewer::close_sign(Viewer::boxed(rig.viewer().whole, rig.ui.rect(rig.viewer)));
+    let close = Viewer::close_sign(rig.viewer().boxed(rig.viewer().whole, rig.ui.rect(rig.viewer)));
     let mut shape = String::new();
     let mut over = |rig: &mut Rig, at: Point| {
         handle.input(format!("\x1b[<35;{};{}M", at.x + 1, at.y + 1).as_bytes());
@@ -281,7 +281,7 @@ fn the_viewer_s_signs_are_lit_with_every_cell_that_takes_a_click_and_fade_with_i
     rig.wait_for("the picture", |rig| rig.stage().is_some_and(|stage| stage.loupe.is_some()));
     let program = Some("Scribe".to_owned());
     rig.ui.with(&mut Window, rig.viewer, |viewer, cx| viewer.set_program(cx, program));
-    let stage = Viewer::boxed(false, rig.ui.rect(rig.viewer));
+    let stage = rig.viewer().boxed(false, rig.ui.rect(rig.viewer));
     let (close, elsewhere) = (Viewer::close_sign(stage), rig.viewer().program_sign(stage).unwrap());
     let theme = rig.ui.theme().clone();
     let tones = Tones::of(&theme);

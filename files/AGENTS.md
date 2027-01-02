@@ -26,6 +26,17 @@ QxFiles says what it must be able to do, not how.
 - The desktop's settings (default program, D-Bus service, portal) are changed by nobody: `files` can
   offer it (`files --make-default`), and the user is asked first.
 
+## As the program for pictures, videos and PDFs
+- `files FILE` looks at the file: the viewer has the whole window, the file's like lie beside it once
+  the folder is read, and the window goes with the viewer. L leads to the folder instead. Several files
+  are gone through as they were given, and what the viewer can't show is picked in its folder.
+  `--select` only ever picks, as "show in folder" does.
+- It is the default for nothing by itself: the entry has no `MimeType`, and xiq's settings offer it for
+  what `X-Xic-Opens` names there. What the viewer learns to show is named there too.
+- It never starts itself for a file it could not show, in no window: two that hand on to each other
+  would do so for ever (`open::is_us`).
+- `xdg-open` starts it without a terminal. It then opens a window with itself in it.
+
 ## Parts
 A module each, in `src/<name>/`: `ops`, `app`, `desktop`, `preview`, `read`. Only `app` and `preview`
 draw. The others know nothing of `Ui`: plain functions and jobs that take a `Send` callback for

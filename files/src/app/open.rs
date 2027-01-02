@@ -1,8 +1,12 @@
 //! Opening a file: in the viewer where the preview can show its kind, else with the program the
 //! desktop has for it. A file the viewer shows can be handed to that program from there.
+//!
+//! Where files is itself the desktop's program for a kind, its window is the viewer and nothing
+//! around it. Such a one never starts another by itself: two that hand on what neither can show
+//! would do so for ever.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -15,22 +19,25 @@ use qxtui::widgets::{Modal, ModalEvent};
 
 use super::places::ShelfKind;
 use super::{Files, Msg, jobs};
-use crate::desktop::apps::{self, Apps, Target};
+use crate::desktop::apps::{self, App, Apps, Target};
+use crate::desktop::launch;
 use crate::desktop::mime::MimeDb;
 use crate::desktop::runs;
 use crate::desktop::{self, recent, run};
 use crate::ops::Op;
 use crate::preview::{self, Preview, Types, Viewer, ViewerEvent};
-use crate::read::{self, Category, Entry, Shown};
+use crate::read::{self, Category, Entry, Shown, State};
 use crate::settings::OpenFiles;
 
-fn start(dirs: &desktop::Dirs, path: PathBuf) -> Result<(), String> {
+/// Opens the file with the desktop's program for it, which may be files itself if `may_be_us`.
+fn start(dirs: &desktop::Dirs, path: PathBuf, may_be_us: bool) -> Result<(), String> {
     let types = MimeDb::load(dirs);
     let programs = Apps::load(dirs);
     let mime = types.of(&path);
-    let program = *programs
-        .for_mime(&types, &mime)
-        .first()
+    let able = programs.for_mime(&types, &mime);
+    let program = able
+        .into_iter()
+        .find(|app| may_be_us || !is_us(app))
         .ok_or_else(|| format!("No program opens {mime}"))?;
     let path_kept = path.clone();
     let commands = apps::commands(dirs, program, &[Target::Path(path)])
@@ -40,6 +47,10 @@ fn start(dirs: &desktop::Dirs, path: PathBuf) -> Result<(), String> {
     }
     note(dirs, &types, &path_kept);
     Ok(())
+}
+
+fn is_us(app: &App) -> bool {
+    app.id == launch::ENTRY
 }
 
 /// Puts the file among the recent ones; that it opened matters more than that it is listed.
@@ -68,7 +79,7 @@ pub fn with(dirs: &desktop::Dirs, id: &str, paths: Vec<PathBuf>) -> Result<(), S
     Ok(())
 }
 
-/// The desktop's program for a file: its id and its name.
+/// The desktop's program for a file, and the next one where that is files: its id and its name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Program {
     id: String,
@@ -78,7 +89,8 @@ pub struct Program {
 fn program_for(dirs: &desktop::Dirs, path: &Path) -> Option<Program> {
     let types = MimeDb::load(dirs);
     let programs = Apps::load(dirs);
-    let program = *programs.for_mime(&types, &types.of(path)).first()?;
+    let able = programs.for_mime(&types, &types.of(path));
+    let program = able.into_iter().find(|app| !is_us(app))?;
     Some(Program { id: program.id.clone(), name: program.name.clone() })
 }
 
@@ -113,6 +125,19 @@ pub struct Open {
     /// The desktop's program for the file on the screen.
     program: Option<Program>,
     turn: u64,
+    /// There is nothing else of this window to be seen, and it goes with the viewer.
+    is_alone: bool,
+    /// What the files of its folder are still looked for to.
+    seeks: Option<Seeks>,
+}
+
+/// What a viewer that is alone is to know of the folder, once that is read.
+#[derive(Clone, Copy, PartialEq)]
+enum Seeks {
+    /// The files to go to from the one that was opened.
+    Neighbours { is_media: bool },
+    /// Which rows the files have that were opened together.
+    Rows,
 }
 
 /// A program to be run only after a yes.
@@ -256,6 +281,8 @@ impl Files {
         let marked = listing.map(|listing| listing.picked().clone()).unwrap_or_default();
         self.turn += 1;
         let turn = self.turn;
+        // here it has failed to show the file already
+        let may_be_us = self.settings.files == OpenFiles::Program;
         std::thread::spawn(move || {
             let is_program = |found: runs::Found| found.kind.opens_by_running();
             if runs && runs::look(&dirs, &path).is_some_and(is_program) {
@@ -279,7 +306,7 @@ impl Files {
                     let all = way(path, is_media, shown.as_ref(), &marked, is_read);
                     sender.post(Msg::ViewedWay(Way { turn, ..all }));
                 }
-            } else if let Err(error) = start(&dirs, path) {
+            } else if let Err(error) = start(&dirs, path, may_be_us) {
                 sender.post(Msg::Say(error));
             }
         });
@@ -306,8 +333,106 @@ impl Files {
         let path = viewer.path().to_owned();
         let viewer = ui.open(viewer);
         ui.on(viewer, |event| Some(Msg::Viewed(event)));
-        self.open = Some(Open { viewer, ids: way.ids, hands_on, program: None, turn: way.turn });
+        let (is_alone, seeks) = (false, None);
+        let (ids, turn) = (way.ids, way.turn);
+        self.open = Some(Open { viewer, ids, hands_on, program: None, turn, is_alone, seeks });
         self.seek_program(ui, path);
+    }
+
+    /// Shows these files in a viewer that is all there is of the window, as a program for
+    /// pictures does. A single one is among its like as soon as its folder is read.
+    pub fn view_alone(&mut self, ui: &mut Ui<Self>, paths: Vec<PathBuf>) {
+        let Some(first) = paths.first().cloned() else { return };
+        self.turn += 1;
+        let turn = self.turn;
+        // the strip has to wait for its files: what is read has none
+        self.view(ui, Way { has_strip: paths.len() > 1, paths, turn, ..Way::default() });
+        let Some(open) = &mut self.open else { return };
+        open.is_alone = true;
+        let viewer = open.viewer;
+        ui.with(self, viewer, |viewer, cx| viewer.stand_alone(cx));
+        let (types, sender) = (self.types.clone(), ui.sender());
+        std::thread::spawn(move || {
+            sender.post(Msg::ViewedKind(turn, preview::kind_of(&first, &types)));
+        });
+    }
+
+    pub fn is_only_viewer(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| open.is_alone)
+    }
+
+    /// The file in the viewer, where the list has none for it that the cursor could be on.
+    pub fn viewed_without_a_row(&self, ui: &Ui<Self>) -> Option<PathBuf> {
+        let open = self.open.as_ref().filter(|open| open.ids.is_empty())?;
+        ui.get(open.viewer).map(|viewer| viewer.path().to_owned())
+    }
+
+    /// What the file turned out to be that a viewer alone was opened on.
+    pub fn viewed_kind(&mut self, ui: &mut Ui<Self>, turn: u64, kind: Option<preview::Kind>) {
+        let Some(open) = self.open.as_mut().filter(|open| open.turn == turn) else { return };
+        let Some(kind) = kind.filter(|kind| kind.has_view()) else {
+            return self.leave_for_folder(ui);
+        };
+        let several = ui.get(open.viewer).is_some_and(|viewer| viewer.paths().len() > 1);
+        open.seeks = Some(match several {
+            true => Seeks::Rows,
+            false => Seeks::Neighbours { is_media: kind.is_media() },
+        });
+        self.seek_neighbours(ui);
+    }
+
+    /// Finds a viewer that is alone the files beside the one it shows, if their folder is read.
+    pub fn seek_neighbours(&mut self, ui: &mut Ui<Self>) {
+        let Some(open) = &self.open else { return };
+        let Some(seeks) = open.seeks else { return };
+        let Some(shown) = self.listing().shown.clone() else { return };
+        if matches!(shown.state, State::Reading) || !shown.settled {
+            return;
+        }
+        let Some(viewer) = ui.get(open.viewer) else { return };
+        let (path, paths, turn) = (viewer.path().to_owned(), viewer.paths().to_vec(), open.turn);
+        // a file that was only just written comes to the list a moment after the others
+        let is_listed = path.parent() == Some(shown.path());
+        if is_listed && path.file_name().is_none_or(|name| shown.row_named(name).is_none()) {
+            return;
+        }
+        if let Some(open) = &mut self.open {
+            open.seeks = None;
+        }
+        let (types, sender) = (self.types.clone(), ui.sender());
+        std::thread::spawn(move || {
+            let way = match seeks {
+                Seeks::Neighbours { is_media } => {
+                    let is_read = |path: &Path| {
+                        preview::kind_of(path, &types).is_some_and(|kind| kind.has_view())
+                    };
+                    way(path, is_media, Some(&shown), &HashSet::new(), is_read)
+                }
+                Seeks::Rows => {
+                    let ids: HashMap<PathBuf, read::Id> =
+                        shown.iter().map(|entry| (shown.path_of(&entry), entry.id)).collect();
+                    let ids = paths.iter().map(|path| ids.get(path).copied()).collect();
+                    // without a row for each there is none to go along with
+                    let ids: Option<Vec<read::Id>> = ids;
+                    Way { paths, ids: ids.unwrap_or_default(), has_strip: true, ..Way::default() }
+                }
+            };
+            sender.post(Msg::ViewedWay(Way { turn, ..way }));
+        });
+    }
+
+    /// Goes from a viewer that is alone to the folder of the file it shows.
+    fn leave_for_folder(&mut self, ui: &mut Ui<Self>) {
+        let Some(open) = self.open.as_mut().filter(|open| open.is_alone) else { return };
+        open.is_alone = false;
+        let viewer = open.viewer;
+        let path = ui.get(viewer).map(|viewer| viewer.path().to_owned());
+        ui.close(viewer);
+        if let Some(path) = path {
+            self.reveal(ui, &path);
+        }
+        // what was kept back while there was nothing but the file
+        self.offer(ui);
     }
 
     /// Has the open viewer go through all of its neighbours, now that they are known.
@@ -320,7 +445,10 @@ impl Files {
         let Some(path) = ui.get(viewer).map(|viewer| viewer.path().to_owned()) else { return };
         let Some(at) = way.paths.iter().position(|one| *one == path) else { return };
         open.ids = way.ids;
-        ui.with(self, viewer, |viewer, cx| viewer.set_way(cx, way.paths, at));
+        ui.with(self, viewer, |viewer, cx| {
+            viewer.has_strip = way.has_strip;
+            viewer.set_way(cx, way.paths, at);
+        });
     }
 
     fn seek_program(&mut self, ui: &mut Ui<Self>, path: PathBuf) {
@@ -467,11 +595,14 @@ impl Files {
             ViewerEvent::Elsewhere => {
                 let (viewer, program) = (open.viewer, open.program.take());
                 let path = ui.get(viewer).map(|viewer| viewer.path().to_owned());
-                if let Some((program, path)) = program.zip(path) {
-                    ui.close(viewer);
-                    self.open_in(ui, program, vec![path]);
+                let Some((program, path)) = program.zip(path) else { return };
+                if open.is_alone {
+                    return self.give_way(ui, program, path);
                 }
+                ui.close(viewer);
+                self.open_in(ui, program, vec![path]);
             }
+            ViewerEvent::Folder => self.leave_for_folder(ui),
             ViewerEvent::Unreadable => {
                 let viewer = open.viewer;
                 if let Some(path) = open.hands_on.take() {
@@ -480,14 +611,35 @@ impl Files {
                 }
             }
             ViewerEvent::Closed { standing, volume: (volume, heard) } => {
-                self.open = None;
+                let was_alone = self.open.take().is_some_and(|open| open.is_alone);
                 self.previewing = None;
                 self.larger = [None, None];
                 ui.with(self, self.previewer(), |side, _| {
                     side.go_on(standing);
                     side.set_volume(volume, heard);
                 });
+                if was_alone {
+                    self.quit(ui);
+                }
             }
+        }
+    }
+
+    /// Has a program take the file over from a viewer that is alone, which goes once that runs.
+    fn give_way(&mut self, ui: &mut Ui<Self>, program: Program, path: PathBuf) {
+        let (dirs, sender) = (self.env.desktop.clone(), ui.sender());
+        std::thread::spawn(move || {
+            sender.post(match with(&dirs, &program.id, vec![path]) {
+                Ok(()) => Msg::GaveWay,
+                Err(error) => Msg::Say(error),
+            });
+        });
+    }
+
+    /// Another program has the file of the viewer that is alone.
+    pub fn gave_way(&mut self, ui: &mut Ui<Self>) {
+        if let Some(open) = self.open.as_ref().filter(|open| open.is_alone) {
+            ui.close(open.viewer);
         }
     }
 
@@ -507,7 +659,8 @@ mod tests {
 
     use qxtui::terminal::{Key, KeyEvent, MouseEvent, MouseKind};
 
-    use super::super::tests::{key, press, until, window};
+    use super::super::tests::{env_at, key, press, until, window};
+    use super::super::{build, start::Begin};
     use super::*;
     use crate::testing::{self, pdf};
     use std::os::unix::fs::PermissionsExt;
@@ -760,6 +913,164 @@ mod tests {
         key(&mut ui, &mut app, Key::Escape);
         until(&mut ui, &mut app, |app| app.open.is_none());
         assert_eq!((here(&app).as_str(), app.listing().picked_count()), ("a.png", 2));
+    }
+
+    /// A window that was opened for these files of its folder and for nothing else.
+    fn alone(test: &str, files: &[(&str, &[u8])], on: &[&str]) -> (Ui<Files>, Files, PathBuf) {
+        let (_, _, home) = window(test);
+        for (name, bytes) in files {
+            fs::write(home.join(name), bytes).unwrap();
+        }
+        let mut ui = Ui::new(100, 30);
+        let mut app = build(&mut ui, env_at(home.parent().unwrap()), Begin::Asked(home.clone()));
+        app.listing_mut().seek(on.iter().map(Into::into).collect());
+        app.view_alone(&mut ui, on.iter().map(|name| home.join(name)).collect());
+        (ui, app, home)
+    }
+
+    #[test]
+    fn a_picture_by_itself_has_the_window_and_its_like_beside_it_and_ends_with_it() {
+        let files: [(&str, &[u8]); 4] =
+            [("a.png", DOT), ("b.txt", b"b"), ("c.png", DOT), ("d.png", DOT)];
+        let (mut ui, mut app, _) = alone("alone-like", &files, &["c.png"]);
+        // from the first frame on there is nothing of the folder to be seen
+        ui.frame(&mut app, &mut Vec::new());
+        let all = |ui: &Ui<Files>| (0..30).map(|y| ui.screen().row_text(y)).collect::<String>();
+        assert!(all(&ui).contains("c.png") && !all(&ui).contains("b.txt"), "{}", all(&ui));
+        until(&mut ui, &mut app, |app| app.open.as_ref().is_some_and(|open| open.ids.len() == 3));
+        assert_eq!(way_of(&ui, &app), ["a.png", "c.png", "d.png"]);
+        key(&mut ui, &mut app, Key::Right);
+        ui.frame(&mut app, &mut Vec::new());
+        assert_eq!(here(&app), "d.png");
+        assert_eq!(app.asked_to_quit, 0);
+        key(&mut ui, &mut app, Key::Escape);
+        until(&mut ui, &mut app, |app| app.open.is_none());
+        assert_eq!(app.asked_to_quit, 1);
+    }
+
+    #[test]
+    fn a_picture_that_comes_to_its_folder_late_has_its_like_beside_it_too() {
+        let (mut ui, mut app, home) = window("alone-late");
+        until(&mut ui, &mut app, |app| app.listing().len() == 2);
+        fs::write(home.join("a.png"), DOT).unwrap();
+        app.view_alone(&mut ui, vec![home.join("a.png")]);
+        until(&mut ui, &mut app, |app| app.open.as_ref().is_some_and(|open| !open.ids.is_empty()));
+        assert_eq!(way_of(&ui, &app), ["a.png"]);
+    }
+
+    #[test]
+    fn a_picture_by_itself_leads_to_its_folder() {
+        let files: [(&str, &[u8]); 2] = [("a.png", DOT), ("c.png", DOT)];
+        for (test, by_key) in [("alone-key", true), ("alone-sign", false)] {
+            let (mut ui, mut app, _) = alone(test, &files, &["c.png"]);
+            says(&mut ui, &mut app, "■");
+            if by_key {
+                press(&mut ui, &mut app, 'L', false);
+            } else {
+                let sign = place_of(&ui, "■");
+                click(&mut ui, &mut app, sign, 0);
+            }
+            until(&mut ui, &mut app, |app| app.open.is_none() && app.listing().len() == 4);
+            until(&mut ui, &mut app, |app| app.here().is_some());
+            assert_eq!(here(&app), "c.png");
+            // the window is one like any other from here on
+            assert_eq!(app.asked_to_quit, 0);
+            key(&mut ui, &mut app, Key::Enter);
+            until(&mut ui, &mut app, |app| app.open.is_some());
+            assert!(!app.is_only_viewer());
+            key(&mut ui, &mut app, Key::Escape);
+            until(&mut ui, &mut app, |app| app.open.is_none());
+            assert_eq!(app.asked_to_quit, 0);
+        }
+    }
+
+    #[test]
+    fn what_no_viewer_shows_is_picked_in_its_folder() {
+        let files: [(&str, &[u8]); 2] = [("a.png", DOT), ("c.zip", b"PK\x03\x04 and more")];
+        for (test, on) in [("alone-zip", "c.zip"), ("alone-gone", "gone.png")] {
+            let (mut ui, mut app, _) = alone(test, &files, &[on]);
+            until(&mut ui, &mut app, |app| app.open.is_none() && app.listing().len() == 4);
+            ui.frame(&mut app, &mut Vec::new());
+            assert_eq!(app.asked_to_quit, 0);
+            assert_eq!(here(&app) == on, on == "c.zip");
+        }
+    }
+
+    #[test]
+    fn several_opened_together_stay_in_the_order_they_were_given_in() {
+        let files: [(&str, &[u8]); 3] = [("a.png", DOT), ("b.png", DOT), ("c.png", DOT)];
+        let (mut ui, mut app, home) = alone("alone-several", &files, &["c.png", "a.png"]);
+        until(&mut ui, &mut app, |app| app.open.as_ref().is_some_and(|open| open.ids.len() == 2));
+        assert_eq!(way_of(&ui, &app), ["c.png", "a.png"]);
+        key(&mut ui, &mut app, Key::Right);
+        ui.frame(&mut app, &mut Vec::new());
+        assert_eq!(here(&app), "a.png");
+        // the list leaves this one out, so it has no row to copy
+        let hidden: [(&str, &[u8]); 2] = [("a.png", DOT), (".c.png", DOT)];
+        let (mut ui, mut app, other) = alone("alone-hidden", &hidden, &[".c.png"]);
+        until(&mut ui, &mut app, |app| app.listing().len() == 3);
+        press(&mut ui, &mut app, 'c', true);
+        assert_ne!(home, other);
+        assert_eq!(app.held, HashSet::from([other.join(".c.png")]));
+    }
+
+    /// Makes files the desktop's program for pictures; what it is started with comes to `opened`.
+    fn ours(home: &Path) -> PathBuf {
+        let at = home.parent().unwrap();
+        let (programs, opened) = (at.join("data/applications"), at.join("opened"));
+        fs::create_dir_all(&programs).unwrap();
+        fs::create_dir_all(at.join("config")).unwrap();
+        let entry = format!(
+            "[Desktop Entry]\nType=Application\nName=files\nExec=/bin/cp %F {}\n",
+            opened.display()
+        );
+        fs::write(programs.join(launch::ENTRY), entry).unwrap();
+        let chosen = "[Default Applications]\nimage/png=files.desktop\n";
+        fs::write(at.join("config/mimeapps.list"), chosen).unwrap();
+        opened
+    }
+
+    #[test]
+    fn files_never_hands_a_picture_it_cannot_show_to_itself() {
+        let bad = [&DOT[..30], b"nothing of a picture"].concat();
+        let files: [(&str, &[u8]); 1] = [("bad.png", &bad)];
+        let (mut ui, mut app, home) = among("open-us", &files, "bad.png");
+        let opened = ours(&home);
+        key(&mut ui, &mut app, Key::Enter);
+        says(&mut ui, &mut app, "No program opens image/png");
+        assert!(!opened.exists());
+        // chosen over the viewer of this window, it is one like any other
+        app.settings.files = OpenFiles::Program;
+        key(&mut ui, &mut app, Key::Enter);
+        let limit = Instant::now() + Duration::from_secs(5);
+        while fs::read(&opened).ok().as_ref() != Some(&bad) {
+            assert!(Instant::now() < limit, "it was not started");
+            ui.frame(&mut app, &mut Vec::new());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        // and alone it says so and stays
+        let (mut ui, mut app, home) = alone("alone-bad", &files, &["bad.png"]);
+        let opened = ours(&home);
+        until(&mut ui, &mut app, |app| app.open.as_ref().is_some_and(|open| !open.ids.is_empty()));
+        for _ in 0..50 {
+            ui.frame(&mut app, &mut Vec::new());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(app.is_only_viewer() && !opened.exists());
+    }
+
+    #[test]
+    fn a_viewer_by_itself_goes_once_another_program_has_the_file() {
+        let files: [(&str, &[u8]); 1] = [("a.txt", b"first words")];
+        let (mut ui, mut app, home) = window("alone-in");
+        let opened = editor(&home);
+        fs::write(home.join(files[0].0), files[0].1).unwrap();
+        app.view_alone(&mut ui, vec![home.join("a.txt")]);
+        says(&mut ui, &mut app, "↗");
+        press(&mut ui, &mut app, 'o', false);
+        arrives(&opened, "first words");
+        until(&mut ui, &mut app, |app| app.asked_to_quit == 1);
     }
 
     #[test]

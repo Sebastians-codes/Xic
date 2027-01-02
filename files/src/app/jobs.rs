@@ -385,7 +385,10 @@ impl Files {
             }
             return;
         }
-        let paths = self.listing().targets_whole();
+        let paths = match self.viewed_without_a_row(ui) {
+            Some(path) => vec![path],
+            None => self.listing().targets_whole(),
+        };
         if paths.is_empty() {
             return;
         }

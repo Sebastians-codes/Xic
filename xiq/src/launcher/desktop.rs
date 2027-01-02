@@ -36,6 +36,9 @@ pub struct App {
     /// What it says it opens (`MimeType`), and what it is (`Categories`).
     pub types: Vec<String>,
     pub categories: Vec<String>,
+    /// What it opens only where the user chose it for that (`X-Xic-Opens`): what an
+    /// entry lists as `MimeType` it is the default for wherever nothing was chosen.
+    pub if_chosen: Vec<String>,
     /// `NoDisplay=true`: no menu has it, as it is there to open files.
     pub unlisted: bool,
     /// A terminal's: what stands before a command it is to run, if it says.
@@ -245,6 +248,7 @@ pub fn parse(id: &str, text: &str, desktops: &[String]) -> Option<App> {
         unlisted: yes("NoDisplay"),
         types: list_raw(&val("MimeType")),
         categories: list_raw(&val("Categories")),
+        if_chosen: list_raw(&val("X-Xic-Opens")),
         runs_after: ["X-TerminalArgExec", "TerminalArgExec"].iter().find_map(|k| get.get(*k).cloned()),
         named_after: ["X-TerminalArgAppId", "TerminalArgAppId"].iter().find_map(|k| get.get(*k).cloned()).filter(|v| !v.is_empty()),
         window: val("StartupWMClass"),
