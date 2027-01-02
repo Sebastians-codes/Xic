@@ -22,10 +22,11 @@ impl Pixels {
         }
     }
 
-    /// All of it, as large as it is to be, at the top left of `room`.
-    pub fn within(&self, size: Size, room: Size) -> Still {
+    /// All of it, as large as it is to be, at the top left of `room`, with corners rounded by `round`.
+    pub fn within(&self, size: Size, room: Size, round: f32) -> Still {
         let all = [0.0, 0.0, self.size.w as f32, self.size.h as f32];
-        let pixels = self.shrunk(all, size);
+        let mut pixels = self.shrunk(all, size);
+        rounded(&mut pixels, size, round);
         let mut out = vec![0; (room.w * room.h * 4) as usize];
         let (from, to) = ((size.w * 4) as usize, (room.w * 4) as usize);
         for (row, pixels) in out.chunks_exact_mut(to).zip(pixels.chunks_exact(from)) {
@@ -42,13 +43,7 @@ impl Pixels {
         let scale = (w / rw).min(h / rh);
         let [cut_w, cut_h] = [rw * scale, rh * scale];
         let mut out = self.shrunk([(w - cut_w) / 2.0, (h - cut_h) / 2.0, cut_w, cut_h], room);
-        for (at, pixel) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let at = [at % room.w as usize, at / room.w as usize].map(|at| at as f32 + 0.5);
-            let off =
-                [(at[0], rw), (at[1], rh)].map(|(at, side)| (round - at.min(side - at)).max(0.0));
-            let inside = (round.max(0.5) + 0.5 - off[0].hypot(off[1])).clamp(0.0, 1.0);
-            pixel[3] = (f32::from(pixel[3]) * inside) as u8;
-        }
+        rounded(&mut out, room, round);
         let clear = vec![0; ((all.h - room.h) / 2 * all.w * 4) as usize];
         Still::pixels(all, Format::Rgba, [&*clear, &out, &clear].concat())
     }
@@ -82,6 +77,24 @@ impl Pixels {
             }
         }
         out
+    }
+}
+
+/// Takes the corners away from pixels that are so many across and down.
+fn rounded(pixels: &mut [u8], size: Size, round: f32) {
+    let sides = [size.w as f32, size.h as f32];
+    let wide = size.w.max(1) as usize;
+    for (y, row) in pixels.chunks_exact_mut(wide * 4).enumerate() {
+        let down = y as f32 + 0.5;
+        if down.min(sides[1] - down) >= round {
+            continue;
+        }
+        for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let at = [x as f32 + 0.5, down];
+            let off = [0, 1].map(|i| (round - at[i].min(sides[i] - at[i])).max(0.0));
+            let inside = (round.max(0.5) + 0.5 - off[0].hypot(off[1])).clamp(0.0, 1.0);
+            pixel[3] = (f32::from(pixel[3]) * inside) as u8;
+        }
     }
 }
 
@@ -138,13 +151,13 @@ mod tests {
     #[test]
     fn a_smaller_one_has_the_mean_of_what_was_there() {
         let all = pixels(4, &[RED, BLUE, RED, RED, RED, BLUE, CLEAR, CLEAR]);
-        let small = bytes(all.within(Size::new(2, 1), Size::new(3, 1)));
+        let small = bytes(all.within(Size::new(2, 1), Size::new(3, 1), 0.0));
         // one that is not seen takes nothing from the colour
         assert_eq!(small, [[100, 0, 50, 255], [200, 0, 0, 128], [0; 4]]);
-        let same = bytes(all.within(Size::new(4, 2), Size::new(4, 2)));
+        let same = bytes(all.within(Size::new(4, 2), Size::new(4, 2), 0.0));
         assert_eq!((same[1], same[4]), (BLUE, RED));
         let thirds = pixels(3, &[RED, RED, BLUE]);
-        let [left, right] = bytes(thirds.within(Size::new(2, 1), Size::new(2, 1)))[..] else {
+        let [left, right] = bytes(thirds.within(Size::new(2, 1), Size::new(2, 1), 0.0))[..] else {
             panic!()
         };
         assert_eq!((left, right), (RED, [67, 0, 67, 255]));

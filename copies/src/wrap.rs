@@ -1,4 +1,6 @@
-//! A text in rows of so many columns. Pure.
+//! A text in rows. Pure.
+
+use std::ops::Range;
 
 use qxtui::render::width;
 
@@ -7,52 +9,62 @@ use crate::item::shown;
 /// Columns a tab goes on to the next one of.
 const TAB: usize = 4;
 
-/// The rows of a text, each as it is shown, and at which byte of the text it begins.
-pub fn rows(text: &str, columns: i32) -> Vec<(usize, String)> {
-    let columns = columns.max(2);
-    let mut rows = Vec::new();
-    let mut begin = 0;
-    for line in text.split_inclusive('\n') {
-        broken(line.trim_end_matches(['\n', '\r']), begin, columns, &mut rows);
-        begin += line.len();
-    }
-    rows
+/// The lines of a text as they can be shown: no tabs, and nothing a terminal would take for more
+/// than letters.
+pub fn lines(text: &str) -> Vec<String> {
+    text.lines().map(clean).collect()
 }
 
-/// A line in as many rows as it takes: broken between words where there are some, and in code that
-/// goes in far not right after that.
-fn broken(line: &str, begin: usize, columns: i32, rows: &mut Vec<(usize, String)>) {
-    let mut row = String::new();
+fn clean(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut wide = 0;
+    for letter in line.chars() {
+        if letter == '\t' {
+            let blanks = TAB - wide % TAB;
+            out.extend(std::iter::repeat_n(' ', blanks));
+            wide += blanks;
+            continue;
+        }
+        let letter = shown(letter);
+        out.push(letter);
+        wide += if letter.is_ascii() { 1 } else { wide_of(letter) as usize };
+    }
+    out
+}
+
+fn wide_of(letter: char) -> i32 {
+    width::of_text(letter.encode_utf8(&mut [0; 4]))
+}
+
+/// The pieces of a line that each are a row: broken between words where there are some, and in code
+/// that goes in far not right after that.
+pub fn rows(line: &str, columns: i32) -> Vec<Range<usize>> {
+    let columns = columns.max(2);
+    if line.len() <= columns as usize && line.is_ascii() {
+        return std::iter::once(0..line.len()).collect();
+    }
+    let mut rows = Vec::new();
     let (mut from, mut wide) = (0, 0);
-    // after the last blank: its place in the line and in the row, and how wide the row is there
-    let mut blank: Option<(usize, usize, i32)> = None;
+    // after the last blank: its place in the line, and how wide the row is there
+    let mut blank: Option<(usize, i32)> = None;
     for (at, letter) in line.char_indices() {
-        let one: String = match letter {
-            '\t' => " ".repeat(TAB - wide as usize % TAB),
-            _ => shown(letter).into(),
-        };
-        let more = width::of_text(&one);
+        let more = if letter.is_ascii() { 1 } else { wide_of(letter) };
         if wide + more > columns {
-            match blank.filter(|(_, _, wide)| *wide > columns / 3) {
-                Some((next, cut, before)) => {
-                    let rest = row.split_off(cut);
-                    rows.push((begin + from, std::mem::replace(&mut row, rest)));
-                    (from, wide) = (next, wide - before);
-                }
-                None => {
-                    rows.push((begin + from, std::mem::take(&mut row)));
-                    (from, wide) = (at, 0);
-                }
-            }
+            let (next, before) = match blank.filter(|(_, wide)| *wide > columns / 3) {
+                Some(blank) => blank,
+                None => (at, wide),
+            };
+            rows.push(from..next);
+            (from, wide) = (next, wide - before);
             blank = None;
         }
-        row.push_str(&one);
         wide += more;
-        if letter == ' ' || letter == '\t' {
-            blank = Some((at + letter.len_utf8(), row.len(), wide));
+        if letter == ' ' {
+            blank = Some((at + 1, wide));
         }
     }
-    rows.push((begin + from, row));
+    rows.push(from..line.len());
+    rows
 }
 
 #[cfg(test)]
@@ -60,7 +72,10 @@ mod tests {
     use super::*;
 
     fn of(text: &str, columns: i32) -> Vec<String> {
-        rows(text, columns).into_iter().map(|(_, row)| row).collect()
+        let cut = |line: String| -> Vec<String> {
+            rows(&line, columns).into_iter().map(|row| line[row].to_owned()).collect()
+        };
+        lines(text).into_iter().flat_map(cut).collect()
     }
 
     #[test]
@@ -72,9 +87,9 @@ mod tests {
     }
 
     #[test]
-    fn lines_stay_and_each_row_knows_where_it_begins() {
+    fn lines_stay_and_what_is_no_letter_is_a_dot() {
         assert_eq!(of("a\r\n\n\tb\nc\u{1b}", 20), ["a", "", "    b", "c·"]);
-        assert_eq!(rows("ab cd\nef", 3), [(0, "ab ".into()), (3, "cd".into()), (6, "ef".into())]);
+        assert_eq!(lines("ab\tc\n日\td"), ["ab  c", "日  d"]);
         assert!(of("", 5).is_empty());
         // no width is too small to end
         assert_eq!(of("日本", 0), ["日", "本"]);

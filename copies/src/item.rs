@@ -2,7 +2,10 @@
 
 use desk::copies::{Copy, Kind};
 use qxtui::Color;
+use qxtui::text::syntax::guess;
 
+use crate::file::parted;
+use crate::link::Link;
 use crate::words::{bytes, count};
 
 /// Letters of a line that are kept: none is shown that is as long.
@@ -12,10 +15,53 @@ const LINE: usize = 400;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
     Text,
+    Code,
     Link,
     Color(Color),
     Files,
     Picture,
+}
+
+/// The same without what is special to one: what a list can be narrowed to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    Text,
+    Code,
+    Link,
+    Color,
+    Files,
+    Picture,
+}
+
+impl Family {
+    /// In the order they are named.
+    pub const ALL: [Self; 6] =
+        [Self::Text, Self::Code, Self::Link, Self::Color, Self::Files, Self::Picture];
+
+    /// What one is called, and many.
+    pub fn names(self) -> [&'static str; 2] {
+        match self {
+            Self::Text => ["text", "texts"],
+            Self::Code => ["code", "code"],
+            Self::Link => ["link", "links"],
+            Self::Color => ["colour", "colours"],
+            Self::Files => ["files", "files"],
+            Self::Picture => ["picture", "pictures"],
+        }
+    }
+}
+
+impl Sort {
+    pub fn family(self) -> Family {
+        match self {
+            Self::Text => Family::Text,
+            Self::Code => Family::Code,
+            Self::Link => Family::Link,
+            Self::Color(_) => Family::Color,
+            Self::Files => Family::Files,
+            Self::Picture => Family::Picture,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -24,21 +70,23 @@ pub struct Item {
     pub sort: Sort,
     /// What stands for it in the list.
     pub line: String,
-    /// What there is beside that, if there is more.
+    /// What goes on below that.
+    pub under: String,
+    /// How much there is, if that is more than is seen.
     pub more: String,
     /// What it is found by, in lower case.
     found_by: String,
+    /// It has the words that are looked for.
+    pub is_found: bool,
 }
 
 impl Item {
     pub fn of(copy: Copy) -> Self {
-        let (sort, line, more, found_by) = match copy.kind {
-            Kind::Text => text(&copy),
-            Kind::Files => files(&copy),
-            Kind::Picture => picture(&copy),
-        };
-        let found_by = found_by.to_lowercase();
-        Self { copy, sort, line, more, found_by }
+        match copy.kind {
+            Kind::Text => text(copy),
+            Kind::Files => files(copy),
+            Kind::Picture => picture(copy),
+        }
     }
 
     /// All of its text is known now: it can be found by that.
@@ -53,54 +101,76 @@ impl Item {
         self.copy = copy;
     }
 
-    /// Whether it has all the words in it, which are in lower case.
-    pub fn has(&self, words: &[String]) -> bool {
+    /// Looks whether it has all the words in it, which are in lower case.
+    pub fn seek(&mut self, words: &[String]) {
+        self.is_found = self.has(words);
+    }
+
+    fn has(&self, words: &[String]) -> bool {
         words.iter().all(|word| self.found_by.contains(&**word))
     }
 }
 
-fn text(copy: &Copy) -> (Sort, String, String, String) {
+fn text(copy: Copy) -> Item {
     let text = &copy.begins;
-    let full = |line: &&str| !line.trim().is_empty();
-    let line = line(text.lines().find(full).unwrap_or_default());
     let whole = text.trim();
     let sort = match color(whole) {
-        _ if copy.has_more() => Sort::Text,
+        _ if copy.has_more() => written(text),
         Some(color) => Sort::Color(color),
         None if is_link(whole) => Sort::Link,
-        None => Sort::Text,
+        None => written(text),
     };
-    let lines = text.lines().filter(full).count();
-    let more = match lines {
+    let mut full = text.lines().filter(|line| !line.trim().is_empty());
+    let (first, second) = (full.next().unwrap_or_default(), full.next());
+    let (line, under) = match sort {
+        Sort::Link => {
+            let link = Link::of(whole);
+            let rest = link.rest();
+            (link.host, rest)
+        }
+        _ => (line(first), second.map(line).unwrap_or_default()),
+    };
+    let more = match text.lines().count() {
         // of a long one not all lines are known here
         _ if copy.has_more() => bytes(copy.bytes),
-        0 | 1 => String::new(),
-        _ => count(lines, "line", "lines"),
+        _ if second.is_none() => String::new(),
+        lines => count(lines, "line", "lines"),
     };
-    (sort, line, more, text.clone())
+    let found_by = text.to_lowercase();
+    Item { copy, sort, line, under, more, found_by, is_found: true }
 }
 
-fn files(copy: &Copy) -> (Sort, String, String, String) {
+/// What nobody said it is.
+fn written(text: &str) -> Sort {
+    if guess(text).is_some() { Sort::Code } else { Sort::Text }
+}
+
+fn files(copy: Copy) -> Item {
     let paths = paths(&copy.begins);
-    let name = |path: &String| {
-        let path = path.trim_end_matches('/');
-        path.rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or("/").to_owned()
+    let name = |path: &String| match parted(path).1.trim_end_matches('/') {
+        "" => "/".to_owned(),
+        name => name.to_owned(),
     };
     let names: Vec<String> = paths.iter().map(name).collect();
+    let folder = paths.first().map_or("", |path| parted(path).0);
+    let is_one = paths.iter().all(|path| parted(path).0 == folder);
+    let under = if is_one { folder.to_owned() } else { format!("{folder}, …") };
     let more = match paths.len() {
         0 | 1 => String::new(),
         many => count(many, "file", "files"),
     };
-    (Sort::Files, line(&names.join(", ")), more, paths.join("\n"))
+    let (line, found_by) = (line(&names.join(", ")), paths.join("\n").to_lowercase());
+    Item { sort: Sort::Files, line, under, more, found_by, is_found: true, copy }
 }
 
-fn picture(copy: &Copy) -> (Sort, String, String, String) {
-    let line = match copy.size {
-        [0, _] | [_, 0] => "Picture".to_owned(),
+fn picture(copy: Copy) -> Item {
+    let under = match copy.size {
+        [0, _] | [_, 0] => String::new(),
         [w, h] => format!("{w} × {h}"),
     };
-    let found_by = format!("picture {line}");
-    (Sort::Picture, line, bytes(copy.bytes), found_by)
+    let (line, more) = ("Picture".to_owned(), bytes(copy.bytes));
+    let found_by = format!("picture {under}");
+    Item { sort: Sort::Picture, line, under, more, found_by, is_found: true, copy }
 }
 
 /// A line as it can stand in a list: blanks in one, and nothing a terminal would take for more
@@ -141,7 +211,7 @@ pub fn paths(list: &str) -> Vec<String> {
 }
 
 /// `%20` and its like as what they stand for.
-fn decoded(text: &str) -> String {
+pub fn decoded(text: &str) -> String {
     let bytes = text.as_bytes();
     let (mut out, mut at) = (Vec::with_capacity(bytes.len()), 0);
     while at < bytes.len() {
@@ -211,7 +281,8 @@ pub mod tests {
     #[test]
     fn a_text_is_known_by_its_first_line_with_something_on_it() {
         let item = of("\n\n\tfn  main() {\n\t\tlet a\u{1b}[31m = 1;\n\n}\n");
-        assert_eq!((&*item.line, &*item.more), ("fn main() {", "3 lines"));
+        let said = (&*item.line, &*item.under, &*item.more);
+        assert_eq!(said, ("fn main() {", "let a·[31m = 1;", "6 lines"));
         assert_eq!(of("a\u{1b}[31m\u{202e}b").line, "a·[31m·b");
         assert_eq!(of("one").more, "");
         let long = Copy { bytes: 5 << 20, ..copy(1, Kind::Text, "# the log\nof it") };
@@ -234,9 +305,13 @@ pub mod tests {
     #[test]
     fn links_and_colours_are_told_from_other_text() {
         assert_eq!(of(" https://xic.example/a?b=c \n").sort, Sort::Link);
+        let link = of("https://xic.example/a/b");
+        assert_eq!((&*link.line, &*link.under), ("xic.example", "/a/b"));
+        assert!(link.has(&["https".to_owned()]), "it is found by all of it");
         for text in ["see https://xic.example", "https://", "https://a b"] {
             assert_eq!(of(text).sort, Sort::Text, "{text}");
         }
+        assert_eq!(of("fn main() {\n    let mut a = 1;\n}\n").sort, Sort::Code);
         let orange = Color::rgb(255, 170, 0);
         for text in ["#fa0", "#FFAA00", "#ffaa00cc", "rgb(255, 170, 0)", "rgba(255 170 0 / 0.5)"] {
             assert_eq!(of(text).sort, Sort::Color(orange), "{text}");
@@ -250,7 +325,10 @@ pub mod tests {
     fn files_are_known_by_their_names() {
         let list = "file:///home/me/A%20day.png\r\n# no\r\nfile://host/srv/100%25/\r\n";
         let item = Item::of(copy(1, Kind::Files, list));
-        assert_eq!((&*item.line, &*item.more), ("A day.png, 100%", "2 files"));
+        let said = (&*item.line, &*item.under, &*item.more);
+        assert_eq!(said, ("A day.png, 100%", "/home/me, …", "2 files"));
+        let one = Item::of(copy(1, Kind::Files, "file:///srv/a\nfile:///srv/b\n"));
+        assert_eq!((&*one.under, &*one.more), ("/srv", "2 files"));
         assert_eq!(paths(list), ["/home/me/A day.png", "/srv/100%/"]);
         assert!(item.has(&["srv".to_owned(), "day".to_owned()]));
         assert_eq!(decoded("%+1%zz%4"), "%+1%zz%4");
@@ -260,8 +338,9 @@ pub mod tests {
     fn a_picture_is_known_by_its_size() {
         let size = [1920, 1080];
         let item = Item::of(Copy { bytes: 3 << 20, size, ..copy(1, Kind::Picture, "") });
-        assert_eq!((&*item.line, &*item.more), ("1920 × 1080", "3.0 MB"));
+        let said = (&*item.line, &*item.under, &*item.more);
+        assert_eq!(said, ("Picture", "1920 × 1080", "3.0 MB"));
         assert!(item.has(&["picture".to_owned()]));
-        assert_eq!(Item::of(copy(1, Kind::Picture, "")).line, "Picture");
+        assert_eq!(Item::of(copy(1, Kind::Picture, "")).under, "");
     }
 }

@@ -1,16 +1,15 @@
-//! The copies, the newest at the top: text in a line, pictures as pictures.
+//! The copies, the newest at the top: text by how it begins, pictures as pictures.
 //!
 //! Rows make way for a new one and close up after one that goes. Those that are found are where they
-//! belong at once: nobody follows a whole list with the eye.
+//! belong at once: nobody follows a whole list with the eye. From the chosen one a line leads to what
+//! is shown of it beside the list.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
+use desk::Beat;
 use desk::glide::{Light, between, go, part, quick};
-use desk::shade;
-use desk::sketch::{Shelf, Sketch, cut};
-use qxtui::anim::{AnimId, Repeat, Transition};
-use qxtui::core::canvas::{Canvas, Sign};
+use desk::sketch::{LIES, Shelf, Sketch, cut};
+use qxtui::core::canvas::Canvas;
 use qxtui::core::{Cx, Flags, Styled, View, Widget, WidgetId};
 use qxtui::render::drawing::Camera;
 use qxtui::render::{Anchor, TextStyle, width};
@@ -19,14 +18,15 @@ use qxtui::{Color, Point, Rect};
 
 use super::find::{MARGIN, NAMES, SIGN};
 use super::foot::Act;
-use super::{Copies, PICTURE, sign};
-use crate::item::{Item, Sort};
+use super::{Copies, Line, PICTURE, look, sign};
+use crate::item::{Family, Item, Sort};
 use crate::shelf::places;
 use crate::words::ago;
 
 /// The columns the time of a copy has.
 const AGE: i32 = 7;
-const BEAT: u32 = 1;
+/// Those the line leads up in, between the list and what is beside it.
+const LANE: i32 = 3;
 
 /// How a row is seen: on its way to what it is.
 #[derive(Clone, Copy, Debug, Default)]
@@ -44,7 +44,8 @@ pub struct ListView {
     /// The first row of cells that is shown, and how far that is scrolled to.
     top: i32,
     scroll: f32,
-    /// The rows there are in all, and those there is room for.
+    /// The copies there are, their rows in all, and those there is room for.
+    many: i32,
     all: i32,
     room: i32,
     pointer: Option<Point>,
@@ -52,9 +53,7 @@ pub struct ListView {
     beam: Light,
     breath: Light,
     high: [f32; 2],
-    last: Duration,
-    /// Frames follow each other while something moves.
-    beat: Option<AnimId>,
+    beat: Beat,
     /// The chosen one is to be in sight.
     follows: bool,
     /// It is another list now: nothing glides to where it is.
@@ -73,9 +72,9 @@ impl ListView {
         (self.another, self.follows) = (true, true);
     }
 
-    /// How many lines make a page.
+    /// How many copies make a page.
     pub fn page(&self) -> isize {
-        (self.room - 1).max(1) as isize
+        ((self.room - 1) * self.many / self.all.max(1)).max(1) as isize
     }
 
     /// Goes on towards what is to be seen. Answers whether it is not there yet.
@@ -85,13 +84,13 @@ impl ListView {
         let mut moving = false;
         let mut before = std::mem::take(&mut self.places);
         let fresh = before.is_empty();
-        let mut at = 0;
         // at the foot of the row each light is on
         let mut feet = [None; 2];
         let hover = self.pointer.map(|pointer| pointer.y + self.top);
-        for (item, rows) in app.rows() {
-            let id = item.copy.id;
-            let to = at as f32;
+        let lines = app.lines();
+        (self.many, self.all) = (lines.len() as i32, lines.last().map_or(0, Line::foot));
+        for line in &lines {
+            let (id, to, rows) = (line.item.copy.id, line.at as f32, line.rows as f32);
             let there = if fresh { 1.0 } else { 0.0 };
             let mut place = before.remove(&id).unwrap_or(Place { at: to, there });
             if another {
@@ -100,15 +99,13 @@ impl ListView {
             moving |= go(&mut place.at, to, slow.max(quick * 0.7), 0.02);
             moving |= go(&mut place.there, 1.0, slow, 0.01);
             self.places.insert(id, place);
-            let is_hover = hover.is_some_and(|y| (at..at + rows).contains(&y));
+            let is_hover = hover.is_some_and(|y| (line.at..line.foot()).contains(&y));
             for (foot, on) in feet.iter_mut().zip([app.chosen == Some(id), is_hover]) {
                 if on {
-                    *foot = Some((place.at + rows as f32, rows as f32));
+                    *foot = Some((place.at + rows, rows));
                 }
             }
-            at += rows;
         }
-        self.all = at;
         if feet[0] == feet[1] {
             feet[1] = None;
         }
@@ -122,11 +119,13 @@ impl ListView {
             moving |= light.follow(foot.map(|(at, _)| at), seconds);
             moving |= go(&mut self.high[nth], foot.map_or(1.0, |(_, high)| high), quick, 0.02);
         }
+        let chosen = lines.iter().find(|line| app.chosen == Some(line.item.copy.id));
         if std::mem::take(&mut self.follows)
-            && let Some((foot, high)) = feet[0]
+            && let Some(line) = chosen
         {
-            let (foot, head) = (foot.round() as i32, (foot - high).round() as i32);
-            self.top = self.top.clamp((foot - self.room).min(head), head);
+            // with what stands above it, where there is room for that
+            let head = line.top();
+            self.top = self.top.clamp((line.foot() - self.room).min(head), head);
         }
         self.top = self.top.clamp(0, (self.all - self.room).max(0));
         if another {
@@ -137,24 +136,29 @@ impl ListView {
 
     fn item_at<'a>(&self, app: &'a Copies, y: i32) -> Option<&'a Item> {
         let y = y + self.top;
-        let mut foot = 0;
-        app.rows().into_iter().find_map(|(item, rows)| {
-            foot += rows;
-            (y < foot).then_some(item)
-        })
+        let on = |line: &Line<'_>| (line.at..line.foot()).contains(&y);
+        app.lines().into_iter().find(on).map(|line| line.item)
     }
 
     /// The light a row stands in: the accent at the chosen one, a breath where the pointer is.
-    fn shine(&mut self, canvas: &Canvas<'_>) {
-        let (units, theme) = (canvas.units(), canvas.theme());
-        let across = [MARGIN, canvas.width() - MARGIN].map(|x| units.of(x, 0)[0]);
+    fn shine(&mut self, app: &Copies, canvas: &Canvas<'_>) {
+        let (units, theme, w) = (canvas.units(), canvas.theme(), canvas.width());
+        let end = if app.beside { w - LANE } else { w - MARGIN };
+        let across = [MARGIN, end].map(|x| units.of(x, 0)[0]);
         let lights = [(self.breath, theme.text, 0.3, 1), (self.beam, theme.accent, 1.0, 0)];
         for (light, color, bright, nth) in lights {
             let foot = light.at - self.scroll;
             let bright = bright * light.bright * foot.clamp(0.0, 1.0);
-            if bright > 0.0 {
-                let high = (self.high[nth] - 0.14).min(1.9) * units.row;
-                let shelf = Shelf { across, foot: (foot - 0.06) * units.row, high };
+            if bright <= 0.0 {
+                continue;
+            }
+            let high = (self.high[nth] - 0.14).min(1.9) * units.row;
+            let shelf = Shelf { across, foot: (foot - LIES) * units.row, high };
+            if nth == 0 && app.beside {
+                self.marks.light(shelf, color, bright);
+                let edge = [w as f32 * 2.0, (1.0 - LIES) * units.row];
+                self.marks.lead(shelf, (edge, LANE), color, bright);
+            } else {
                 self.marks.shelf(shelf, color, bright);
             }
         }
@@ -204,38 +208,18 @@ impl Widget<Copies> for ListView {
     }
 
     fn prepare(&mut self, cx: &mut Cx<'_, Copies, Act>) {
-        let now = cx.ui.clock_mut().now();
-        // what begins to move only now has not moved since it last did
-        let since = if self.beat.is_some() { now.saturating_sub(self.last) } else { FRAME };
-        self.last = now;
+        let since = self.beat.since(cx);
         self.room = cx.ui.rect().h;
-        let moving = self.glide(cx.app, since.as_secs_f32().min(0.1));
-        match (moving, self.beat) {
-            (true, None) => {
-                let endless = Transition {
-                    duration: Duration::from_secs(1),
-                    repeat: Repeat::Loop,
-                    ..Transition::default()
-                };
-                self.beat = Some(cx.ui.animate(BEAT, 0.0, 1.0, endless));
-            }
-            (false, Some(beat)) => {
-                cx.ui.cancel(beat);
-                self.beat = None;
-            }
-            _ => {}
-        }
+        let moving = self.glide(cx.app, since);
+        self.beat.goes_on(cx, moving);
         // pictures that come into sight
-        let mut foot = 0;
-        let mut wanted = Vec::new();
-        for (item, rows) in cx.app.rows() {
-            foot += rows;
-            let seen = foot > self.top && foot - rows < self.top + self.room;
-            let id = item.copy.id;
-            if seen && item.sort == Sort::Picture {
-                wanted.push(id);
-            }
-        }
+        let seen = self.top..self.top + self.room;
+        let lines = cx.app.lines().into_iter();
+        let wanted: Vec<u64> = lines
+            .filter(|line| line.foot() > seen.start && line.at < seen.end)
+            .filter(|line| line.item.sort == Sort::Picture)
+            .map(|line| line.item.copy.id)
+            .collect();
         wanted.into_iter().for_each(|id| cx.app.want_small(id));
     }
 
@@ -296,112 +280,145 @@ impl Widget<Copies> for ListView {
             // rows of cells can only stand in rows
             self.scroll = self.top as f32;
         }
-        let rows = app.rows();
-        if rows.is_empty() {
+        let lines = app.lines();
+        if lines.is_empty() {
             let ink = TextStyle { fg: theme.dim, bg: theme.panel_bg, bold: false };
-            canvas.wrapped(NAMES, 1, w - NAMES - 1, "Nothing you copied has that in it", ink, 3);
+            let wide = w - NAMES - LANE;
+            let why = match app.only {
+                Some(_) => "Nothing of this kind has that in it",
+                None => "Nothing you copied has that in it",
+            };
+            canvas.wrapped(NAMES, 0, wide, why, ink, 3);
             return;
         }
-        let seen = |id: u64, rows: i32| {
-            let place = self.places.get(&id).copied().unwrap_or_default();
+        let seen = |line: &Line<'_>| {
+            let place = self.places.get(&line.item.copy.id).copied().unwrap_or_default();
             let y = place.at - self.scroll;
-            (y > -(rows as f32) && y < h as f32)
-                .then_some((if glides { y } else { y.round() }, place))
+            let y = if glides { y } else { y.round() };
+            let above = (line.at - line.top()) as f32;
+            (y > -(line.rows as f32) && y - above < h as f32)
+                .then_some(Seen { y, there: place.there })
         };
-        let lines: Vec<_> = rows
-            .iter()
-            .filter_map(|(item, rows)| seen(item.copy.id, *rows).map(|at| (*item, *rows, at)))
-            .collect();
+        let lines: Vec<_> =
+            lines.into_iter().filter_map(|line| seen(&line).map(|at| (line, at))).collect();
 
         self.marks.begin(canvas);
         if glides {
-            self.shine(canvas);
+            self.shine(app, canvas);
         } else {
-            for (item, rows, (y, _)) in &lines {
-                let hover =
-                    self.pointer.is_some_and(|p| (*y as i32..*y as i32 + rows).contains(&p.y));
-                let chosen = app.chosen == Some(item.copy.id);
+            for (line, seen) in &lines {
+                let rows = seen.y as i32..seen.y as i32 + line.rows;
+                let hover = self.pointer.is_some_and(|p| rows.contains(&p.y));
+                let chosen = app.chosen == Some(line.item.copy.id);
                 if chosen || hover {
                     let ground = theme.overlay_ground();
                     let bg = if chosen { ground.lifted(14) } else { ground };
-                    canvas.fill_rect(Rect::new(0, *y as i32, w, *rows), bg);
+                    canvas.fill_rect(Rect::new(0, rows.start, w - 1, line.rows), bg);
                 }
             }
         }
-        for (item, _, (y, place)) in &lines {
-            if let Sort::Color(color) = item.sort {
-                let middle = [(MARGIN * 2 + SIGN) as f32, (y + 0.5) * units.row];
-                self.marks.disc(middle, units.row * 0.27, color, place.there);
+        for (line, seen) in lines.iter().filter(|_| glides) {
+            if let Sort::Color(color) = line.item.sort {
+                let middle = [(MARGIN * 2 + SIGN) as f32, (seen.y + 0.5) * units.row];
+                self.marks.disc(middle, units.row * 0.27, color, seen.there);
             }
         }
         let still = Camera { x: 0.0, y: 0.0, zoom: 1.0 };
         canvas.drawing(Rect::new(0, 0, w, h), self.marks.drawn(), still, theme.panel_bg);
-
-        let ground = theme.overlay_ground();
-        for (item, rows, (y, place)) in lines {
-            let chosen = app.chosen == Some(item.copy.id);
-            let lit = |light: Light| if glides { light.on(place.at + rows as f32) } else { 0.0 };
-            let on = if glides { lit(self.beam) } else { f32::from(chosen) };
-            let bg = match glides {
-                true => theme.panel_bg,
-                false => canvas.cell(0, y as i32).map_or(theme.panel_bg, |cell| cell.bg),
-            };
-            // it goes out at the edges of the list, and a new one comes up
-            let edge = if glides {
-                between(y + rows as f32, 0.0, 0.8) * between(h as f32 - y, 0.0, 0.8)
-            } else {
-                1.0
-            };
-            let clear = place.there * edge;
-            let ink = |fg: Color| TextStyle { fg: fg.faded(ground, 1.0 - clear), bg, bold: false };
-            let awake = lit(self.breath).max(0.72);
-            let fg = theme.dim.mix(theme.text, awake).mix(theme.accent, on);
-            let found = TextStyle { bold: true, ..ink(theme.accent) };
-
-            let is_now = app.shelf.now == Some(item.copy.id);
-            let age = ago(app.age(item));
-            let middle = y + (rows - 1) as f32 / 2.0;
-            let middle = if glides { middle } else { middle.floor() };
-            let age_ink = ink(if is_now { theme.accent } else { theme.dim });
-            put(canvas, w - MARGIN - width::of_text(&age), middle, &age, age_ink);
-
-            let end = w - MARGIN - AGE;
-            if item.sort == Sort::Picture && rows > 1 {
-                let area = Rect::new(NAMES, y.round() as i32, PICTURE.w, PICTURE.h);
-                if let Some(Some(picture)) = app.small.get(&item.copy.id) {
-                    canvas.picture(area, picture.id(), Rect::new(0, 0, w, h), bg);
-                }
-                let x = area.right() + 2;
-                let up = if glides { 0.5 } else { 0.0 };
-                let both = [ink(fg), found];
-                put_found(canvas, (x, y + up), &cut(&item.line, end - x), &app.words, both);
-                put(canvas, x, y + up + 1.0, &cut(&item.more, end - x), ink(theme.dim));
-                continue;
-            }
-            let kind = match item.sort {
-                Sort::Link => Some((Sign::ArrowUpRight, "↗", shade::mark(theme))),
-                Sort::Files => Some((Sign::File, "▯", shade::mark(theme))),
-                Sort::Picture => Some((Sign::Picture, "▨", shade::level(theme))),
-                Sort::Text | Sort::Color(_) => None,
-            };
-            if let Some((of, letter, color)) = kind {
-                let at = Rect::new(MARGIN, y.round() as i32, SIGN, 1);
-                sign(canvas, at, (of, letter), ink(theme.dim.mix(color, 0.8)));
-            }
-            let more = match item.more.is_empty() {
-                true => 0,
-                false => width::of_text(&item.more) + 2,
-            };
-            // what there is beside it goes first where there is no room for both
-            let more = if end - NAMES - more < 12 { 0 } else { more };
-            let line = cut(&item.line, end - NAMES - more);
-            let x = put_found(canvas, (NAMES, y), &line, &app.words, [ink(fg), found]);
-            if more > 0 {
-                put(canvas, x + 2, y, &item.more, ink(theme.dim.mix(ground, 0.25)));
-            }
+        for (line, seen) in lines {
+            self.paint_line(app, canvas, line, seen);
         }
     }
 }
 
-/// How long something that begins to move has moved when it is first seen.
-const FRAME: Duration = Duration::from_millis(8);
+/// Where a row is seen now, and how much of it is there.
+#[derive(Clone, Copy)]
+struct Seen {
+    y: f32,
+    there: f32,
+}
+
+impl ListView {
+    fn paint_line(
+        &self,
+        app: &Copies,
+        canvas: &mut Canvas<'_>,
+        line: Line<'_>,
+        Seen { y, there }: Seen,
+    ) {
+        let (theme, w, h) = (canvas.theme(), canvas.width(), canvas.height());
+        let (item, rows, glides) = (line.item, line.rows as f32, canvas.has_shapes());
+        let ground = theme.overlay_ground();
+        let chosen = app.chosen == Some(item.copy.id);
+        let lit = |light: Light| if glides { light.on(y + self.scroll + rows) } else { 0.0 };
+        let on = if glides { lit(self.beam) } else { f32::from(chosen) };
+        let bg = match glides {
+            true => theme.panel_bg,
+            false => canvas.cell(0, y as i32).map_or(theme.panel_bg, |cell| cell.bg),
+        };
+        // it goes out at the edges of the list, and a new one comes up
+        let clear = |y: f32| {
+            let edge = between(y + 1.0, 0.0, 0.8) * between(h as f32 - y, 0.0, 0.8);
+            there * if glides { edge } else { 1.0 }
+        };
+        let ink =
+            |fg: Color, y: f32| TextStyle { fg: fg.faded(ground, 1.0 - clear(y)), bg, bold: false };
+        let faint = theme.dim.mix(ground, 0.3);
+        if let Some(heading) = line.heading {
+            put(
+                canvas,
+                NAMES,
+                y - 1.0,
+                heading,
+                TextStyle { bg: theme.panel_bg, ..ink(faint, y - 1.0) },
+            );
+        }
+
+        let awake = lit(self.breath).max(0.85);
+        let fg = theme.dim.mix(theme.text, awake).mix(theme.accent, on);
+        let low = theme.dim.mix(ground, 0.12).mix(theme.accent, on * 0.45);
+        let found = |y: f32| TextStyle { bold: true, ..ink(theme.accent, y) };
+        let end = if app.beside { w - LANE } else { w - MARGIN };
+        let age = ago(app.age(item));
+        let is_now = app.shelf.now == Some(item.copy.id);
+        let age_ink = ink(
+            if is_now { theme.accent } else { faint.mix(theme.dim, lit(self.breath).max(on)) },
+            y,
+        );
+
+        put(canvas, end - width::of_text(&age), y, &age, age_ink);
+        let family = item.sort.family();
+        let color = match item.sort {
+            Sort::Color(color) => color,
+            // that of a plain text only says where the next one begins
+            Sort::Text => faint,
+            _ => theme.dim.mix(look::colour(family, theme), 0.85),
+        };
+        // a colour is drawn as round as it gets
+        if family != Family::Color || !glides {
+            let at = Rect::new(MARGIN, y.round() as i32, SIGN, 1);
+            sign(canvas, at, look::mark(family), ink(color, y));
+        }
+        let mut x = NAMES;
+        let mut more_at = [end - width::of_text(&item.more), 1];
+        if item.sort == Sort::Picture && line.rows == PICTURE.h {
+            let area = Rect::new(x, y.round() as i32, PICTURE.w, PICTURE.h);
+            if let Some(Some(picture)) = app.small.get(&item.copy.id) {
+                canvas.picture(area, picture.id(), Rect::new(0, 0, w, h), bg);
+            }
+            x = area.right() + 2;
+            more_at = [x, 2];
+        }
+        let both = [ink(fg, y), found(y)];
+        put_found(canvas, (x, y), &cut(&item.line, end - AGE - x), app.shelf.words(), both);
+        if line.rows > 1 {
+            let [more_x, down] = more_at;
+            let at = y + down as f32;
+            put(canvas, more_x, at, &item.more, ink(faint, at));
+            let y = y + 1.0;
+            let wide = if down > 1 || item.more.is_empty() { end - x } else { more_x - 2 - x };
+            let both = [ink(low, y), found(y)];
+            put_found(canvas, (x, y), &cut(&item.under, wide), app.shelf.words(), both);
+        }
+    }
+}

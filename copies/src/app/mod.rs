@@ -3,6 +3,7 @@
 mod find;
 mod foot;
 mod list;
+mod look;
 #[cfg(test)]
 mod tests;
 mod whole;
@@ -15,7 +16,7 @@ use std::time::{Duration, SystemTime};
 
 use desk::copies::{self, Ask, Kind, Told};
 use desk::{News, Title, Wearer};
-use qxtui::core::canvas::{Canvas, Part, PartState, Sign};
+use qxtui::core::canvas::{Canvas, Part, PartState};
 use qxtui::core::theme::Theme;
 use qxtui::core::{App, Cx, Flags, Id, Picture, Styled, Ui, View, Widget, WidgetId};
 use qxtui::layout::{Direction, Style};
@@ -25,9 +26,10 @@ use qxtui::terminal::{Key, KeyEvent, PosixTerminal};
 use qxtui::widgets::Container;
 use qxtui::{Color, Rect, Size};
 
-use crate::item::Item;
+use crate::item::{Family, Item};
 use crate::picture::{self, Pixels};
 use crate::shelf::{self, Shelf};
+use crate::words::since_when;
 
 use find::FindView;
 use foot::Act;
@@ -39,7 +41,11 @@ const BESIDE: i32 = 72;
 /// Rows a window needs to have both below each other.
 const BELOW: i32 = 14;
 /// The rows of a picture in the list, and the columns.
-pub const PICTURE: Size = Size { w: 9, h: 3 };
+pub const PICTURE: Size = Size { w: 10, h: 3 };
+/// The rows a heading has in the list, and the one it is on is the last of them.
+const HEADING: i32 = 2;
+/// How round the corners of a picture are, by the height of a cell.
+const ROUND: f32 = 0.3;
 /// Of a longer text only so much is fetched for it to be found, and so much is shown.
 const SEARCHED: usize = 1 << 20;
 const SHOWN: usize = 256 << 10;
@@ -92,10 +98,32 @@ pub enum Question {
     ForgetAll,
 }
 
+/// One of the copies that are found, and where it lies in the list.
+#[derive(Clone, Copy)]
+pub struct Line<'a> {
+    pub item: &'a Item,
+    /// Its first row of cells.
+    pub at: i32,
+    pub rows: i32,
+    /// What stands above it.
+    pub heading: Option<&'static str>,
+}
+
+impl Line<'_> {
+    /// Its first row, or that of what stands above it.
+    pub fn top(&self) -> i32 {
+        self.at - if self.heading.is_some() { HEADING } else { 0 }
+    }
+
+    pub fn foot(&self) -> i32 {
+        self.at + self.rows
+    }
+}
+
 pub struct Copies {
     pub shelf: Shelf,
-    /// The words that are looked for.
-    pub words: Vec<String>,
+    /// Only these are shown.
+    pub only: Option<Family>,
     pub chosen: Option<u64>,
     /// All of each text that was asked for.
     pub texts: HashMap<u64, Arc<str>>,
@@ -110,6 +138,8 @@ pub struct Copies {
     making: Option<(u64, Size)>,
     /// The room for the chosen picture, in cells.
     pub room: Size,
+    /// The chosen one is beside the list, and not below it.
+    pub beside: bool,
     courier: Courier,
     pub alone: Option<Alone>,
     pub question: Option<Question>,
@@ -138,14 +168,39 @@ fn nobody(_: Ask) -> io::Result<()> {
 }
 
 impl Copies {
-    /// Those that are found, in order, and the rows each takes.
-    pub fn rows(&self) -> Vec<(&Item, i32)> {
-        let rows = |item: &Item| match item.copy.kind {
-            // one that can't be shown is a line like any other
-            Kind::Picture if !matches!(self.small.get(&item.copy.id), Some(None)) => PICTURE.h,
-            _ => 1,
-        };
-        self.shelf.found(&self.words).map(|item| (item, rows(item))).collect()
+    /// Those that are found, in order.
+    fn found(&self) -> impl Iterator<Item = &Item> {
+        let is_shown = |item: &&Item| self.only.is_none_or(|only| item.sort.family() == only);
+        self.shelf.found().filter(is_shown)
+    }
+
+    /// The same, each where it lies.
+    pub fn lines(&self) -> Vec<Line<'_>> {
+        let mut lines: Vec<Line<'_>> = Vec::new();
+        let (mut foot, mut last) = (0, None);
+        for item in self.found() {
+            let rows = match item.copy.kind {
+                // one that can't be shown is a line like any other
+                Kind::Picture if !matches!(self.small.get(&item.copy.id), Some(None)) => PICTURE.h,
+                _ if item.under.is_empty() && item.more.is_empty() => 1,
+                _ => 2,
+            };
+            let when = since_when(self.age(item));
+            // of a few that are looked for each says how old it is
+            let parts = when != last && !lines.is_empty() && self.shelf.words().is_empty();
+            let heading = when.filter(|_| parts);
+            let at = foot + if heading.is_some() { HEADING } else { 0 };
+            (foot, last) = (at + rows, when);
+            lines.push(Line { item, at, rows, heading });
+        }
+        lines
+    }
+
+    /// The kinds there are, and how many of each are found.
+    pub fn families(&self) -> Vec<(Family, usize)> {
+        let of = |of| self.shelf.items().iter().filter(move |item| item.sort.family() == of);
+        let found = |family| (family, of(family).filter(|item| item.is_found).count());
+        Family::ALL.into_iter().filter(|family| of(*family).next().is_some()).map(found).collect()
     }
 
     pub fn chosen(&self) -> Option<&Item> {
@@ -200,7 +255,10 @@ impl Copies {
 
     /// Keeps one that is there chosen: where the one that was is gone, the one in its place.
     fn settle(&mut self, before: Option<usize>) {
-        let found: Vec<u64> = self.shelf.found(&self.words).map(|item| item.copy.id).collect();
+        if !self.shelf.items().iter().any(|item| Some(item.sort.family()) == self.only) {
+            self.only = None;
+        }
+        let found: Vec<u64> = self.found().map(|item| item.copy.id).collect();
         if !self.chosen.is_some_and(|chosen| found.contains(&chosen)) {
             let at = before.unwrap_or(0).min(found.len().saturating_sub(1));
             self.chosen = found.get(at).copied();
@@ -209,7 +267,7 @@ impl Copies {
     }
 
     fn place_of(&self, id: Option<u64>) -> Option<usize> {
-        self.shelf.found(&self.words).position(|item| Some(item.copy.id) == id)
+        self.found().position(|item| Some(item.copy.id) == id)
     }
 
     fn told(&mut self, ui: &mut Ui<Self>, told: Told) {
@@ -224,7 +282,7 @@ impl Copies {
                 } else if self.shelf.is_all {
                     self.settle(before);
                 }
-                if !self.words.is_empty() {
+                if !self.shelf.words().is_empty() {
                     self.know(copy.id);
                 }
             }
@@ -248,10 +306,10 @@ impl Copies {
     /// All of one is here.
     fn came(&mut self, ui: &mut Ui<Self>, id: u64, bytes: Vec<u8>) {
         self.asked.remove(&id);
-        let Some(item) = self.shelf.get_mut(id) else { return };
+        let Some(item) = self.shelf.get(id) else { return };
         if item.copy.kind != Kind::Picture {
             let text: Arc<str> = String::from_utf8_lossy(&bytes).into();
-            item.is_known(&text);
+            self.shelf.is_known(id, &text);
             self.texts.insert(id, text);
             return self.settle(self.place_of(self.chosen));
         }
@@ -269,7 +327,7 @@ impl Copies {
             let large = pixels.as_ref().filter(|_| wants_large).map(|pixels| {
                 let size = picture::fitting(Size::new(size[0], size[1]), times(room, cell));
                 let cells = picture::cells(size, cell);
-                (cells, pixels.within(size, times(cells, cell)))
+                (cells, pixels.within(size, times(cells, cell), cell.h as f32 * ROUND))
             });
             if let Some((cells, still)) = large {
                 sender.post(Msg::Large(id, room, cells, still));
@@ -279,7 +337,7 @@ impl Copies {
                 _ if !wants_small => Msg::Later,
                 Some(pixels) => {
                     let (room, pad) = (times(PICTURE, cell), (cell.h / 6).max(1));
-                    Msg::Small(id, Some(pixels.filling(room, pad, cell.h as f32 * 0.22)))
+                    Msg::Small(id, Some(pixels.filling(room, pad, cell.h as f32 * ROUND)))
                 }
                 None => Msg::Small(id, None),
             }
@@ -289,20 +347,45 @@ impl Copies {
     /// Other words are looked for.
     fn find(&mut self, ui: &mut Ui<Self>, typed: &str) {
         let words = shelf::words(typed);
-        if words == self.words {
+        if words == self.shelf.words() {
             return;
         }
-        let first = self.words.is_empty();
-        self.words = words;
+        let first = self.shelf.words().is_empty();
+        self.shelf.seek(words);
         if first {
             let all: Vec<u64> = self.shelf.items().iter().map(|item| item.copy.id).collect();
             all.into_iter().for_each(|id| self.know(id));
         }
+        self.is_another(ui);
+    }
+
+    /// What is shown is another list now, and its first one is chosen.
+    fn is_another(&mut self, ui: &mut Ui<Self>) {
         self.chosen = None;
         self.settle(None);
         if let Some(list) = ui.get_mut(self.parts.list) {
             list.is_another();
         }
+    }
+
+    /// Shows one kind only, or all of them again.
+    pub fn narrow(&mut self, ui: &mut Ui<Self>, only: Option<Family>) {
+        if self.only != only {
+            self.only = only;
+            self.is_another(ui);
+        }
+    }
+
+    /// Goes to the next kind of which some are found, and after the last one to all of them.
+    fn turn(&mut self, ui: &mut Ui<Self>, by: isize) {
+        let mut families = self.families();
+        if families.len() < 2 {
+            return;
+        }
+        families.retain(|(of, found)| *found > 0 || Some(*of) == self.only);
+        let at = families.iter().position(|(of, _)| Some(*of) == self.only).map_or(0, |at| at + 1);
+        let at = (at as isize + by).rem_euclid(families.len() as isize + 1) as usize;
+        self.narrow(ui, at.checked_sub(1).map(|at| families[at].0));
     }
 
     /// Has all of a longer text, so that it is found by any word in it.
@@ -316,7 +399,7 @@ impl Copies {
 
     /// Chooses one so many away from the one that is.
     fn go(&mut self, ui: &mut Ui<Self>, by: isize) {
-        let found: Vec<u64> = self.shelf.found(&self.words).map(|item| item.copy.id).collect();
+        let found: Vec<u64> = self.found().map(|item| item.copy.id).collect();
         let Some(last) = found.len().checked_sub(1) else { return };
         let at = self.place_of(self.chosen).unwrap_or(0);
         self.choose(ui, found[at.saturating_add_signed(by).min(last)]);
@@ -387,6 +470,9 @@ impl Copies {
             Key::Delete if ui.get(self.parts.find).is_none_or(FindView::is_at_end) => {
                 self.act(ui, Act::Forget);
             }
+            Key::Tab if !key.shift => self.turn(ui, 1),
+            Key::Tab | Key::BackTab => self.turn(ui, -1),
+            Key::Escape if typed && self.only.is_some() => self.narrow(ui, None),
             Key::Escape if typed => self.close(ui),
             Key::Escape => {
                 if let Some(find) = ui.get_mut(self.parts.find) {
@@ -428,9 +514,11 @@ impl Copies {
 }
 
 /// `sign` in the middle of `area`, or `letter` there where a terminal can't draw it.
-fn sign(canvas: &mut Canvas<'_>, area: Rect, (sign, letter): (Sign, &str), style: TextStyle) {
-    let mark = Part::Mark { sign, ink: style.fg, ground: style.bg };
-    canvas.part(mark, area, PartState::default());
+fn sign(canvas: &mut Canvas<'_>, area: Rect, (sign, letter): look::Mark, style: TextStyle) {
+    if let Some(sign) = sign {
+        let mark = Part::Mark { sign, ink: style.fg, ground: style.bg };
+        canvas.part(mark, area, PartState::default());
+    }
     canvas.text(area.x + area.w / 2, area.y, letter, style);
 }
 
@@ -531,12 +619,13 @@ impl Widget<Copies> for Page {
                 *own = style;
             }
         };
+        cx.app.beside = beside;
         cx.app.fold(&mut cx.ui);
         set(&mut cx.ui, body.into(), &|style| {
             style.direction = if beside { Direction::Row } else { Direction::Column };
         });
         set(&mut cx.ui, list.into(), &|style| {
-            style.width = beside.then_some((w * 9 / 20).clamp(34, 64));
+            style.width = beside.then_some((w * 9 / 20).clamp(36, 66));
             style.grow = if beside { 0.0 } else { 1.0 };
         });
     }
@@ -557,7 +646,7 @@ pub fn build(ui: &mut Ui<Copies>, wall: fn() -> u64) -> Copies {
     ui.every(LATER, || Msg::Later);
     Copies {
         shelf: Shelf::default(),
-        words: Vec::new(),
+        only: None,
         chosen: None,
         texts: HashMap::new(),
         small: HashMap::new(),
@@ -566,6 +655,7 @@ pub fn build(ui: &mut Ui<Copies>, wall: fn() -> u64) -> Copies {
         making_small: HashSet::new(),
         making: None,
         room: Size::default(),
+        beside: true,
         courier: Box::new(nobody),
         alone: None,
         question: None,

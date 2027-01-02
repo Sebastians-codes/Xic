@@ -137,7 +137,8 @@ fn the_newest_is_chosen_and_shown_whole() {
         if w >= 60 {
             assert!(rig.has("older") && rig.has("2 copies"), "{w}x{h}:\n{}", rig.text());
             let whole = h >= BELOW || w >= BESIDE;
-            assert_eq!(rig.has("with a second line"), whole, "{w}x{h}:\n{}", rig.text());
+            assert!(rig.has("2 lines"), "{w}x{h}:\n{}", rig.text());
+            assert_eq!(rig.has("letters, 2 lines"), whole, "{w}x{h}:\n{}", rig.text());
         }
     }
     let rig = Rig::with(90, 24, &["older", "newest"]);
@@ -205,6 +206,9 @@ fn a_copy_made_meanwhile_comes_to_the_top() {
     rig.hear(Told::Copy(copy(4, Kind::Text, "four")));
     assert_eq!(rig.app.chosen, Some(2), "whoever chose one keeps it");
     rig.hear(Told::Now(Some(2)));
+    assert!(rig.has("on the clipboard") && !rig.has("copied 2"), "{}", rig.text());
+    rig.ui.resize(120, 24);
+    rig.settle();
     assert!(rig.has("on the clipboard, copied 2 hours ago"), "{}", rig.text());
 }
 
@@ -238,7 +242,7 @@ fn delete_in_what_is_typed_is_for_that() {
     rig.typed("ab");
     rig.key(Key::Left);
     rig.key(Key::Delete);
-    assert!(rig.app.words == ["a"] && rig.asks().is_empty());
+    assert!(rig.app.shelf.words() == ["a"] && rig.asks().is_empty());
     rig.key(Key::Delete);
     assert_eq!(rig.asks(), [Ask::Forget(1)]);
 }
@@ -262,7 +266,7 @@ fn a_picture_is_shown_once_it_was_made_small() {
     let picture = copies::Copy { size: [1, 1], bytes: DOT.len(), ..copy(2, Kind::Picture, "") };
     rig.hear(Told::Copy(picture.clone()));
     assert_eq!(rig.asks(), [Ask::Whole(2)], "once, for the list and for what is beside it");
-    let (_, y) = rig.place("text");
+    let (_, y) = rig.place("≡ text");
     assert_eq!(y, 2 + PICTURE.h, "it has its room from the start");
     rig.hear(Told::Whole(2, DOT.to_vec()));
     rig.ui.run_held_jobs();
@@ -280,7 +284,7 @@ fn a_picture_is_shown_once_it_was_made_small() {
     rig.ui.run_held_jobs();
     rig.settle();
     assert!(rig.has("It can't be shown here"), "{}", rig.text());
-    assert!(rig.asks().len() == 1 && rig.place("text").1 == 2 + 1 + PICTURE.h);
+    assert!(rig.asks().len() == 1 && rig.place("≡ text").1 == 2 + 2 + PICTURE.h);
     rig.key(Key::Enter);
     assert_eq!(rig.asks(), [Ask::Take(3)]);
 }
@@ -329,7 +333,62 @@ fn files_links_and_colours_are_shown_as_what_they_are() {
     let list = "file:///home/me/A%20day.png\r\nfile:///srv/b\r\n";
     rig.hear(Told::Copy(copy(3, Kind::Files, list)));
     rig.key(Key::Home);
-    assert!(rig.has("/home/me/A day.png") && rig.has("A day.png, b"), "{}", rig.text());
+    assert!(rig.has("A day.png, b") && rig.has("2 files"), "{}", rig.text());
+    let [folder, name] = ["/home/me  ", "▨ A day.png"].map(|text| rig.place(text));
+    assert_eq!((name.0 - folder.0, name.1 - folder.1), (1, 1), "{}", rig.text());
+}
+
+#[test]
+fn one_kind_can_be_shown_alone() {
+    let texts = ["one", "https://xic.example/a", "two", "#ffaa00"];
+    let mut rig = Rig::with(120, 24, &texts);
+    assert!(rig.has("4 copies") && rig.has("2 texts") && rig.has("1 colour"), "{}", rig.text());
+    rig.key(Key::Tab);
+    assert_eq!((rig.app.only, rig.app.chosen), (Some(Family::Text), Some(3)));
+    assert!(rig.has("≡ one") && !rig.has("xic.example"), "{}", rig.text());
+    rig.key(Key::BackTab);
+    rig.key(Key::BackTab);
+    assert_eq!(rig.app.only, Some(Family::Color), "before the first are all, and then the last");
+
+    // one that is clicked again lets the others come back
+    let (x, y) = rig.place("1 link");
+    rig.click(x, y);
+    assert_eq!((rig.app.only, rig.app.chosen), (Some(Family::Link), Some(2)));
+    rig.click(x, y);
+    assert_eq!((rig.app.only, rig.app.chosen), (None, Some(4)));
+
+    // those of which none is found are passed over
+    rig.typed("o");
+    assert!(rig.has("2 of 4") && rig.has("0 colours"), "{}", rig.text());
+    rig.key(Key::Tab);
+    rig.key(Key::Tab);
+    assert_eq!(rig.app.only, None);
+    rig.key(Key::Tab);
+    for (only, is_closed) in [(Some(Family::Text), false), (None, false), (None, true)] {
+        rig.key(Key::Escape);
+        assert_eq!((rig.app.only, rig.app.is_closed), (only, is_closed));
+    }
+
+    // the last of its kind takes that with it
+    let mut rig = Rig::with(120, 24, &["one", "https://xic.example/a"]);
+    rig.app.only = Some(Family::Link);
+    rig.hear(Told::Gone(2));
+    assert!(rig.app.only.is_none() && rig.app.chosen == Some(1) && !rig.has("1 text"));
+}
+
+#[test]
+fn what_is_older_stands_below_a_line_that_says_so() {
+    let mut rig = Rig::with(90, 24, &["old", "older"]);
+    assert!(!rig.has("over an hour ago"), "there is none that is newer");
+    rig.hear(Told::Copy(copies::Copy { when: NOW - 60, ..copy(3, Kind::Text, "new") }));
+    let [new, line, old] = ["≡ new", "over an hour ago", "≡ older"].map(|text| rig.place(text).1);
+    assert_eq!([new, line, old], [2, 4, 5], "{}", rig.text());
+    rig.key(Key::Down);
+    assert_eq!(rig.app.chosen, Some(2), "nobody can choose it");
+    rig.click(6, line);
+    assert_eq!(rig.app.chosen, Some(2));
+    rig.typed("old");
+    assert!(!rig.has("over an hour ago") && rig.place("≡ old").1 == 2, "{}", rig.text());
 }
 
 #[test]

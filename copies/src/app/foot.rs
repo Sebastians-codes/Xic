@@ -63,9 +63,11 @@ impl Foot {
                 break;
             }
             let lit = on == Some(act);
-            canvas.text(x, y, key, ink(theme.accent));
-            let fg = if lit { theme.text } else { theme.dim };
-            canvas.text(x + wide - width::of_text(does), y, does, ink(fg));
+            // what can be done is there to be read, and not to be looked at
+            let [key_ink, does_ink] =
+                if lit { [theme.accent, theme.text] } else { [theme.text, theme.dim] };
+            canvas.text(x, y, key, ink(key_ink));
+            canvas.text(x + wide - width::of_text(does), y, does, ink(does_ink));
             self.laid.push(([x, x + wide], act));
             x += wide + 3;
         }

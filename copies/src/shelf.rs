@@ -7,6 +7,8 @@ use crate::item::Item;
 #[derive(Default)]
 pub struct Shelf {
     items: Vec<Item>,
+    /// The words that are looked for, in lower case.
+    words: Vec<String>,
     /// The one on the clipboard.
     pub now: Option<u64>,
     /// All that were there before are known.
@@ -35,9 +37,32 @@ impl Shelf {
                 item.is_again(copy);
                 item
             }
-            None => Item::of(copy),
+            None => {
+                let mut item = Item::of(copy);
+                item.seek(&self.words);
+                item
+            }
         };
         self.items.insert(0, item);
+    }
+
+    /// Looks for these from now on. Texts are long, so each is gone through once and not for every
+    /// frame.
+    pub fn seek(&mut self, words: Vec<String>) {
+        self.words = words;
+        self.items.iter_mut().for_each(|item| item.seek(&self.words));
+    }
+
+    pub fn words(&self) -> &[String] {
+        &self.words
+    }
+
+    /// All of a text is known now.
+    pub fn is_known(&mut self, id: u64, whole: &str) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.copy.id == id) {
+            item.is_known(whole);
+            item.seek(&self.words);
+        }
     }
 
     pub fn items(&self) -> &[Item] {
@@ -48,13 +73,9 @@ impl Shelf {
         self.items.iter().find(|item| item.copy.id == id)
     }
 
-    pub fn get_mut(&mut self, id: u64) -> Option<&mut Item> {
-        self.items.iter_mut().find(|item| item.copy.id == id)
-    }
-
     /// Those that have all the words in them, by where they are.
-    pub fn found<'a>(&'a self, words: &'a [String]) -> impl Iterator<Item = &'a Item> {
-        self.items.iter().filter(|item| item.has(words))
+    pub fn found(&self) -> impl Iterator<Item = &Item> {
+        self.items.iter().filter(|item| item.is_found)
     }
 }
 
@@ -105,14 +126,21 @@ mod tests {
         shelf.told(&Told::Now(Some(3)));
         shelf.told(&Told::All);
         assert_eq!((ids(&shelf), shelf.now, shelf.is_all), (vec![3, 2, 1], Some(3), true));
-        shelf.get_mut(1).unwrap().is_known("text 1 and snow");
+        shelf.is_known(1, "text 1 and snow");
         shelf.told(&Told::Copy(Copy { when: 9, ..copy(1, Kind::Text, "text 1") }));
         assert_eq!(ids(&shelf), [1, 3, 2]);
         assert_eq!(shelf.get(1).unwrap().copy.when, 9);
         shelf.told(&Told::Gone(3));
         assert_eq!(ids(&shelf), [1, 2]);
-        let found: Vec<u64> = shelf.found(&words(" SNOW ")).map(|item| item.copy.id).collect();
-        assert_eq!(found, [1], "what is known of its whole stays");
+        let found = |shelf: &Shelf| shelf.found().map(|item| item.copy.id).collect::<Vec<u64>>();
+        shelf.seek(words(" SNOW "));
+        assert_eq!(found(&shelf), [1], "what is known of its whole stays");
+        // one that comes, or is known only now, is looked through as well
+        shelf.told(&Told::Copy(copy(4, Kind::Text, "Snow")));
+        shelf.is_known(2, "text 2 and snow");
+        assert_eq!(found(&shelf), [4, 1, 2]);
+        shelf.seek(Vec::new());
+        assert_eq!(found(&shelf), [4, 1, 2]);
     }
 
     #[test]

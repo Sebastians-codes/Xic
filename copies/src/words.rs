@@ -38,6 +38,15 @@ pub fn ago(seconds: u64) -> String {
     }
 }
 
+/// What stands above those that are so old, where newer ones are before them.
+pub fn since_when(seconds: u64) -> Option<&'static str> {
+    match seconds {
+        0..3570 => None,
+        3570..86_400 => Some("over an hour ago"),
+        _ => Some("over a day ago"),
+    }
+}
+
 /// How long something is kept: hours, and minutes below one.
 pub fn lasting(seconds: u32) -> String {
     let (number, one, many) = match seconds {
@@ -78,6 +87,11 @@ mod tests {
         assert_eq!(
             times.map(ago),
             ["now", "now", "1 min", "1 min", "2 min", "59 min", "1 h", "24 h", "1 d", "2 d"]
+        );
+        // what is said to be an hour old stands below that
+        assert_eq!(
+            [3569, 3570, 86_400].map(since_when),
+            [None, Some("over an hour ago"), { Some("over a day ago") }]
         );
         assert_eq!(since(50), "a minute ago");
         assert_eq!(since(7200), "2 hours ago");

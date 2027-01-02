@@ -13,9 +13,9 @@ usage: copies [--accent COLOUR]
                     and changes with it; where there is none, its theme's own
   --version         say which version it is
 
-Type to find one, Enter copies it again and closes; Ctrl+E opens a picture in
-shots. xic keeps the copies, in
-memory and until you log out. What a password manager copies it leaves out.";
+Type to find one, Tab shows one kind alone, Enter copies it again and closes;
+Ctrl+E opens a picture in shots. xic keeps the copies, in memory and until you
+log out. What a password manager copies it leaves out.";
 
 fn main() -> std::io::Result<()> {
     let words: Vec<String> = std::env::args().skip(1).collect();
