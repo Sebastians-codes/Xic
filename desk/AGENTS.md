@@ -27,7 +27,9 @@ that is no way to tell them apart.
     copies  what was copied, asked of `xic copies`: what can be asked and what is told. Only `copies`
             and `shots` are answered
     sketch  drawing by pixels where a cell can have them, by dots where not: curves as one line, light
-            under them, the line with light that marks what is chosen (`Shelf`). Pure
+            under them, the line with light that marks what is chosen (`Shelf`) and leads from there to
+            what is shown of it, large figures. Pure
+    beat    frames that follow each other for as long as something of a widget moves
     glide   how far something goes on its way in a frame, the same for all, so that nothing jumps. Pure
 
 ## Rules

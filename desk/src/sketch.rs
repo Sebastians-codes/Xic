@@ -1,6 +1,8 @@
 //! What the drawings of our programs are put together from: points and marks added together, the
 //! light a chosen row stands in, and words that stand free.
 
+use std::f32::consts::FRAC_PI_2;
+
 use qxtui::Color;
 use qxtui::core::canvas::Canvas;
 use qxtui::render::drawing::{Mark, MarkKind, Marks, Measure, Points, Units};
@@ -39,6 +41,15 @@ pub struct Shelf {
     /// How far up the light goes.
     pub high: f32,
 }
+
+/// The line that leads from what is chosen to what is shown of it: how wide it is, how much of it is
+/// seen once it has left its row, and how far above the foot of a row it lies, in rows. Two widgets
+/// that each draw a part of it have all three the same, so that no joint shows.
+pub const LEAD: f32 = 0.3;
+pub const LED: f32 = 0.5;
+pub const LIES: f32 = 0.06;
+/// How round its bends are, in units.
+const BEND: f32 = 3.2;
 
 /// How high it is in a column, its colour and its alpha.
 pub type Glow = (f32, Color, f32);
@@ -208,33 +219,89 @@ impl Sketch {
 
     /// A fine line that runs out to the right, and light standing on it, as it lies under a curve:
     /// what is chosen or typed stands there, and nothing around it is covered.
-    pub fn shelf(
-        &mut self,
-        Shelf { across: [from, to], foot, high }: Shelf,
-        color: Color,
-        light: f32,
-    ) {
-        // how far along, and how much of it is left there
-        let parts = [0.0, 0.02, 0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9, 1.0];
-        let left = |part: f32| (part / 0.05).min(1.0) * (1.0 - part * part).powi(2);
-        let mut lay = |y: f32, wide: f32, alpha: f32| {
-            for pair in parts.windows(2) {
-                let [a, b] = [pair[0], pair[1]].map(|part| [from + (to - from) * part, y]);
-                if pair[0] == 0.0 {
-                    self.stroke(a, a, wide, color, 0.0);
-                }
-                self.stroke(a, b, wide, color, alpha * left(pair[1]));
-            }
-        };
+    pub fn shelf(&mut self, shelf: Shelf, color: Color, light: f32) {
+        self.light(shelf, color, light);
+        self.along(shelf.across, shelf.foot, 0.3, color, light * 0.9);
+    }
+
+    /// The light of a shelf without its line, for one whose line goes somewhere.
+    pub fn light(&mut self, Shelf { across, foot, high }: Shelf, color: Color, light: f32) {
         const LAYERS: u32 = 14;
         let wide = high / LAYERS as f32;
         // a width goes by sixteenths of a unit: wider ones would shine on each other
         let width = (wide * 16.0 + 0.01).floor().max(1.0) / 16.0;
         for layer in 0..LAYERS {
             let up = (layer as f32 + 0.5) / LAYERS as f32;
-            lay(foot - high * up, width, light * 0.34 * (1.0 - up).powf(1.6) * wide / width);
+            let alpha = light * 0.34 * (1.0 - up).powf(1.6) * wide / width;
+            self.along(across, foot - high * up, width, color, alpha);
         }
-        lay(foot, 0.3, light * 0.9);
+    }
+
+    /// The line of a [`Sketch::light`] that goes on: along its foot, up in the middle of a lane that is
+    /// so many `columns` wide, and to `to`, where [`Sketch::led`] of what is beside it takes it up.
+    pub fn lead(
+        &mut self,
+        Shelf { across: [from, end], foot, .. }: Shelf,
+        (to, columns): (At, i32),
+        ink: Color,
+        much: f32,
+    ) {
+        let up = foot - to[1];
+        if up < 0.0 {
+            return;
+        }
+        let bend = BEND.min(up / 2.0);
+        let lane = to[0] - columns as f32;
+        let mut last = [from, foot];
+        self.stroke(last, last, LEAD, ink, 0.0);
+        let mut go = |to: At, alpha: f32| {
+            self.stroke(last, to, LEAD, ink, alpha * much);
+            last = to;
+        };
+        // it is brightest below the words, and goes on fainter
+        let along = [(0.03, 0.9), (0.3, 0.9), (0.6, 0.72), (0.85, LED)];
+        for (part, alpha) in along {
+            go([from + (end - from) * part, foot], alpha);
+        }
+        go([lane - bend, foot], LED);
+        if bend > 0.05 {
+            let turn = |step: i32| (step as f32 / 8.0 * FRAC_PI_2).sin_cos();
+            for (sin, cos) in (1..=8).map(turn) {
+                go([lane - bend + bend * sin, foot - bend + bend * cos], LED);
+            }
+            go([lane, to[1] + bend], LED);
+            for (sin, cos) in (1..=8).map(turn) {
+                go([lane + bend - bend * cos, to[1] + bend - bend * sin], LED);
+            }
+        }
+        go(to, LED);
+    }
+
+    /// The rest of that line, below a title: from `from` on, with so much `there` of it, and running
+    /// out at `end`.
+    pub fn led(&mut self, from: At, end: f32, ink: Color, there: f32) {
+        let mut last = from;
+        self.stroke(last, last, LEAD, ink, LED * there);
+        for step in 1..=12 {
+            let part = step as f32 / 12.0;
+            let to = [from[0].max(end * part), from[1]];
+            self.stroke(last, to, LEAD, ink, LED * (1.0 - part * part).powi(2));
+            last = to;
+        }
+    }
+
+    /// A level line that soon is all there and runs out to the right.
+    fn along(&mut self, [from, to]: [f32; 2], y: f32, wide: f32, color: Color, alpha: f32) {
+        // how far along, and how much of it is left there
+        let parts = [0.0, 0.02, 0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9, 1.0];
+        let left = |part: f32| (part / 0.05).min(1.0) * (1.0 - part * part).powi(2);
+        for pair in parts.windows(2) {
+            let [a, b] = [pair[0], pair[1]].map(|part| [from + (to - from) * part, y]);
+            if pair[0] == 0.0 {
+                self.stroke(a, a, wide, color, 0.0);
+            }
+            self.stroke(a, b, wide, color, alpha * left(pair[1]));
+        }
     }
 
     /// A line through all of the points.
@@ -244,15 +311,16 @@ impl Sketch {
         }
     }
 
-    /// A number or a time, of digits and `:.+%`, in thin round figures `high` units high, its first corner at `at`.
+    /// What [`has_figures`] has, and an `x` as the sign between two sides, in thin round figures `high` units high, its first corner at `at`.
     /// Answers how wide it is.
     pub fn figures(&mut self, text: &str, at: At, high: f32, wide: f32, color: Color) -> f32 {
         let mut x = at[0];
         for digit in text.bytes() {
-            let (points, wide_of): (&[f32], f32) = match digit {
-                b':' => (&[0.30, 0.74], 0.12),
-                b'.' => (&[0.97], 0.08),
-                _ => (&[], FIGURE),
+            let wide_of = wide_of(digit);
+            let points: &[f32] = match digit {
+                b':' => &[0.30, 0.74],
+                b'.' => &[0.97],
+                _ => &[],
             };
             for y in points {
                 let at = [x + high * wide_of / 2.0, at[1] + y * high];
@@ -271,14 +339,46 @@ impl Sketch {
                     }
                 }
             }
-            x += high * (wide_of + 0.20);
+            x += high * (wide_of + APART);
         }
-        x - at[0] - high * 0.20
+        x - at[0] - high * APART
     }
 }
 
-/// How wide a figure is that is 1 high.
+/// How wide a figure is that is 1 high, and how far it is from the next.
 const FIGURE: f32 = 0.56;
+const APART: f32 = 0.20;
+
+/// Whether all of a text can be drawn in figures: digits, what stands between them in a number, a
+/// time or a date, and the letters of a colour.
+pub fn has_figures(text: &str) -> bool {
+    text.bytes().all(|c| {
+        matches!(c, b'0'..=b'9' | b'a'..=b'f' | b' ' | b'#' | b'%' | b'('..=b'/' | b':')
+            && c != b'*'
+    })
+}
+
+/// How wide a text is in figures that are 1 high.
+pub fn figures_wide(text: &str) -> f32 {
+    let wide: f32 = text.bytes().map(|figure| wide_of(figure) + APART).sum();
+    (wide - APART).max(0.0)
+}
+
+fn wide_of(figure: u8) -> f32 {
+    match figure {
+        b'.' | b',' => 0.08,
+        b':' => 0.12,
+        b' ' => 0.16,
+        b'(' | b')' => 0.18,
+        b'-' | b'f' | b'x' => 0.38,
+        b'/' => 0.42,
+        b'a'..=b'e' => 0.50,
+        _ => FIGURE,
+    }
+}
+
+/// The middle of what is round in a letter.
+const BOWL: At = [0.25, 0.69];
 
 /// The strokes of a figure, 1 high.
 fn figure(digit: u8) -> Vec<Vec<At>> {
@@ -290,7 +390,33 @@ fn figure(digit: u8) -> Vec<Vec<At>> {
     };
     let half = FIGURE / 2.0;
     match digit {
-        b':' | b'.' => Vec::new(),
+        b':' | b'.' | b' ' => Vec::new(),
+        b',' => vec![vec![[0.07, 0.93], [0.0, 1.12]]],
+        b'-' => vec![vec![[0.02, 0.60], [0.36, 0.60]]],
+        b'x' => vec![vec![[0.02, 0.42], [0.36, 0.80]], vec![[0.36, 0.42], [0.02, 0.80]]],
+        b'/' => vec![vec![[0.0, 1.06], [0.42, -0.04]]],
+        b'(' => vec![oval([0.30, 0.5], [0.30, 0.66], [-32.0, -148.0])],
+        b')' => vec![oval([-0.12, 0.5], [0.30, 0.66], [32.0, 148.0])],
+        b'#' => vec![
+            vec![[0.22, 0.10], [0.11, 0.94]],
+            vec![[0.46, 0.10], [0.35, 0.94]],
+            vec![[0.04, 0.36], [FIGURE, 0.36]],
+            vec![[0.0, 0.68], [0.52, 0.68]],
+        ],
+        b'a' => vec![oval(BOWL, [0.25, 0.31], [0.0, 360.0]), vec![[0.50, 0.38], [0.50, 1.0]]],
+        b'b' => vec![oval(BOWL, [0.25, 0.31], [0.0, 360.0]), vec![[0.0, 0.0], [0.0, 1.0]]],
+        b'c' => vec![oval(BOWL, [0.25, 0.31], [52.0, -232.0])],
+        b'd' => vec![oval(BOWL, [0.25, 0.31], [0.0, 360.0]), vec![[0.50, 0.0], [0.50, 1.0]]],
+        b'e' => {
+            let mut path = vec![[0.01, 0.69], [0.50, 0.69]];
+            path.extend(oval(BOWL, [0.25, 0.31], [90.0, -226.0]));
+            vec![path]
+        }
+        b'f' => {
+            let mut path = oval([0.36, 0.20], [0.20, 0.20], [14.0, -90.0]);
+            path.push([0.16, 1.0]);
+            vec![path, vec![[0.0, 0.40], [0.34, 0.40]]]
+        }
         b'+' => vec![vec![[half, 0.34], [half, 0.86]], vec![[0.02, 0.60], [0.54, 0.60]]],
         b'%' => vec![
             oval([0.12, 0.20], [0.12, 0.17], [0.0, 360.0]),
@@ -420,6 +546,20 @@ mod tests {
             (&*cut("abcd", 4), &*cut("abcde", 4), &*cut("日本語", 5)),
             ("abcd", "abc…", "日本…")
         );
+    }
+
+    #[test]
+    fn what_is_drawn_in_figures_is_as_wide_as_was_said() {
+        for text in ["17:05", "#e0af68", "4711-0815", "(030) 1,5", "27/12 9%+"] {
+            assert!(has_figures(text), "{text}");
+            let wide = Sketch::default().figures(text, [3.0, 0.0], 10.0, 0.5, Color::DEFAULT);
+            assert!((wide - figures_wide(text) * 10.0).abs() < 0.01, "{text}: {wide}");
+        }
+        let wide = Sketch::default().figures("19x12", [0.0; 2], 1.0, 0.1, Color::DEFAULT);
+        assert!((wide - figures_wide("19x12")).abs() < 0.01);
+        for text in ["12 kg", "#E0AF68", "2*3", "é"] {
+            assert!(!has_figures(text), "{text}");
+        }
     }
 
     #[test]

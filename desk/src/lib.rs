@@ -17,6 +17,7 @@
 //! two others, each for what xiq has it for.
 
 pub mod accent;
+mod beat;
 pub mod copies;
 pub mod glide;
 pub mod home;
@@ -26,5 +27,6 @@ mod title;
 mod wear;
 pub mod xic;
 
+pub use beat::Beat;
 pub use title::Title;
 pub use wear::{News, Wearer, follow};
