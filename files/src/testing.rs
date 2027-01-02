@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::fmt::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -134,6 +134,17 @@ pub fn pdf(pages: &[&[&str]], chapters: &[(&str, usize)], extra: &str) -> String
 /// child forked meanwhile did, could not be started.
 pub fn program(at: &Path, text: &str) {
     sh("printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", at, text);
+}
+
+/// A compiled program in `folder` that writes `ran` where it is started.
+pub fn tracer(folder: &Path) -> PathBuf {
+    let (source, built) = (folder.join("tracer.c"), folder.join("tracer"));
+    let text = "#include <stdio.h>\nint main(void) { FILE *f = fopen(\"ran\", \"w\"); \
+                return !f || fputs(\"ran\", f) < 0 || fclose(f); }\n";
+    std::fs::write(&source, text).unwrap();
+    let built_by = Command::new("cc").arg("-o").arg(&built).arg(&source).status();
+    assert!(built_by.unwrap().success());
+    built
 }
 
 /// Copies the program `from` and marks it as an AppImage.

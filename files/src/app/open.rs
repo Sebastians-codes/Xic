@@ -829,23 +829,25 @@ mod tests {
     #[test]
     fn a_program_named_as_a_document_asks_first() {
         let (mut ui, mut app, home) = among("open-disguised", &[("note2", b"x")], "note2");
-        // before the database is first read
-        let globs = home.parent().unwrap().join("data/mime/globs2");
-        fs::create_dir_all(globs.parent().unwrap()).unwrap();
-        fs::write(globs, "50:application/pdf:*.pdf\n").unwrap();
+        // this window has no type database: the name alone must do
         let (program, ran) = (home.join("invoice.pdf"), home.join("ran"));
-        testing::program(&home.join("go.sh"), "#!/bin/sh\n");
-        testing::appimage(&program, "/bin/false");
-        until(&mut ui, &mut app, |app| app.listing().len() == 5);
+        testing::appimage(&program, testing::tracer(home.parent().unwrap()).to_str().unwrap());
+        until(&mut ui, &mut app, |app| app.listing().len() == 4);
+        // a run would come from another thread, so it is given time to
+        let not_run = || {
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!ran.exists());
+        };
         go(&mut app, "invoice.pdf");
         key(&mut ui, &mut app, Key::Enter);
         says(&mut ui, &mut app, "It is really a program");
+        not_run();
         picks(&mut ui, &mut app, "No");
-        assert_eq!(app.jobs.len(), 0);
+        not_run();
         key(&mut ui, &mut app, Key::Enter);
         picks(&mut ui, &mut app, "Run the program");
-        says(&mut ui, &mut app, "invoice.pdf failed");
-        assert!(!ran.exists());
+        testing::arrives(&ran, "ran");
+        fs::remove_file(&ran).unwrap();
 
         // one question for both
         fs::set_permissions(&program, PermissionsExt::from_mode(0o644)).unwrap();
@@ -853,10 +855,12 @@ mod tests {
         says(&mut ui, &mut app, "It is really a program");
         says(&mut ui, &mut app, "It is not marked as a program yet.");
         picks(&mut ui, &mut app, "No");
+        not_run();
         assert_eq!(mode(&program), 0o644);
         key(&mut ui, &mut app, Key::Enter);
         picks(&mut ui, &mut app, "Make it executable and run");
-        until(&mut ui, &mut app, |_| mode(&program) == 0o744);
+        until(&mut ui, &mut app, |_| fs::read_to_string(&ran).is_ok_and(|all| all == "ran"));
+        assert_eq!(mode(&program), 0o744);
     }
 
     #[test]

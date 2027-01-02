@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use super::apps::{self, App};
 use super::run::{self, Cmd};
 use super::{Dirs, terminal};
+use crate::read::{Category, Kind as Entry};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -78,6 +79,11 @@ pub fn look(dirs: &Dirs, path: &Path) -> Option<Found> {
 /// Whether a program's name says that it is something else; `named` is the type the name alone
 /// gives.
 pub fn is_disguised(path: &Path, named: &str) -> bool {
+    // the icon and the word shown for it go by our own table, and a system may have no database
+    let name = path.file_name().unwrap_or_default();
+    if Category::of(Entry::File, name) != Category::File {
+        return true;
+    }
     match named {
         "application/octet-stream"
         | "application/x-executable"
@@ -411,6 +417,17 @@ mod tests {
         let man = "application/x-troff-man";
         for (name, disguised) in [("tool-1.2.3", false), ("python3.1", false), ("ls.1", true)] {
             assert_eq!(is_disguised(Path::new(name), man), disguised, "{name}");
+        }
+    }
+
+    #[test]
+    fn what_is_shown_as_something_else_is_disguised_without_the_database() {
+        let unknown = "application/octet-stream";
+        for name in ["x.conf", "x.ini", "invoice.pdf", "a.PNG"] {
+            assert!(is_disguised(Path::new(name), unknown), "{name}");
+        }
+        for name in ["tool", "x.AppImage", "x.bin", "x.run", "tool-1.2.3"] {
+            assert!(!is_disguised(Path::new(name), unknown), "{name}");
         }
     }
 
