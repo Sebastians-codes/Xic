@@ -139,7 +139,7 @@ fn a_menu_a_dialog_or_a_drag_holds_them_and_a_toast_does_not() {
         }
     };
 
-    app.menu(&mut ui, qxtui::Point::new(row.0, row.1), true, None);
+    app.menu(&mut ui, qxtui::Point::new(row.0, row.1), true, Default::default());
     frames(&mut ui, &mut app);
     assert!(ui.overlay_count() > 0);
     held(&mut ui, &mut app, "menu");

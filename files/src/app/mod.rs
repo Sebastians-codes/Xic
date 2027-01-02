@@ -74,7 +74,7 @@ use qxtui::widgets::{
 };
 use qxtui::{Point, Size};
 
-use crate::desktop::{self, bookmarks, drives, network, places::PlaceKind};
+use crate::desktop::{self, bookmarks, drives, network, places::PlaceKind, runs};
 use crate::ops;
 use crate::preview::{Preview, PreviewEvent, Thumb, Thumbs, Types, ViewerEvent};
 use crate::read::{Category, Entry, Folder, Look, Shown, Sort, State, Unfolded, Within};
@@ -330,8 +330,13 @@ pub enum Msg {
     TrashNow(Id<Modal<Files>>, Vec<PathBuf>),
     OpenWith(bool),
     Programs(actions::Programs),
-    /// The row's menu, with the desktop's program for its file where the menu offers it.
-    RowMenu(Point, PathBuf, Option<open::Program>),
+    /// The row's menu, with what a look into its file found.
+    RowMenu(Point, PathBuf, open::RowLooked),
+    /// Runs the file, in a terminal if so.
+    Run(PathBuf, bool),
+    /// The question whether to run a file.
+    AskRun(open::Asked),
+    Allow(Id<Modal<Files>>, open::Asked),
     OpenIn(open::Program),
     ViewedProgram(PathBuf, Option<open::Program>),
     /// These with that program, which is to stay the one for this type if one is named.
@@ -465,16 +470,20 @@ pub struct Files {
     /// What was copied in an archive: the archive, and what it calls them.
     held_inside: Option<(PathBuf, Vec<PathBuf>)>,
     /// Changes of permissions asked for while one was still being made, of whatever files.
-    mode_changes: VecDeque<ops::Op>,
+    mode_changes: VecDeque<(ops::Op, Option<(PathBuf, bool)>)>,
     renaming: Option<rename_many::RenameMany>,
     /// The file the preview or the viewer was last given, as it was then.
     previewing: Previewed,
     /// What each half's gallery shows large.
     larger: [Previewed; 2],
     open: Option<open::Open>,
+    /// The question whether to run a file.
+    asks_to_run: Option<Id<Modal<Files>>>,
     /// How many files were opened: what comes late is told by it.
     turn: u64,
     types: Types,
+    /// The type a file's name alone gives.
+    names: Types,
     thumbs: Thumbs,
     /// Set while the half not in use is drawn or scrolled.
     aside: std::cell::Cell<bool>,
@@ -1139,9 +1148,19 @@ impl Files {
         ui.open(ContextMenu::new(items.collect(), at));
     }
 
-    fn menu(&mut self, ui: &mut Ui<Self>, at: Point, on_row: bool, program: Option<open::Program>) {
+    /// The entries that run the row's file.
+    fn run_items(&self, runs: Option<runs::Found>) -> Vec<(&'static str, Msg)> {
+        let (Some(found), Some((path, _))) = (runs, self.here()) else { return Vec::new() };
+        let mut items = vec![("Run", Msg::Run(path.clone(), false))];
+        if found.kind.has_terminal() {
+            items.push(("Run in terminal", Msg::Run(path, true)));
+        }
+        items
+    }
+
+    fn menu(&mut self, ui: &mut Ui<Self>, at: Point, on_row: bool, looked: open::RowLooked) {
         if self.tab().shelf.is_some() {
-            return self.shelf_menu(ui, at, on_row);
+            return self.shelf_menu(ui, at, on_row, looked.runs);
         }
         let hint = self.key_hints(ui);
         let item = |label: &str, what: Option<Do>, msg: Msg| {
@@ -1202,7 +1221,10 @@ impl Files {
                 if !self.archives().is_empty() {
                     items.insert(1, item("Unpack here", None, Msg::Extract));
                 }
-                if let Some(program) = program {
+                for (at, (said, msg)) in self.run_items(looked.runs).into_iter().enumerate() {
+                    items.insert(1 + at, item(said, None, msg));
+                }
+                if let Some(program) = looked.program {
                     let label = format!("Open in {}", program.name);
                     items.insert(1, item(&label, None, Msg::OpenIn(program)));
                 }
@@ -1762,10 +1784,16 @@ impl App for Files {
             }
             Msg::OpenWith(always) => self.open_with(ui, always),
             Msg::Programs(found) => self.pick_program(ui, found),
-            Msg::RowMenu(at, path, program) => {
+            Msg::Run(path, terminal) => self.run_file(ui, path, terminal),
+            Msg::AskRun(asked) => self.ask_run(ui, asked),
+            Msg::Allow(modal, asked) => {
+                ui.close(modal);
+                self.allowed(ui, asked);
+            }
+            Msg::RowMenu(at, path, looked) => {
                 // the cursor may have left meanwhile
                 if self.open.is_none() && self.here().is_some_and(|(here, _)| here == path) {
-                    self.menu(ui, at, true, program);
+                    self.menu(ui, at, true, looked);
                 }
             }
             Msg::OpenIn(program) => {
@@ -1791,7 +1819,7 @@ impl App for Files {
             Msg::Properties(number, news) => self.properties_news(ui, number, news),
             Msg::PropertiesDone(window, chip) => self.properties_done(ui, window, chip),
             Msg::PropertiesGone => self.properties = None,
-            Msg::TakenOut(Ok(path), true) => self.open_file(ui, path),
+            Msg::TakenOut(Ok(path), true) => self.open_taken(ui, path),
             Msg::TakenOut(Ok(path), false) => self.view_file(ui, path),
             Msg::TakenOut(Err(error), _) => {
                 ui.toast(error);
@@ -2168,6 +2196,7 @@ fn build(ui: &mut Ui<Files>, env: Env, begin: impl Into<Begin>) -> Files {
     let (_, content) = Split::panes(ui, split, Sidebar::default(), Split::new(0.5));
     let db = MimeDb::default();
     let by_name = types_by_name(&env.desktop, &db);
+    let names = by_name.clone();
     let types = types(&env.desktop, &db);
     let thumbs = Thumbs::new(&env.cache);
     let mut preview = Preview::new(Arc::clone(&types), thumbs.clone());
@@ -2290,8 +2319,10 @@ fn build(ui: &mut Ui<Files>, env: Env, begin: impl Into<Begin>) -> Files {
         previewing: None,
         larger: [None, None],
         open: None,
+        asks_to_run: None,
         turn: 0,
         types,
+        names,
         thumbs,
         permissions: Default::default(),
         properties: None,

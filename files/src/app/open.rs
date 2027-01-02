@@ -10,13 +10,17 @@ use std::time::Duration;
 use std::time::SystemTime;
 
 use qxtui::Point;
-use qxtui::core::{Id, Ui};
+use qxtui::core::{Id, Sender, Ui};
+use qxtui::widgets::{Modal, ModalEvent};
 
-use super::{Files, Msg};
+use super::places::ShelfKind;
+use super::{Files, Msg, jobs};
 use crate::desktop::apps::{self, Apps, Target};
 use crate::desktop::mime::MimeDb;
+use crate::desktop::runs;
 use crate::desktop::{self, recent, run};
-use crate::preview::{self, Preview, Viewer, ViewerEvent};
+use crate::ops::Op;
+use crate::preview::{self, Preview, Types, Viewer, ViewerEvent};
 use crate::read::{self, Category, Entry, Shown};
 use crate::settings::OpenFiles;
 
@@ -78,6 +82,13 @@ fn program_for(dirs: &desktop::Dirs, path: &Path) -> Option<Program> {
     Some(Program { id: program.id.clone(), name: program.name.clone() })
 }
 
+/// What a look into the row's file found for its menu.
+#[derive(Debug, Default)]
+pub struct RowLooked {
+    pub program: Option<Program>,
+    pub runs: Option<runs::Found>,
+}
+
 /// What the viewer goes through from the file it is opened on.
 #[derive(Debug, Default, PartialEq)]
 pub struct Way {
@@ -102,6 +113,69 @@ pub struct Open {
     /// The desktop's program for the file on the screen.
     program: Option<Program>,
     turn: u64,
+}
+
+/// A program to be run only after a yes.
+#[derive(Clone, Debug)]
+pub struct Asked {
+    path: PathBuf,
+    /// The file a link leads to: the one that gets the mark.
+    real: PathBuf,
+    in_terminal: bool,
+    kind: runs::Kind,
+    /// It lacks the execute bit.
+    unmarked: bool,
+    /// Its name says it is something else.
+    disguised: bool,
+}
+
+/// What came before this look at a file that is to run.
+#[derive(Clone, Copy, PartialEq)]
+enum Before {
+    Nothing,
+    /// A yes to [`Files::ask_run`].
+    Agreed,
+    /// That yes, and the change that was to mark the file.
+    Marked,
+}
+
+/// Runs the file, or asks first. Reads it, so call it off the main thread.
+fn run_or_ask(
+    dirs: &desktop::Dirs,
+    names: &Types,
+    sender: &Sender<Files>,
+    path: PathBuf,
+    in_terminal: bool,
+    before: Before,
+) {
+    let found = runs::look(dirs, &path);
+    let unmarked = found.is_some_and(|found| !found.executable);
+    if unmarked && before == Before::Marked {
+        let name = jobs::shown(&path);
+        let said = format!("“{name}” can't be run: its disk does not keep the mark of a program");
+        return sender.post(Msg::Say(said));
+    }
+    let disguised = before == Before::Nothing
+        && found.is_some_and(|found| runs::is_disguised(&path, &names(&path), found.kind));
+    if let Some(runs::Found { kind, .. }) = found
+        && (unmarked || disguised)
+    {
+        if let Some(why) = runs::hindrance(&path) {
+            return sender.post(Msg::Say(why));
+        }
+        return match path.canonicalize() {
+            Ok(real) => {
+                let asked = Asked { path, real, in_terminal, kind, unmarked, disguised };
+                sender.post(Msg::AskRun(asked))
+            }
+            Err(error) => sender.post(Msg::Say(error.to_string())),
+        };
+    }
+    let failed = sender.clone();
+    let tell = move |said| failed.post(Msg::Say(said));
+    if let Err(error) = runs::start(dirs, &path, in_terminal, tell) {
+        sender.post(Msg::Say(error));
+    }
 }
 
 /// How long the menu of a row waits for the desktop's program before it opens without it.
@@ -156,19 +230,26 @@ impl Files {
     /// Opens a file as Enter, a double click and the menu do: in the viewer if it can show the
     /// kind, unless the settings leave it to the desktop's program.
     pub fn open_file(&mut self, ui: &mut Ui<Self>, path: PathBuf) {
-        self.choose(ui, path, self.settings.files == OpenFiles::Here, true);
+        // opening what lies in the trash, however deep, must not run it
+        let runs = !self.is_trash(&path);
+        self.choose(ui, path, self.settings.files == OpenFiles::Here, true, runs);
+    }
+
+    /// [`Files::open_file`] for a copy taken out of an archive.
+    pub fn open_taken(&mut self, ui: &mut Ui<Self>, path: PathBuf) {
+        self.choose(ui, path, self.settings.files == OpenFiles::Here, true, false);
     }
 
     /// Shows a file in the viewer, whatever it is.
     pub fn view_file(&mut self, ui: &mut Ui<Self>, path: PathBuf) {
-        self.choose(ui, path, true, false);
+        self.choose(ui, path, true, false, false);
     }
 
     /// Has the file looked at: its kind is in its first bytes, and the programs' files are many,
     /// so all of it happens off the window's thread.
-    fn choose(&mut self, ui: &mut Ui<Self>, path: PathBuf, here: bool, hands_on: bool) {
+    fn choose(&mut self, ui: &mut Ui<Self>, path: PathBuf, here: bool, hands_on: bool, runs: bool) {
         let (dirs, sender) = (self.env.desktop.clone(), ui.sender());
-        let types = self.types.clone();
+        let (types, names) = (self.types.clone(), self.names.clone());
         // the rows of disk use are none of the list's
         let listing = self.tab().usage.is_none().then(|| self.listing());
         let shown = listing.and_then(|listing| listing.shown.clone());
@@ -176,6 +257,10 @@ impl Files {
         self.turn += 1;
         let turn = self.turn;
         std::thread::spawn(move || {
+            let is_program = |found: runs::Found| found.kind.opens_by_running();
+            if runs && runs::look(&dirs, &path).is_some_and(is_program) {
+                return run_or_ask(&dirs, &names, &sender, path, false, Before::Nothing);
+            }
             let kind = here.then(|| preview::kind_of(&path, &types)).flatten();
             if kind.is_some_and(|kind| kind.has_view()) || !hands_on {
                 let is_read = |path: &Path| {
@@ -261,27 +346,94 @@ impl Files {
         ui.with(self, viewer, |viewer, cx| viewer.set_program(cx, name));
     }
 
-    /// The menu of a row. Where Enter shows the file in the viewer, the menu also has the
-    /// desktop's program for it, which takes a look into the file first.
+    /// Runs a program, a script or a desktop entry, asking first where it is not marked as one.
+    pub fn run_file(&mut self, ui: &mut Ui<Self>, path: PathBuf, in_terminal: bool) {
+        self.run_after(ui, path, in_terminal, Before::Nothing);
+    }
+
+    /// [`Files::run_file`] once the change that was to mark the file has gone through.
+    pub fn run_marked(&mut self, ui: &mut Ui<Self>, path: PathBuf, in_terminal: bool) {
+        self.run_after(ui, path, in_terminal, Before::Marked);
+    }
+
+    fn run_after(&mut self, ui: &mut Ui<Self>, path: PathBuf, in_terminal: bool, before: Before) {
+        let (dirs, sender) = (self.env.desktop.clone(), ui.sender());
+        let names = self.names.clone();
+        std::thread::spawn(move || {
+            run_or_ask(&dirs, &names, &sender, path, in_terminal, before);
+        });
+    }
+
+    pub fn ask_run(&mut self, ui: &mut Ui<Self>, asked: Asked) {
+        // Enter pressed twice
+        if self.asks_to_run.is_some_and(|modal| ui.get(modal).is_some()) {
+            return;
+        }
+        let mut modal = Modal::new(format!("Run “{}”?", jobs::shown(&asked.path)));
+        let what = if asked.kind == runs::Kind::Script { "script" } else { "program" };
+        if asked.disguised {
+            modal = modal.line(format!("It is really a {what}, whatever its name says."));
+        }
+        if asked.unmarked {
+            modal = modal.line("It is not marked as a program yet.");
+        }
+        let yes = if asked.unmarked {
+            "Make it executable and run".to_owned()
+        } else {
+            format!("Run the {what}")
+        };
+        let modal = ui.open(modal.line("Run only what you trust.").chip("No").chip(yes));
+        self.asks_to_run = Some(modal);
+        let mut asked = Some(asked);
+        ui.on(modal, move |event| match event {
+            ModalEvent::Chip(1) => asked.take().map(|asked| Msg::Allow(modal, asked)),
+            ModalEvent::Chip(_) => Some(Msg::Close(modal)),
+            _ => None,
+        });
+    }
+
+    /// The yes to [`Files::ask_run`].
+    pub fn allowed(&mut self, ui: &mut Ui<Self>, asked: Asked) {
+        let Asked { path, real, in_terminal, unmarked, .. } = asked;
+        if unmarked {
+            self.allow_run(ui, path, real, in_terminal);
+        } else {
+            self.run_after(ui, path, in_terminal, Before::Agreed);
+        }
+    }
+
+    /// Makes the file executable, as a job that can be undone, and runs it once that is done.
+    pub fn allow_run(&mut self, ui: &mut Ui<Self>, path: PathBuf, real: PathBuf, terminal: bool) {
+        let op = Op::SetMode { paths: vec![real], set: 0o100, clear: 0, recursive: false };
+        self.change_mode(ui, op, Some((path, terminal)));
+    }
+
+    /// The menu of a row. It offers what can be run and, where Enter shows the file in the
+    /// viewer, the desktop's program for it: both take a look into the file first.
     pub fn row_menu(&mut self, ui: &mut Ui<Self>, at: Point) {
         let file = self.here().filter(|(_, is_folder)| !is_folder);
-        let file = file.filter(|_| self.settings.files == OpenFiles::Here && !self.in_archive());
-        let Some((path, _)) = file.filter(|_| self.tab().shelf.is_none()) else {
-            return self.menu(ui, at, true, None);
+        let file = file.filter(|_| !self.in_archive());
+        let file = file.filter(|_| self.shelf_kind().is_none_or(|kind| kind == ShelfKind::Recent));
+        let Some((path, _)) = file else {
+            return self.menu(ui, at, true, RowLooked::default());
         };
+        let may_run = !self.is_trash(&path);
+        let viewed = self.settings.files == OpenFiles::Here && self.tab().shelf.is_none();
         let (dirs, sender) = (self.env.desktop.clone(), ui.sender());
         let types = self.types.clone();
         let (found, looked) = mpsc::channel();
         let asked = path.clone();
         std::thread::spawn(move || {
-            let is_viewed = preview::kind_of(&asked, &types).is_some_and(|kind| kind.has_view());
+            let runs = may_run.then(|| runs::look(&dirs, &asked)).flatten();
+            let is_viewed =
+                viewed && preview::kind_of(&asked, &types).is_some_and(|kind| kind.has_view());
             let program = is_viewed.then(|| program_for(&dirs, &asked)).flatten();
-            let _ = found.send(program);
+            let _ = found.send(RowLooked { program, runs });
         });
         // a disk that doesn't answer must not keep the menu away
         std::thread::spawn(move || {
-            let program = looked.recv_timeout(MENU_WAITS).ok().flatten();
-            sender.post(Msg::RowMenu(at, path, program));
+            let looked = looked.recv_timeout(MENU_WAITS).unwrap_or_default();
+            sender.post(Msg::RowMenu(at, path, looked));
         });
     }
 
@@ -324,7 +476,7 @@ impl Files {
                 let viewer = open.viewer;
                 if let Some(path) = open.hands_on.take() {
                     ui.close(viewer);
-                    self.choose(ui, path, false, true);
+                    self.choose(ui, path, false, true, false);
                 }
             }
             ViewerEvent::Closed { standing, volume: (volume, heard) } => {
@@ -357,7 +509,8 @@ mod tests {
 
     use super::super::tests::{key, press, until, window};
     use super::*;
-    use crate::testing::pdf;
+    use crate::testing::{self, pdf};
+    use std::os::unix::fs::PermissionsExt;
 
     /// One dot.
     const DOT: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\
@@ -579,7 +732,7 @@ mod tests {
         app.settings.files = OpenFiles::Program;
         click(&mut ui, &mut app, row, 2);
         ui.frame(&mut app, &mut Vec::new());
-        place_of(&ui, "Open with…");
+        says(&mut ui, &mut app, "Open with…");
         assert!((0..30).all(|y| !ui.screen().row_text(y).contains("Open in Scribe")));
     }
 
@@ -635,5 +788,261 @@ mod tests {
         ui.dispatch_key(&mut app, &KeyEvent::of(Key::Space));
         until(&mut ui, &mut app, |app| app.open.is_some());
         assert_eq!(way_of(&ui, &app), ["a.png", "bad.png"]);
+    }
+
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    fn picks(ui: &mut Ui<Files>, app: &mut Files, words: &str) {
+        says(ui, app, words);
+        let at = place_of(ui, words);
+        click(ui, app, at, 0);
+    }
+
+    /// The menu's "Run", which stands over "Run in terminal".
+    fn run(ui: &mut Ui<Files>, app: &mut Files) {
+        says(ui, app, "Run in terminal");
+        let (x, y) = place_of(ui, "Run in terminal");
+        click(ui, app, (x, y - 1), 0);
+    }
+
+    #[test]
+    fn enter_runs_a_program_and_asks_first_where_it_is_not_marked() {
+        let (mut ui, mut app, home) = among("open-run", &[("note2", b"x")], "note2");
+        let image = home.join("app.AppImage");
+        // it says that it ended badly, so it did run
+        testing::appimage(&image, "/bin/false");
+        until(&mut ui, &mut app, |app| app.listing().len() == 4);
+        go(&mut app, "app.AppImage");
+        key(&mut ui, &mut app, Key::Enter);
+        says(&mut ui, &mut app, "app.AppImage failed");
+        assert!(app.open.is_none());
+
+        fs::set_permissions(&image, PermissionsExt::from_mode(0o644)).unwrap();
+        let name = "renamed.bin";
+        fs::rename(&image, home.join(name)).unwrap();
+        until(&mut ui, &mut app, |app| {
+            app.listing()
+                .shown
+                .as_ref()
+                .is_some_and(|shown| shown.row_named(name.as_ref()).is_some())
+        });
+        go(&mut app, name);
+        key(&mut ui, &mut app, Key::Enter);
+        picks(&mut ui, &mut app, "No");
+        assert_eq!(mode(&home.join(name)), 0o644);
+        key(&mut ui, &mut app, Key::Enter);
+        picks(&mut ui, &mut app, "Make it executable and run");
+        says(&mut ui, &mut app, "renamed.bin failed");
+        assert_eq!(mode(&home.join(name)), 0o744);
+    }
+
+    #[test]
+    fn a_program_named_as_a_document_asks_first() {
+        let (mut ui, mut app, home) = among("open-disguised", &[("note2", b"x")], "note2");
+        // this window has no type database: the name alone must do
+        let (program, ran) = (home.join("invoice.pdf"), home.join("ran"));
+        testing::appimage(&program, testing::tracer(home.parent().unwrap()).to_str().unwrap());
+        until(&mut ui, &mut app, |app| app.listing().len() == 4);
+        // a run would come from another thread, so it is given time to
+        let not_run = || {
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!ran.exists());
+        };
+        go(&mut app, "invoice.pdf");
+        key(&mut ui, &mut app, Key::Enter);
+        says(&mut ui, &mut app, "It is really a program");
+        not_run();
+        picks(&mut ui, &mut app, "No");
+        not_run();
+        key(&mut ui, &mut app, Key::Enter);
+        picks(&mut ui, &mut app, "Run the program");
+        testing::arrives(&ran, "ran");
+        fs::remove_file(&ran).unwrap();
+
+        // one question for both
+        fs::set_permissions(&program, PermissionsExt::from_mode(0o644)).unwrap();
+        key(&mut ui, &mut app, Key::Enter);
+        says(&mut ui, &mut app, "It is really a program");
+        says(&mut ui, &mut app, "It is not marked as a program yet.");
+        picks(&mut ui, &mut app, "No");
+        not_run();
+        assert_eq!(mode(&program), 0o644);
+        key(&mut ui, &mut app, Key::Enter);
+        picks(&mut ui, &mut app, "Make it executable and run");
+        until(&mut ui, &mut app, |_| fs::read_to_string(&ran).is_ok_and(|all| all == "ran"));
+        assert_eq!(mode(&program), 0o744);
+    }
+
+    #[test]
+    fn the_menu_asks_before_running_what_is_named_as_something_else() {
+        let (mut ui, mut app, home) = among("run-disguised", &[("note2", b"x")], "note2");
+        let at = home.parent().unwrap();
+        // a terminal that notes that it was used and runs what it is given
+        let (terminal, used) = (at.join("term"), home.join("used"));
+        let text = format!("#!/bin/sh\necho used >> '{}'\nshift\nexec \"$@\"\n", used.display());
+        testing::program(&terminal, &text);
+        app.env.desktop.terminal = Some(terminal.into());
+        let (script, ran) = (home.join("invoice.pdf"), home.join("ran"));
+        testing::program(&script, "#!/bin/sh\necho ran >> ran\n");
+        testing::appimage(&home.join("a.png"), testing::tracer(at).to_str().unwrap());
+        until(&mut ui, &mut app, |app| app.listing().len() == 5);
+        ui.frame(&mut app, &mut Vec::new());
+        let row = place_of(&ui, "invoice.pdf");
+        let mut times = 0;
+        for terminal in [false, true] {
+            let choose = |ui: &mut Ui<Files>, app: &mut Files| {
+                click(ui, app, row, 2);
+                if terminal {
+                    picks(ui, app, "Run in terminal")
+                } else {
+                    run(ui, app)
+                }
+                says(ui, app, "It is really a script, whatever its name says.");
+            };
+            choose(&mut ui, &mut app);
+            // a run would come from another thread, so it is given time to
+            std::thread::sleep(Duration::from_millis(300));
+            picks(&mut ui, &mut app, "No");
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(fs::read_to_string(&ran).unwrap_or_default(), "ran\n".repeat(times));
+
+            choose(&mut ui, &mut app);
+            picks(&mut ui, &mut app, "Run the script");
+            times += 1;
+            let all = "ran\n".repeat(times);
+            until(&mut ui, &mut app, |_| fs::read_to_string(&ran).is_ok_and(|read| read == all));
+            assert_eq!(used.exists(), terminal);
+            if !terminal {
+                says(&mut ui, &mut app, "invoice.pdf ended right away.");
+                // it names the menu's own words, which are looked for next
+                ui.toast("noted");
+            }
+        }
+
+        fs::remove_file(&ran).unwrap();
+        ui.frame(&mut app, &mut Vec::new());
+        let row = place_of(&ui, "a.png");
+        click(&mut ui, &mut app, row, 2);
+        run(&mut ui, &mut app);
+        says(&mut ui, &mut app, "It is really a program, whatever its name says.");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!ran.exists());
+        picks(&mut ui, &mut app, "Run the program");
+        testing::arrives(&ran, "ran");
+    }
+
+    #[test]
+    fn the_menu_runs_an_ordinarily_named_script_without_a_question() {
+        let (mut ui, mut app, home) = among("run-named", &[("note2", b"x")], "note2");
+        let names = ["go.sh", "build.py", "a.pl", "a.rb", "a.js", "tool"];
+        // outside the shown folder: a new file there would move the rows being clicked
+        let ran = |name: &str| home.with_file_name(format!("{name}.ran"));
+        for name in names {
+            let script = format!("#!/bin/sh\necho ran > '{}'\n", ran(name).display());
+            testing::program(&home.join(name), &script);
+        }
+        until(&mut ui, &mut app, |app| app.listing().len() == 3 + names.len());
+        for name in names {
+            ui.frame(&mut app, &mut Vec::new());
+            let row = place_of(&ui, name);
+            click(&mut ui, &mut app, row, 2);
+            run(&mut ui, &mut app);
+            testing::arrives(&ran(name), "ran\n");
+            assert!(app.asks_to_run.is_none(), "{name}");
+            says(&mut ui, &mut app, &format!("{name} ended right away."));
+            ui.toast("noted");
+        }
+    }
+
+    #[test]
+    fn a_disk_that_keeps_no_mark_is_said_and_not_asked_about_again() {
+        let (mut ui, mut app, home) = among("open-unkept", &[("note2", b"x")], "note2");
+        let script = home.join("go.sh");
+        fs::write(&script, "#!/bin/sh\n").unwrap();
+        // the change goes through, and the file stays as it was
+        app.allow_run(&mut ui, script, home.join("note2"), false);
+        says(&mut ui, &mut app, "does not keep the mark");
+        assert!(app.asks_to_run.is_none());
+    }
+
+    #[test]
+    fn a_text_named_as_an_appimage_and_a_library_are_never_run() {
+        let files: [(&str, &[u8]); 1] = [("x.AppImage", b"\0not a program")];
+        let (mut ui, mut app, home) = among("open-fake", &files, "x.AppImage");
+        key(&mut ui, &mut app, Key::Enter);
+        says(&mut ui, &mut app, "No program opens ");
+        assert!(app.open.is_none());
+
+        // the C library has the bit and somewhere to start
+        let maps = fs::read_to_string("/proc/self/maps").unwrap();
+        let library = maps.split_whitespace().find(|word| word.contains("/libc.so")).unwrap();
+        std::os::unix::fs::symlink(library, home.join("libc.so.6")).unwrap();
+        until(&mut ui, &mut app, |app| app.listing().len() == 4);
+        go(&mut app, "libc.so.6");
+        key(&mut ui, &mut app, Key::Enter);
+        says(&mut ui, &mut app, "No program opens application/x-");
+    }
+
+    #[test]
+    fn a_program_in_a_trashed_folder_is_not_run() {
+        let (mut ui, mut app, home) = among("open-trashed", &[("note2", b"x")], "note2");
+        let folder = home.parent().unwrap().join("data/Trash/files/d");
+        fs::create_dir_all(&folder).unwrap();
+        testing::appimage(&folder.join("app.AppImage"), "/bin/false");
+        app.open(&mut ui, folder.clone());
+        until(&mut ui, &mut app, |app| {
+            app.tab().folder.path() == folder && app.listing().len() == 1
+        });
+        go(&mut app, "app.AppImage");
+        key(&mut ui, &mut app, Key::Enter);
+        says(&mut ui, &mut app, "No program opens ");
+    }
+
+    #[test]
+    fn making_a_file_runnable_waits_for_another_change_of_permissions() {
+        let (mut ui, mut app, home) = among("open-queued", &[("note2", b"x")], "note2");
+        let (script, ran) = (home.join("go.sh"), home.join("ran"));
+        testing::program(&script, "#!/bin/sh\necho ran > ran\n");
+        fs::set_permissions(&script, PermissionsExt::from_mode(0o644)).unwrap();
+        app.permissions.files = vec![(home.join("note2"), 0o644)];
+        app.permit(&mut ui, 0o020, true);
+        app.allow_run(&mut ui, script.clone(), script.clone(), false);
+        assert_eq!(app.mode_changes.len(), 1);
+        until(&mut ui, &mut app, |_| fs::read_to_string(&ran).is_ok_and(|all| all == "ran\n"));
+        assert_eq!((mode(&script), mode(&home.join("note2")) & 0o020), (0o744, 0o020));
+    }
+
+    #[test]
+    fn a_script_opens_as_text_and_runs_from_the_menu() {
+        let (mut ui, mut app, home) = among("open-script", &[("note2", b"x")], "note2");
+        testing::program(&home.join("go.sh"), "#!/bin/sh\necho ran >> ran\n");
+        until(&mut ui, &mut app, |app| app.listing().len() == 4);
+        go(&mut app, "go.sh");
+        key(&mut ui, &mut app, Key::Enter);
+        says(&mut ui, &mut app, "echo ran");
+        assert!(!home.join("ran").exists());
+        key(&mut ui, &mut app, Key::Escape);
+        until(&mut ui, &mut app, |app| app.open.is_none());
+
+        ui.frame(&mut app, &mut Vec::new());
+        let row = place_of(&ui, "go.sh");
+        click(&mut ui, &mut app, row, 2);
+        says(&mut ui, &mut app, "Run in terminal");
+        run(&mut ui, &mut app);
+        testing::arrives(&home.join("ran"), "ran\n");
+        says(&mut ui, &mut app, "go.sh ended right away.");
+        // it names the menu's own words, which are looked for next
+        ui.toast("noted");
+
+        fs::set_permissions(home.join("go.sh"), PermissionsExt::from_mode(0o644)).unwrap();
+        ui.frame(&mut app, &mut Vec::new());
+        click(&mut ui, &mut app, row, 2);
+        run(&mut ui, &mut app);
+        picks(&mut ui, &mut app, "Make it executable and run");
+        let ran = home.join("ran");
+        until(&mut ui, &mut app, |_| fs::read_to_string(&ran).is_ok_and(|all| all == "ran\nran\n"));
     }
 }

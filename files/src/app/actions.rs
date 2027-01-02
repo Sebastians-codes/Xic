@@ -20,7 +20,7 @@ use crate::ops::Op;
 #[derive(Default)]
 pub struct Permissions {
     /// Each with its bits as last asked for.
-    files: Vec<(PathBuf, u16)>,
+    pub(super) files: Vec<(PathBuf, u16)>,
     /// What is in the folders among them too.
     deep: bool,
 }
@@ -260,11 +260,24 @@ impl Files {
         let paths = self.permissions.files.iter().map(|(path, _)| path.clone()).collect();
         let (set, clear) = if on { (u32::from(bit), 0) } else { (0, u32::from(bit)) };
         let op = Op::SetMode { paths, set, clear, recursive: self.permissions.deep };
-        // two at once would read a mode before the other has written it
+        self.change_mode(ui, op, None);
+    }
+
+    /// Starts a change of permissions, or has it wait for the one that runs: two at once would
+    /// read a mode before the other has written it.
+    pub(super) fn change_mode(
+        &mut self,
+        ui: &mut Ui<Self>,
+        op: Op,
+        then_runs: Option<(PathBuf, bool)>,
+    ) {
         if self.jobs.iter().any(|job| job.permitting) {
-            self.mode_changes.push_back(op);
+            self.mode_changes.push_back((op, then_runs));
         } else {
             self.start(ui, op);
+            if let Some(job) = self.jobs.last_mut() {
+                job.then_runs = then_runs;
+            }
         }
     }
 
@@ -274,8 +287,8 @@ impl Files {
             self.mode_changes.clear();
             ui.toast("The changes waiting after it were dropped");
         }
-        if let Some(next) = self.mode_changes.pop_front() {
-            self.start(ui, next);
+        if let Some((next, then_runs)) = self.mode_changes.pop_front() {
+            self.change_mode(ui, next, then_runs);
             return;
         }
         let paths: Vec<PathBuf> =

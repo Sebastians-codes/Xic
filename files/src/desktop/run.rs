@@ -28,15 +28,28 @@ pub fn watched(
     cmd: &Cmd,
     failed: impl FnOnce(String) + Send + 'static,
 ) -> io::Result<()> {
-    spawn(dirs, cmd, Some(Box::new(failed)))
+    followed(dirs, cmd, |ended| {
+        if let Err(said) = ended {
+            failed(said);
+        }
+    })
 }
 
-/// Ending badly later than this is a window that was there and is gone.
+/// [`watched`], and `ended` also hears of one that ends well as soon as it was started.
+pub fn followed(
+    dirs: &Dirs,
+    cmd: &Cmd,
+    ended: impl FnOnce(Result<(), String>) + Send + 'static,
+) -> io::Result<()> {
+    spawn(dirs, cmd, Some(Box::new(ended)))
+}
+
+/// Ending later than this is a window that was there and is gone.
 const STARTING: Duration = Duration::from_secs(5);
 
-type Failed = Box<dyn FnOnce(String) + Send>;
+type Ended = Box<dyn FnOnce(Result<(), String>) + Send>;
 
-fn spawn(dirs: &Dirs, cmd: &Cmd, failed: Option<Failed>) -> io::Result<()> {
+fn spawn(dirs: &Dirs, cmd: &Cmd, heard: Option<Ended>) -> io::Result<()> {
     let program = dirs.which(&cmd.program).ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
@@ -48,7 +61,7 @@ fn spawn(dirs: &Dirs, cmd: &Cmd, failed: Option<Failed>) -> io::Result<()> {
         Some(setsid) => {
             let mut c = Command::new(setsid);
             c.arg("-f");
-            if failed.is_some() {
+            if heard.is_some() {
                 // setsid then answers with how the program ended
                 c.arg("-w");
             }
@@ -72,13 +85,13 @@ fn spawn(dirs: &Dirs, cmd: &Cmd, failed: Option<Failed>) -> io::Result<()> {
     let started = Instant::now();
     std::thread::spawn(move || {
         let ended = child.wait();
-        if let Some(failed) = failed
+        if let Some(heard) = heard
             && let Ok(ended) = ended
-            && !ended.success()
             && started.elapsed() < STARTING
         {
             let name = program.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            failed(format!("{name} failed ({ended})"));
+            let failed = || format!("{name} failed ({ended})");
+            heard(ended.success().then_some(()).ok_or_else(failed));
         }
     });
     Ok(())

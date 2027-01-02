@@ -35,6 +35,8 @@ pub struct Job {
     locked: bool,
     /// It changes permissions: the next such change waits for it.
     pub permitting: bool,
+    /// What is run once it is done, and whether in a terminal.
+    pub then_runs: Option<(PathBuf, bool)>,
 }
 
 impl Job {
@@ -116,6 +118,7 @@ impl Files {
             tried,
             locked: false,
             permitting,
+            then_runs: None,
             since: model::tick(),
         });
         let (sender, dirs) = (ui.sender(), self.env.ops.clone());
@@ -239,6 +242,10 @@ impl Files {
         }
         if job.permitting {
             self.permitted(ui, summary.cancelled);
+        }
+        let allowed = !summary.cancelled && summary.failed.is_empty();
+        if let Some((path, in_terminal)) = job.then_runs.filter(|_| allowed) {
+            self.run_marked(ui, path, in_terminal);
         }
         let mut touched = job.touched;
         touched.extend(disk::touched_in(summary.record.steps()));
