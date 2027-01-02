@@ -289,6 +289,10 @@ impl Files {
                 return run_or_ask(&dirs, &names, &sender, path, false, Before::Nothing);
             }
             let kind = here.then(|| preview::kind_of(&path, &types)).flatten();
+            let is_worked_on = hands_on && kind.is_some_and(|kind| kind.is_worked_on());
+            if is_worked_on && start(&dirs, path.clone(), may_be_us).is_ok() {
+                return;
+            }
             if kind.is_some_and(|kind| kind.has_view()) || !hands_on {
                 let is_read = |path: &Path| {
                     preview::kind_of(path, &types).is_some_and(|kind| kind.has_view())
@@ -553,8 +557,8 @@ impl Files {
         let asked = path.clone();
         std::thread::spawn(move || {
             let runs = may_run.then(|| runs::look(&dirs, &asked)).flatten();
-            let is_viewed =
-                viewed && preview::kind_of(&asked, &types).is_some_and(|kind| kind.has_view());
+            let is_looked_at = |kind: preview::Kind| kind.has_view() && !kind.is_worked_on();
+            let is_viewed = viewed && preview::kind_of(&asked, &types).is_some_and(is_looked_at);
             let program = is_viewed.then(|| program_for(&dirs, &asked)).flatten();
             let _ = found.send(RowLooked { program, runs });
         });
@@ -1099,6 +1103,44 @@ mod tests {
         ui.dispatch_key(&mut app, &KeyEvent::of(Key::Space));
         until(&mut ui, &mut app, |app| app.open.is_some());
         assert_eq!(way_of(&ui, &app), ["a.png", "bad.png"]);
+    }
+
+    #[test]
+    fn what_is_worked_on_goes_to_its_program_and_is_looked_at_without_one() {
+        // as large as what comes of it is said to be, and the picture of that
+        let long = DOT.len() as u32;
+        let numbers = [1, 1, 1, long].map(u32::to_le_bytes).concat();
+        let work = [b"shots\0\r\n", &numbers[..], DOT, b"and its layers"].concat();
+        let files: [(&str, &[u8]); 2] = [("a.png", DOT), ("b.shots", &work)];
+        let (mut ui, mut app, home) = among("open-work", &files, "b.shots");
+        key(&mut ui, &mut app, Key::Enter);
+        until(&mut ui, &mut app, |app| app.open.is_some());
+        assert_eq!(way_of(&ui, &app), ["a.png", "b.shots"]);
+        key(&mut ui, &mut app, Key::Escape);
+        until(&mut ui, &mut app, |app| app.open.is_none());
+
+        let at = home.parent().unwrap();
+        let (programs, opened) = (at.join("data/applications"), at.join("opened"));
+        fs::create_dir_all(&programs).unwrap();
+        fs::create_dir_all(at.join("data/mime")).unwrap();
+        fs::write(at.join("data/mime/globs2"), "50:application/x-shots:*.shots\n").unwrap();
+        let entry = format!(
+            "[Desktop Entry]\nType=Application\nName=shots\nMimeType=application/x-shots;\n\
+             Exec=/bin/cp %f {}\n",
+            opened.display()
+        );
+        fs::write(programs.join("shots.desktop"), entry).unwrap();
+        key(&mut ui, &mut app, Key::Enter);
+        let limit = Instant::now() + Duration::from_secs(5);
+        while fs::read(&opened).ok().as_ref() != Some(&work) {
+            assert!(Instant::now() < limit, "it was not started");
+            ui.frame(&mut app, &mut Vec::new());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(app.open.is_none());
+        // and Space looks at it all the same
+        ui.dispatch_key(&mut app, &KeyEvent::of(Key::Space));
+        until(&mut ui, &mut app, |app| app.open.is_some());
     }
 
     fn mode(path: &Path) -> u32 {

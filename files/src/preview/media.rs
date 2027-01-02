@@ -13,6 +13,7 @@ use qxtui::terminal::pictures::Still;
 use qxtui::{Color, Point, Size};
 
 use super::cut;
+use super::front::Front;
 use super::header;
 use super::kind::Format;
 use super::thumbs::png;
@@ -23,7 +24,8 @@ pub(super) const UNREADABLE: &str = "ffmpeg finds nothing in it that it can show
 /// What ffmpeg calls the reader of a format.
 fn demuxer(format: Format) -> &'static str {
     match format {
-        Format::Png => "png_pipe",
+        // the one in front of its layers is one too
+        Format::Png | Format::Shots => "png_pipe",
         Format::Jpeg => "jpeg_pipe",
         Format::Webp => "webp_pipe",
         Format::Bmp => "bmp_pipe",
@@ -56,9 +58,16 @@ fn lighter(command: &mut Command, format: Format, look: &Look, least: (f64, f64)
 
 /// `file:` keeps a name from being read as an option or as another protocol.
 fn input(command: &mut Command, format: Format, path: &Path) {
-    let mut url = OsString::from("file:");
+    let front = (format == Format::Shots).then(|| Front::of(path)).flatten();
+    let (by, mut url) = match front {
+        Some(Front { at, .. }) => {
+            let part = format!("subfile,,start,{},end,{},,:file:", at.start, at.end);
+            ("file,subfile", OsString::from(part))
+        }
+        None => ("file", OsString::from("file:")),
+    };
     url.push(path);
-    command.args(["-protocol_whitelist", "file", "-f", demuxer(format), "-i"]).arg(url);
+    command.args(["-protocol_whitelist", by, "-f", demuxer(format), "-i"]).arg(url);
 }
 
 /// What there is in a file.
@@ -557,6 +566,30 @@ mod tests {
         assert_eq!(quoted("it's"), r"it\\\'s");
         assert_eq!(quoted("[x],y;z"), r"\[x\]\,y\;z");
         assert_eq!(quoted("one\ntwo"), "one two");
+    }
+
+    #[test]
+    fn what_shots_keeps_is_seen_as_the_picture_in_front_of_it() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-folders/media-shots");
+        _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        // what stands in its name is no option of what reads it
+        let path = folder.join("a, b,,end,9,,:c.shots");
+        let whole = super::super::front::tests::file((180, 80));
+        fs::write(&path, &whole).unwrap();
+        let (never, format) = (Cancel::default(), Format::Shots);
+        let look = probe(&path, format, &never).unwrap().picture.unwrap();
+        assert_eq!((look.width, look.height), (180.0, 80.0));
+        let fit = fit(&look, Size::new(10, 10), Size::new(8, 16), None);
+        let pixels = still(&path, format, &look, fit, 0.0, &never).unwrap();
+        let image = pixels.as_chunks::<4>().0.iter().filter(|pixel| pixel[3] == 255);
+        assert!(image.clone().count() as i32 >= fit.image.w * (fit.image.h - 2));
+        assert!(image.clone().all(|[r, g, b, _]| *r > 200 && *g < 30 && *b < 30));
+        let small = small(&path, format, 30, Limits::default(), &never).unwrap();
+        assert_eq!(png::size(&small), Some(Size::new(30, 13)));
+        // one that was cut off shows nothing and not what stands behind
+        fs::write(&path, &whole[..60]).unwrap();
+        assert!(probe(&path, format, &never).is_err());
     }
 
     #[test]

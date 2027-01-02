@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
 
+use super::front::Front;
 use super::kind::Format;
 use super::media::Look;
 
@@ -13,12 +14,13 @@ const PARTS: usize = 1000;
 
 /// `None` for whatever isn't plain: ffprobe is asked then.
 pub fn look(path: &Path, format: Format) -> Option<Look> {
-    let read: fn(&mut BufReader<File>) -> Option<(u32, u32)> = match format {
-        Format::Jpeg => jpeg,
-        Format::Png => png,
+    let file = || File::open(path).ok().map(BufReader::new);
+    let (width, height) = match format {
+        Format::Jpeg => jpeg(&mut file()?)?,
+        Format::Png => png(&mut file()?)?,
+        Format::Shots => Front::of(path)?.size,
         _ => return None,
     };
-    let (width, height) = read(&mut BufReader::new(File::open(path).ok()?))?;
     let whole = width > 0 && height > 0;
     whole.then(|| Look {
         width: f64::from(width),

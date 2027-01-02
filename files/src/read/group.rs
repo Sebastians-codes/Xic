@@ -69,7 +69,7 @@ impl Category {
         };
         match ending.as_slice() {
             b"png" | b"jpg" | b"jpeg" | b"gif" | b"webp" | b"svg" | b"avif" | b"bmp" | b"heic"
-            | b"heif" | b"jxl" | b"tif" | b"tiff" | b"ico" | b"psd" => Category::Picture,
+            | b"heif" | b"jxl" | b"tif" | b"tiff" | b"ico" | b"psd" | b"shots" => Category::Picture,
             b"mp4" | b"mkv" | b"webm" | b"mov" | b"avi" | b"m4v" | b"ogv" | b"m2ts" => {
                 Category::Video
             }

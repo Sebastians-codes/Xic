@@ -7,6 +7,8 @@ use std::sync::Arc;
 use qxtui::core::canvas::Sign;
 use qxtui::text::syntax::{self, Language};
 
+use super::front;
+
 /// How many of a file's first bytes [`Kind::of`] wants to see: a tar's mark is the furthest in.
 pub const HEAD: usize = 4096;
 
@@ -40,6 +42,8 @@ pub enum Format {
     Tiff,
     Ico,
     Psd,
+    /// A picture with all its layers, as the editor beside this program keeps it.
+    Shots,
     Avif,
     Heif,
     Jxl,
@@ -111,6 +115,12 @@ impl Kind {
         !matches!(self, Kind::Archive | Kind::Font | Kind::Binary)
     }
 
+    /// Whether it is there to be gone on with: opening it is for the program that made it, and the
+    /// viewer shows it where that isn't there.
+    pub fn is_worked_on(self) -> bool {
+        self == Kind::Picture(Format::Shots)
+    }
+
     /// Whether it is looked at rather than read: a picture, a video or a sound.
     pub fn is_media(self) -> bool {
         matches!(self, Kind::Picture(_) | Kind::Video(_) | Kind::Sound(_))
@@ -145,6 +155,8 @@ fn by_bytes(head: &[u8], mime: &str) -> Option<Kind> {
         Kind::Picture(Format::Ico)
     } else if at(0, b"8BPS") {
         Kind::Picture(Format::Psd)
+    } else if at(0, front::MARK) {
+        Kind::Picture(Format::Shots)
     } else if at(0, b"\xff\x0a") || at(0, b"\0\0\0\x0cJXL \r\n\x87\n") {
         Kind::Picture(Format::Jxl)
     } else if at(4, b"ftyp") {
@@ -280,6 +292,7 @@ mod tests {
         assert_eq!(Kind::of("image/png", b"just words"), Kind::Text);
         assert_eq!(Kind::of(BYTES, b"fLaC\0\0\0\x22"), Kind::Sound(Format::Flac));
         assert_eq!(Kind::of("video/mp4", b"%PDF-1.7\n"), Kind::Pdf);
+        assert_eq!(Kind::of(BYTES, b"shots\0\r\n\x01\0\0\0"), Kind::Picture(Format::Shots));
         // a playlist would send its reader to other files
         assert_eq!(Kind::of("video/mp4", b"#EXTM3U\n/etc/passwd\n"), Kind::Text);
     }

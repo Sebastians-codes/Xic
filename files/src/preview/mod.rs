@@ -17,6 +17,7 @@ mod epub;
 mod find;
 mod flow;
 mod foot;
+mod front;
 mod header;
 mod html;
 pub mod kind;

@@ -33,6 +33,9 @@ QxFiles says what it must be able to do, not how.
   `--select` only ever picks, as "show in folder" does.
 - It is the default for nothing by itself: the entry has no `MimeType`, and xiq's settings offer it for
   what `X-Xic-Opens` names there. What the viewer learns to show is named there too.
+- A `.shots` file, a picture with its layers, has what it looks like in front of them (`preview::front`),
+  and that is what is shown, small and large. Opening one is for shots, which goes on with it; where
+  there is none, the viewer has it.
 - It never starts itself for a file it could not show, in no window: two that hand on to each other
   would do so for ever (`open::is_us`).
 - `xdg-open` starts it without a terminal. It then opens a window with itself in it.
