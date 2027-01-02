@@ -1,4 +1,8 @@
-//! The whole window without a terminal: a hand and keys in, marks and rows of text out.
+//! The whole window without a terminal: a hand and keys in, marks and rows of text out. Places are in
+//! cells of the room the picture has.
+
+mod any;
+mod layers;
 
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
@@ -6,8 +10,14 @@ use std::time::Duration;
 use qxtui::anim::Clock;
 use qxtui::terminal::{MouseEvent, MouseKind};
 
+use super::lay::{Laid, Thing};
+use super::signs::Draws;
 use super::*;
+use crate::layers::Layer;
 use crate::pixels::{Pixels, word};
+use crate::stand::GROUNDS;
+use crate::tune::Knob;
+use crate::view::sides;
 
 struct Rig {
     ui: Ui<Shots>,
@@ -17,6 +27,9 @@ struct Rig {
 }
 
 const GREY: u32 = 0xff5a_5a5a;
+const GREEN: u32 = 0xff00_c040;
+/// What is on the left half of [`Rig::halves`].
+const SAND: u32 = 0xffd8_b080;
 
 /// What is held with the mouse.
 const FREE: [bool; 2] = [false; 2];
@@ -24,9 +37,15 @@ const SHIFT: [bool; 2] = [true, false];
 const CTRL: [bool; 2] = [false, true];
 
 impl Rig {
-    /// On a picture of 800 by 400, which 100 cells by 30 of 10 by 20 pixels show as it is.
+    /// On a picture of 800 by 400, which is shown as it is.
     fn new() -> Self {
-        Self::of(100, 30, Ok(Base::new(Pixels { w: 800, h: 400, of: vec![GREY; 800 * 400] })))
+        Self::of(100, 40, Ok(Base::new(Pixels { w: 800, h: 400, of: vec![GREY; 800 * 400] })))
+    }
+
+    /// On one that has another colour on its left half.
+    fn halves() -> Self {
+        let of = (0..800 * 400).map(|at| if at % 800 < 400 { SAND } else { GREY }).collect();
+        Self::of(100, 40, Ok(Base::new(Pixels { w: 800, h: 400, of })))
     }
 
     fn of(w: i32, h: i32, base: Result<Base, String>) -> Self {
@@ -38,7 +57,9 @@ impl Rig {
             to.send(Pixels::of_png(png).unwrap()).map_err(|_| "nobody has it".to_owned())
         };
         let source = Source::File("/nowhere/xic-1.png".into());
-        let app = build(&mut ui, (source, base), Arc::new(deliver));
+        // what was copied elsewhere: all of it in one colour
+        let fetch = || Ok(Pixels { w: 200, h: 100, of: vec![GREEN; 200 * 100] });
+        let app = build(&mut ui, (source, base), (Arc::new(deliver), Arc::new(fetch)));
         let mut rig = Self { ui, app, copied };
         rig.settle();
         rig
@@ -80,6 +101,12 @@ impl Rig {
     }
 
     fn mouse(&mut self, kind: MouseKind, (x, y): (i32, i32), button: i32, held: [bool; 2]) {
+        let Point { x: left, y: top } = self.app.stage;
+        self.mouse_at(kind, (x + left, y + top), button, held);
+    }
+
+    /// The same anywhere in the window.
+    fn mouse_at(&mut self, kind: MouseKind, (x, y): (i32, i32), button: i32, held: [bool; 2]) {
         let [shift, ctrl] = held;
         let event = MouseEvent { x, y, button, kind, px: -1, py: -1, shift, ctrl, alt: false };
         self.ui.dispatch_mouse(&mut self.app, &event);
@@ -116,39 +143,93 @@ impl Rig {
         self.text().contains(of)
     }
 
-    /// Clicks on a text of the first row or the last.
+    /// Clicks on the first text of the window that says so.
     fn click_on(&mut self, of: &str) {
         let text = self.text();
         let found = text.lines().zip(0..).find_map(|(row, y)| {
             let at = row.find(of)?;
             Some((row[..at].chars().count() as i32, y))
         });
-        self.click(found.unwrap_or_else(|| panic!("{of} is not in\n{text}")));
+        let at = found.unwrap_or_else(|| panic!("{of} is not in\n{text}"));
+        self.mouse_at(MouseKind::Press, at, 0, FREE);
+        self.mouse_at(MouseKind::Release, at, 0, FREE);
     }
 
-    fn marks(&self) -> &[crate::marks::Mark] {
-        &self.app.history.now.marks
+    /// Where something beside the picture is in the window.
+    fn on_board(&self, of: Thing) -> (i32, i32) {
+        let Parts { top, tools, above, beside, .. } = self.app.parts;
+        let all =
+            [(Side::Top, top), (Side::Tools, tools), (Side::Panel, above), (Side::Panel, beside)];
+        all.into_iter()
+            .find_map(|(side, id)| {
+                let rect = self.ui.rect(id);
+                let size = [rect.w, rect.h];
+                if size.contains(&0) {
+                    return None;
+                }
+                let laid = Laid::of(side, self.app.plan, size, &self.app.shows());
+                let area = laid.place(of)?;
+                Some((area.x + rect.x, area.y + rect.y))
+            })
+            .unwrap_or_else(|| panic!("{of:?} is not there"))
+    }
+
+    fn press_on(&mut self, of: Thing) {
+        let at = self.on_board(of);
+        self.mouse_at(MouseKind::Motion, at, 0, FREE);
+        self.mouse_at(MouseKind::Press, at, 0, FREE);
+        self.mouse_at(MouseKind::Release, at, 0, FREE);
+    }
+
+    fn layers(&self) -> &[Layer] {
+        &self.app.history.now.layers
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.layers().iter().map(Layer::name).collect()
+    }
+
+    fn marks(&self) -> Vec<Mark> {
+        self.app.history.now.marks().cloned().collect()
+    }
+
+    /// The cell in which a place of the picture is seen.
+    fn cell(&self, at: At) -> (i32, i32) {
+        let [x, y] = self.app.view.shown(at);
+        ((x / 10.0).floor() as i32, (y / 20.0).floor() as i32)
+    }
+
+    fn act(&mut self, act: Act) {
+        self.ui.sender().post(Msg::Act(act));
+        self.settle();
     }
 
     /// Where a cell is in the picture.
     fn place(&self, (x, y): (i32, i32)) -> At {
-        // the tools have the first two rows
-        self.app.view.place([x as f32 * 10.0 + 5.0, (y - 2) as f32 * 20.0 + 10.0])
+        self.app.view.place([x as f32 * 10.0 + 5.0, y as f32 * 20.0 + 10.0])
     }
 }
 
 #[test]
 fn any_window_shows_what_it_can() {
-    for (w, h) in [(1, 1), (20, 4), (60, 16), (80, 24), (200, 60)] {
+    for (w, h) in [(1, 1), (20, 4), (60, 16), (80, 24), (94, 34), (130, 30), (200, 60)] {
         let base = Base::new(Pixels { w: 800, h: 400, of: vec![GREY; 800 * 400] });
         let mut rig = Rig::of(w, h, Ok(base));
         rig.drag((w / 3, h / 2), (w / 2, h / 2 + 1));
+        for (tool, _, key) in Tool::ALL {
+            rig.press(KeyEvent::of_char(key));
+            assert!(rig.app.tool == tool);
+            rig.jobs();
+            rig.key(Key::Tab);
+            rig.jobs();
+            rig.key(Key::Tab);
+        }
         if w >= 60 {
-            assert!(rig.has("marker") && rig.has("copy and close"), "{w}x{h}\n{}", rig.text());
+            assert!(rig.has("copy and close"), "{w}x{h}\n{}", rig.text());
         }
     }
     let rig = Rig::new();
-    assert!(rig.has("800 × 400   100 %"), "{}", rig.text());
+    assert!(rig.has("800 × 400   100 %") && rig.has("xic-1.png"), "{}", rig.text());
     let rig = Rig::of(90, 24, Err("That file is no picture".into()));
     assert!(rig.has("That file is no picture") && !rig.has("copy and close"));
 }
@@ -156,24 +237,26 @@ fn any_window_shows_what_it_can() {
 #[test]
 fn each_tool_draws_its_own_and_undo_takes_it_back() {
     let mut rig = Rig::new();
-    for (nth, letter) in "abpmlt".chars().enumerate() {
+    let keys = "albopmtnusz";
+    for (nth, letter) in keys.chars().enumerate() {
         rig.press(KeyEvent::of_char(letter));
-        let y = 5 + nth as i32 * 3;
-        rig.drag((20, y), (40, y + 2));
+        let y = 5 + nth as i32;
+        rig.drag_with((20 + nth as i32 * 3, y), (40 + nth as i32 * 3, y + 7), 0, CTRL);
         if letter == 't' {
             rig.typed("hi f2");
             rig.key(Key::Enter);
         }
         assert_eq!(rig.marks().len(), nth + 1, "{letter}");
+        assert_eq!(Tool::of(&rig.marks()[nth]), rig.app.tool);
     }
     let marks = rig.marks();
-    assert_eq!(marks[0].what, What::Arrow([rig.place((20, 5)), rig.place((40, 7))]));
-    assert!(matches!(marks[1].what, What::Box { is_full: false, .. }));
-    assert!(matches!(&marks[2].what, What::Pen { way, is_marker: false } if way.len() == 3));
-    assert!(matches!(marks[3].what, What::Pen { is_marker: true, .. }));
-    assert!(matches!(marks[4].what, What::Blur(_)));
-    assert!(matches!(&marks[5].what, What::Text { says, .. } if says == "hi f2"));
-    for left in (0..6).rev() {
+    assert_eq!(marks[0].what, What::Arrow([rig.place((20, 5)), rig.place((40, 12))]));
+    assert!(matches!(&marks[4].what, What::Pen { way, is_marker: false } if way.len() == 3));
+    assert!(matches!(&marks[6].what, What::Text { says, .. } if says == "hi f2"));
+    assert_eq!(marks[7].what, What::Number(rig.place((61, 19)), 1));
+    let zoom = What::Zoom { from: rig.place((50, 15)), to: rig.place((70, 22)) };
+    assert_eq!(marks[10].what, zoom);
+    for left in (0..keys.len()).rev() {
         rig.ctrl('z');
         assert_eq!(rig.marks().len(), left);
     }
@@ -185,7 +268,7 @@ fn each_tool_draws_its_own_and_undo_takes_it_back() {
 fn a_mark_is_moved_pulled_and_coloured_after_it_was_drawn() {
     let mut rig = Rig::new();
     rig.drag((20, 5), (40, 5));
-    assert_eq!(rig.app.chosen, Some(0));
+    assert_eq!(rig.app.chosen, Some(1));
     rig.press(KeyEvent::of_char('3'));
     assert_eq!(rig.marks()[0].color, COLORS[2]);
     rig.press(KeyEvent::of_char('+'));
@@ -265,6 +348,39 @@ fn a_piece_is_cut_out_and_gone_on_with() {
 }
 
 #[test]
+fn a_text_is_pulled_larger_by_a_corner_in_one_step() {
+    let mut rig = Rig::new();
+    if rig.app.fonts.is_none() {
+        return;
+    }
+    rig.typed("t");
+    rig.click((20, 8));
+    rig.typed("look here");
+    rig.key(Key::Enter);
+    let was = rig.marks()[0].clone();
+    // the cell a place of the picture is shown in
+    let cell = |rig: &Rig, at: At| {
+        let [x, y] = rig.app.view.shown(at);
+        ((x / 10.0) as i32, (y / 20.0) as i32)
+    };
+    let [first, _, last, _] = was.places()[..] else { panic!() };
+    let (x, y) = cell(&rig, last);
+    rig.drag((x, y), (x + 20, y + 4));
+    let now = rig.marks()[0].clone();
+    assert!(now.wide > was.wide * 1.5, "{} {}", was.wide, now.wide);
+    assert!((now.places()[0][0] - first[0]).abs() < 0.01, "it goes on from where it began");
+    let What::Text { says, room, .. } = &now.what else { panic!() };
+    let real = rig.app.fonts.as_ref().unwrap().room(says, crate::marks::letters(now.wide));
+    assert!(
+        (real[0] - room[0]).abs() < 0.5 && (real[1] - room[1]).abs() < 0.5,
+        "{real:?} {room:?}"
+    );
+    assert!(rig.app.typing.is_none());
+    rig.ctrl('z');
+    assert_eq!(rig.marks()[0], was);
+}
+
+#[test]
 fn a_text_is_written_changed_and_gone_if_nothing_is_in_it() {
     let mut rig = Rig::new();
     if rig.app.fonts.is_none() {
@@ -318,6 +434,7 @@ fn what_was_drawn_is_on_the_clipboard() {
     let mut rig = Rig::new();
     rig.typed("bf");
     rig.drag((30, 7), (60, 17));
+    assert!(rig.marks()[0].is_other);
     rig.ctrl('c');
     assert!(!rig.app.is_closed);
     rig.jobs();
@@ -374,13 +491,200 @@ fn the_wheel_looks_closer_and_its_button_moves_the_picture() {
 }
 
 #[test]
-fn what_is_in_the_bar_can_be_clicked() {
+fn what_is_on_the_board_can_be_clicked() {
     let mut rig = Rig::new();
-    rig.click_on("blur");
-    assert!(rig.app.tool == Tool::Blur);
-    rig.click_on("•");
-    assert_eq!(rig.app.wide, 1);
+    rig.press_on(Thing::Tool(Tool::Oval));
+    assert!(rig.app.tool == Tool::Oval);
+    rig.press_on(Thing::Wide(2));
+    rig.press_on(Thing::Color(3));
+    rig.click_on("filled");
     rig.drag((20, 5), (40, 9));
-    rig.click_on("undo");
+    let of = |rig: &Rig| {
+        let mark = &rig.marks()[0];
+        (mark.color, mark.wide, mark.is_other)
+    };
+    assert_eq!(of(&rig), (COLORS[3], WIDES[2], true));
+    // and it is changed after
+    rig.press_on(Thing::Wide(0));
+    rig.click_on("outline");
+    assert_eq!(of(&rig), (COLORS[3], WIDES[0], false));
+    for _ in 0..3 {
+        rig.click_on("undo");
+    }
     assert!(rig.marks().is_empty());
+}
+
+#[test]
+fn what_there_is_to_set_is_that_of_the_chosen_mark() {
+    let mut rig = Rig::new();
+    rig.typed("l4");
+    rig.drag((20, 5), (40, 5));
+    rig.typed("b1");
+    rig.drag((20, 10), (40, 12));
+    assert_eq!(rig.app.set(), (Some(0), Some(1), false));
+    rig.click((30, 5));
+    assert!(rig.app.tool == Tool::Box && rig.app.subject() == Tool::Line);
+    assert!(rig.app.set().0 == Some(3) && rig.has("dashed"), "{}", rig.text());
+    rig.typed("f");
+    assert!(rig.marks()[0].is_other && !rig.marks()[1].is_other);
+    // doubled, it is the one that is chosen, and can go below the others
+    rig.ctrl('d');
+    assert_eq!((rig.marks().len(), rig.app.chosen), (3, Some(2)));
+    rig.typed("[[[");
+    assert_eq!(rig.app.chosen, Some(0));
+    rig.key(Key::Delete);
+    assert_eq!(rig.marks().len(), 2);
+}
+
+#[test]
+fn numbers_go_on_from_the_last() {
+    let mut rig = Rig::new();
+    rig.typed("n");
+    for x in [20, 30, 40] {
+        rig.click((x, 8));
+    }
+    let of = |rig: &Rig| -> Vec<u32> {
+        let number = |mark: &Mark| if let What::Number(_, n) = mark.what { n } else { 0 };
+        rig.marks().iter().map(number).collect()
+    };
+    assert_eq!(of(&rig), [1, 2, 3]);
+    rig.click((20, 8));
+    rig.key(Key::Delete);
+    rig.click((50, 8));
+    assert_eq!(of(&rig), [2, 3, 4]);
+}
+
+#[test]
+fn a_colour_is_taken_from_the_picture() {
+    let mut rig = Rig::new();
+    rig.press_on(Thing::Color(OWN));
+    assert!(rig.app.picks);
+    rig.mouse(MouseKind::Motion, (30, 9), 0, FREE);
+    assert!(rig.has("#5a5a5a"), "{}", rig.text());
+    rig.click((30, 9));
+    assert!(!rig.app.picks && rig.marks().is_empty());
+    rig.drag((20, 5), (40, 9));
+    assert_eq!((rig.marks()[0].color, rig.app.set().0), ([0x5a; 3], Some(OWN)));
+    rig.typed("i");
+    rig.key(Key::Escape);
+    assert!(!rig.app.picks && !rig.app.is_closed);
+}
+
+#[test]
+fn a_piece_is_cut_in_a_shape() {
+    let mut rig = Rig::new();
+    rig.typed("c2");
+    assert_eq!(rig.app.kept(), [[200.0, 0.0], [600.0, 400.0]]);
+    rig.click_on("16:9");
+    let [w, h] = sides(rig.app.kept());
+    assert!((w / h - 16.0 / 9.0).abs() < 0.02 && w > 500.0, "{w} {h}");
+    rig.click_on("16:9");
+    let [w, h] = sides(rig.app.kept());
+    assert!((h / w - 16.0 / 9.0).abs() < 0.02 && rig.has("9:16"), "{w} {h}");
+    rig.key(Key::Delete);
+    assert_eq!(rig.app.kept(), rig.app.all());
+    // as it is drawn
+    rig.typed("2");
+    rig.key(Key::Delete);
+    rig.drag((30, 7), (40, 20));
+    assert_eq!(sides(rig.app.kept()), [260.0, 260.0]);
+    rig.click_on("free");
+    rig.drag((30, 7), (35, 7));
+    assert_eq!(sides(rig.app.kept()), [210.0, 260.0]);
+}
+
+#[test]
+fn a_turned_picture_has_its_marks_where_they_were() {
+    let mut rig = Rig::new();
+    rig.typed("b");
+    rig.drag((20, 7), (30, 10));
+    let before = rig.marks()[0].area();
+    rig.typed("c");
+    rig.press_on(Thing::Sign(Act::Turn(Turn::Right), Draws::Right));
+    assert_eq!(rig.app.all()[1], [400.0, 800.0]);
+    let after = rig.marks()[0].area();
+    assert_eq!((after[0][1], after[1][0]), (before[0][0], 400.0 - before[0][1]));
+    rig.press_on(Thing::Sign(Act::Turn(Turn::Left), Draws::Left));
+    assert_eq!(rig.marks()[0].area(), before);
+    // it leans by its dial, and each of its marks with it
+    for _ in 0..3 {
+        rig.press(KeyEvent { shift: true, ..KeyEvent::of(Key::Right) });
+    }
+    assert!(rig.app.history.now.shape.lean == 30 && rig.has("+3.0°"), "{}", rig.text());
+    assert!(rig.app.all()[1][0] < 800.0);
+    rig.ctrl('z');
+    assert_eq!((rig.app.history.now.shape.lean, rig.marks()[0].area()), (0, before));
+}
+
+#[test]
+fn light_is_slid_with_the_mouse_and_with_keys() {
+    let mut rig = Rig::new();
+    rig.typed("g");
+    let warmth = Dial::Tune(Knob::Warmth);
+    let (x, y) = rig.on_board(Thing::Dial(warmth));
+    let of = |rig: &Rig, knob| rig.app.history.now.tune.of(knob);
+    rig.mouse_at(MouseKind::Press, (x + 12, y), 0, FREE);
+    assert!(of(&rig, Knob::Warmth) < 0 && rig.app.holds == Some(warmth));
+    rig.mouse_at(MouseKind::Motion, (x + 27, y + 4), 0, FREE);
+    assert_eq!(of(&rig, Knob::Warmth), 100);
+    rig.mouse_at(MouseKind::Release, (x + 27, y + 4), 0, FREE);
+    assert!(rig.app.holds.is_none());
+    // the keys go on with that one, and then with the next
+    rig.key(Key::Left);
+    rig.key(Key::Left);
+    rig.key(Key::Down);
+    rig.press(KeyEvent { shift: true, ..KeyEvent::of(Key::Right) });
+    assert_eq!((of(&rig, Knob::Warmth), of(&rig, Knob::Tint)), (98, 10));
+    rig.ctrl('z');
+    assert_eq!((of(&rig, Knob::Warmth), of(&rig, Knob::Tint)), (98, 0));
+    rig.ctrl('z');
+    assert_eq!(of(&rig, Knob::Warmth), 100, "what was slid by keys is one step");
+    rig.ctrl('z');
+    assert!(!rig.app.history.can_go_back());
+    rig.ctrl('y');
+    rig.mouse_at(MouseKind::Press, (x, y), 2, FREE);
+    assert_eq!(of(&rig, Knob::Warmth), 0);
+}
+
+#[test]
+fn looks_and_grounds_are_chosen_from_small_pictures() {
+    let mut rig = Rig::new();
+    rig.typed("k");
+    rig.jobs();
+    assert!(rig.has("mono") && rig.app.small.get(Dial::Look, 6).is_some(), "{}", rig.text());
+    rig.click_on("mono");
+    assert_eq!(rig.app.history.now.tune, tune::LOOKS[6].1);
+    // held, the picture is as it was
+    rig.mouse(MouseKind::Press, (30, 9), 0, FREE);
+    assert!(rig.app.looks_back);
+    rig.mouse(MouseKind::Release, (30, 9), 0, FREE);
+    assert!(!rig.app.looks_back && rig.marks().is_empty());
+    rig.key(Key::Left);
+    assert_eq!(rig.app.history.now.tune, tune::LOOKS[5].1);
+
+    rig.typed("r3");
+    rig.jobs();
+    let stand = rig.app.history.now.stand.unwrap();
+    assert_eq!(Some(stand.ground), GROUNDS[2].1);
+    let [w, _] = scene::result(rig.app.size(), &rig.app.history.now);
+    assert!(w > 800 && rig.app.small.get(Dial::Ground, 7).is_some());
+    rig.key(Key::Down);
+    rig.press(KeyEvent { shift: true, ..KeyEvent::of(Key::Right) });
+    assert_eq!(rig.app.history.now.stand.unwrap().margin, stand.margin + 10);
+    rig.typed("1");
+    assert!(rig.app.history.now.stand.is_none());
+}
+
+#[test]
+fn what_is_asked_for_while_it_is_busy_comes_after() {
+    let mut rig = Rig::new();
+    rig.drag((20, 5), (40, 9));
+    rig.ctrl('c');
+    rig.typed("b");
+    rig.drag((20, 12), (40, 16));
+    rig.key(Key::Enter);
+    rig.jobs();
+    rig.jobs();
+    assert!(rig.app.is_closed && rig.copied.try_iter().count() == 2);
+    assert!(!rig.app.has_changes(), "the second has all that was drawn");
 }

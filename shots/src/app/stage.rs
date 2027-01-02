@@ -1,27 +1,25 @@
 //! The picture with what is drawn on it, as large as there is room for it.
 
 use std::sync::Arc;
-use std::time::Duration;
 
+use desk::Beat;
 use desk::glide::{go, part, quick};
-use qxtui::anim::{AnimId, Repeat, Transition};
 use qxtui::core::canvas::Canvas;
-use qxtui::core::{Cx, Flags, Picture, Styled, View as Look, Widget};
+use qxtui::core::{Cx, Drag, DropEffect, Flags, Picture, Styled, View as Look, Widget, WidgetId};
 use qxtui::render::TextStyle;
 use qxtui::terminal::pictures::Format;
 use qxtui::terminal::{MouseEvent, MouseKind, PointerShape};
 use qxtui::{Point, Rect, Size};
 
+use super::dial::Dial;
 use super::hand::{Edge, Held, Under};
-use super::{Shots, Tool, pixels};
+use super::menus::{self, Of};
+use super::tools::Tool;
+use super::{Msg, Shots, pixels};
 use crate::history::Doc;
-use crate::marks::What;
 use crate::painter::{Painter, Shown};
 use crate::view::{At, View};
 
-const BEAT: u32 = 1;
-/// How long a frame may have been, where nothing moved before it.
-const FRAME: f32 = 1.0 / 120.0;
 /// How much is seen of what is cut away.
 const AROUND: f32 = 0.3;
 /// How much nearer a notch of the wheel goes.
@@ -36,8 +34,7 @@ pub struct StageView {
     /// How much is seen of the frame around a piece.
     frame: f32,
     shown: Option<Shown>,
-    last: Duration,
-    beat: Option<AnimId>,
+    beat: Beat,
     pointer: Option<At>,
 }
 
@@ -90,6 +87,7 @@ impl Widget<Shots> for StageView {
             focusable: true,
             clickable: true,
             captures_mouse: true,
+            takes_right_button: true,
             as_painted: true,
             ..Flags::default()
         }
@@ -103,16 +101,15 @@ impl Widget<Shots> for StageView {
             return;
         }
         let sides = [room.w as f32, room.h as f32];
-        if cx.app.has_room(sides) {
-            // it is another window: nothing glides to where it is
+        cx.app.stage = Point::new(rect.x, rect.y);
+        let is_new = cx.app.has_room(sides);
+        if std::mem::take(&mut cx.app.jumps) || is_new {
+            // it is another window or lies in another way: nothing glides to where it is
             self.view = None;
+            // what is said of it elsewhere was painted before
+            cx.app.repaint(&mut cx.ui);
         }
-        let now = cx.ui.clock_mut().now();
-        let since = match self.beat {
-            Some(_) => now.saturating_sub(self.last).as_secs_f32().min(0.1),
-            None => FRAME,
-        };
-        self.last = now;
+        let since = self.beat.since(cx);
         let goal = cx.app.view;
         let seen = self.view.get_or_insert(goal);
         // in the hand it goes along at once
@@ -120,25 +117,15 @@ impl Widget<Shots> for StageView {
         let mut moving = glide(seen, goal, sides, quick);
         let is_cutting = cx.app.tool == Tool::Cut;
         moving |= go(&mut self.frame, if is_cutting { 1.0 } else { 0.0 }, part(since * 2.0), 0.01);
-        match (moving, self.beat) {
-            (true, None) => {
-                let endless = Transition {
-                    duration: Duration::from_secs(1),
-                    repeat: Repeat::Loop,
-                    ..Transition::default()
-                };
-                self.beat = Some(cx.ui.animate(BEAT, 0.0, 1.0, endless));
-            }
-            (false, Some(beat)) => {
-                cx.ui.cancel(beat);
-                self.beat = None;
-            }
-            _ => {}
+        self.beat.goes_on(cx, moving);
+        let now = &cx.app.history.now;
+        let doc = if cx.app.looks_back { &now.bare() } else { now };
+        if *self.doc != *doc {
+            self.doc = Arc::new(doc.clone());
         }
-        if *self.doc != cx.app.history.now {
-            self.doc = Arc::new(cx.app.history.now.clone());
-        }
-        let chosen = cx.app.chosen.and_then(|nth| self.doc.marks.get(nth));
+        let app = &*cx.app;
+        let chosen = app.mark().filter(|_| !app.looks_back && app.has_mark());
+        let has_handles = matches!(app.tool, Tool::Move | Tool::Fade) && !app.looks_back;
         let accent = cx.ui.theme().accent.to_rgb();
         let shown = Shown {
             doc: Arc::clone(&self.doc),
@@ -147,20 +134,29 @@ impl Widget<Shots> for StageView {
             around: self.frame * AROUND,
             frame: self.frame,
             places: match chosen {
-                // a text has no corners, but one sees which it is
-                Some(mark) if matches!(mark.what, What::Text { .. }) && cx.app.typing.is_none() => {
-                    crate::marks::corners(mark.area()).to_vec()
-                }
+                // a text that has only begun has nothing to pull yet
+                Some(mark) if mark.is_slip(0.0) => Vec::new(),
                 Some(mark) => mark.places(),
+                None if has_handles && app.mark().is_none() => app.handles(),
                 None => Vec::new(),
             },
             caret: cx.app.caret(),
             accent: [accent.r(), accent.g(), accent.b()],
-            is_still: !moving,
+            is_still: !moving && cx.app.holds.is_none(),
+            is_cutting,
+            is_turning: cx.app.holds == Some(Dial::Lean),
+            counts: cx.app.tool == Tool::Light,
+            masks: cx.app.chosen.filter(|_| cx.app.on_mask),
+            brush: match self.pointer {
+                Some(at) if cx.app.tool.paints() => Some((seen.place(at), cx.app.brush_wide())),
+                _ => None,
+            },
         };
         if self.picture.is_none() {
             let (picture, frames) = cx.ui.video(room, Format::Bgra);
-            let painter = Painter::start(frames, base, cx.app.fonts.clone());
+            let sender = cx.ui.sender();
+            let tell = Box::new(move |lights| sender.post(Msg::Lights(Box::new(lights))));
+            let painter = Painter::start(frames, base, cx.app.fonts.clone(), tell);
             self.picture = Some((picture, painter));
             self.shown = None;
         }
@@ -178,7 +174,9 @@ impl Widget<Shots> for StageView {
             Under::Mark | Under::Cut(Edge::Corner(_) | Edge::Inside) => Some(PointerShape::Hand),
             Under::Cut(Edge::Left | Edge::Right) => Some(PointerShape::ResizeAcross),
             Under::Cut(Edge::Top | Edge::Foot) => Some(PointerShape::ResizeDown),
-            Under::Nothing => (cx.app.tool == Tool::Text).then_some(PointerShape::Text),
+            Under::Nothing | Under::Brush => {
+                (cx.app.tool == Tool::Text).then_some(PointerShape::Text)
+            }
         }
     }
 
@@ -187,10 +185,18 @@ impl Widget<Shots> for StageView {
         let held = Held { shift: event.shift, ctrl: event.ctrl };
         self.pointer = Some(at);
         match event.kind {
-            MouseKind::Press if event.button == 0 => cx.app.press(at, held),
+            MouseKind::Press if event.button == 0 => cx.app.press(&mut cx.ui, at, held),
+            MouseKind::Press if event.button == 2 && cx.app.has_menu(at) => {
+                let place = Point::new(event.x, event.y);
+                let of = if cx.app.history.now.pick.is_some() { Of::Pick } else { Of::Layer };
+                menus::open(&mut cx.ui, cx.app, of, place);
+            }
             // the wheel's button and the right one move the picture
             MouseKind::Press if event.button <= 2 => cx.app.take_picture(at),
-            MouseKind::Motion => cx.app.moved(at, held),
+            MouseKind::Motion => {
+                cx.app.point(at);
+                cx.app.moved(at, held);
+            }
             MouseKind::Release => cx.app.let_go(),
             MouseKind::WheelUp => cx.app.nearer(NOTCH, at),
             MouseKind::WheelDown => cx.app.nearer(1.0 / NOTCH, at),
@@ -198,6 +204,26 @@ impl Widget<Shots> for StageView {
         }
         cx.app.repaint(&mut cx.ui);
         true
+    }
+
+    fn pointer_left(&mut self, cx: &mut Cx<'_, Shots, ()>, _to: WidgetId) {
+        self.pointer = None;
+        cx.ui.repaint();
+    }
+
+    fn drag_over(
+        &mut self,
+        _cx: &mut Cx<'_, Shots, ()>,
+        drag: &mut Drag,
+        _at: Point,
+    ) -> DropEffect {
+        if drag.has_files() { DropEffect::Copy } else { DropEffect::None }
+    }
+
+    fn dropped(&mut self, cx: &mut Cx<'_, Shots, ()>, drag: &Drag, _at: Point, _as: DropEffect) {
+        for path in drag.files() {
+            cx.app.place_file(&mut cx.ui, path);
+        }
     }
 
     fn paste(&mut self, cx: &mut Cx<'_, Shots, ()>, text: &str) -> bool {

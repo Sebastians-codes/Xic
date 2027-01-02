@@ -10,10 +10,12 @@ A Wayland desktop in six programs, written in Rust.
   and settings. It runs on niri and Hyprland too.
 - **pulse** is the resource manager: the machine as a heartbeat, the frames of
   the games that run, and the last day to look back at.
-- **files** is the file manager.
+- **files** is the file manager. It shows pictures, videos and PDFs too, and can
+  be chosen to open them (Settings, Default apps).
 - **copies** has what you copied, texts and pictures, to copy it again.
-- **shots** is for a screenshot: cut it, point at something, blur what is
-  nobody's business.
+- **shots** edits pictures: cut a screenshot, point at something and blur what is
+  nobody's business, or work on a photo in layers, with masks, filters, brushes
+  and a magic wand.
 
 The last four are programs for the terminal, and start in the one you choose.
 
@@ -66,7 +68,7 @@ What it installs, if it is not there yet:
 | X11 programs, Steam among them | `xwayland-satellite` |
 | Screen sharing, file choosers in apps | `xdg-desktop-portal-gtk` |
 | To build hyq, with `--terminal hyq` | `make`, `clang`, `lld` |
-| The rest | `ffmpeg` (editing clips), `fd` (finding files in the launcher), `curl` (album covers), `libnotify`, `xdg-utils`, `xdg-terminal-exec` (GTK apps open the terminal you chose), `brightnessctl` (laptops) |
+| The rest | `ffmpeg` (editing clips, opening photos), `fd` (finding files in the launcher), `curl` (album covers), `libnotify`, `xdg-utils`, `xdg-terminal-exec` (GTK apps open the terminal you chose), `brightnessctl` (laptops) |
 
 To do without some of it, get the others yourself and run
 `sh install.sh --no-packages`.

@@ -1,14 +1,14 @@
-# No MimeType: naming PNGs here would make shots open them on every desktop where
+# No MimeType: naming pictures here would make shots open them on every desktop where
 # no other choice is saved.
 [Desktop Entry]
 Type=Application
 Name=shots
-GenericName=Screenshot Editor
-Comment=Cut a screenshot, point at things in it, hide what is private
+GenericName=Picture Editor
+Comment=Cut, turn and light a picture, point at things in it, hide what is private
 Exec=@BIN@ %f
 Icon=shots
 Terminal=true
 Categories=Graphics;
-Keywords=screenshot;crop;arrow;blur;annotate;
+Keywords=image;photo;edit;screenshot;crop;rotate;arrow;blur;annotate;
 StartupNotify=false
 StartupWMClass=xic.shots

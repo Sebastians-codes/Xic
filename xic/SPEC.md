@@ -675,9 +675,9 @@ they are changed; tests hold both against what the keys do.
 - The picture goes on the clipboard as `image/png`, where it stays until
   something else is copied, and into `~/Pictures/Screenshots`.
 - A notification says so, and its Edit button opens the picture in `shots`, a
-  floating window to cut it, point at things in it and blur what is nobody's
-  business. What comes of it is copied (Enter) or saved beside it (Ctrl+S); the
-  picture itself stays as it is.
+  floating window to cut, turn and light it, point at things in it, blur what is
+  nobody's business, and work on it in layers. What comes of it is copied
+  (Enter) or saved beside it (Ctrl+S); the picture itself stays as it is.
 - Clients get neither keys nor pointer meanwhile, and what they had held down
   is released first. Never while locked; locking, a monitor coming or going, or
   losing the keyboard ends the picking.

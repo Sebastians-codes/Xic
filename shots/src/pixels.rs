@@ -5,6 +5,8 @@ use std::sync::Arc;
 use qxtui::Size;
 use qxtui::terminal::pictures::{Format, Still};
 
+use crate::draw::Sheet;
+
 /// Rows of pixels from the top, each a word of alpha, red, green and blue. The colours are not
 /// multiplied with the alpha.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -87,17 +89,31 @@ impl Pixels {
     /// The same at half the size, each pixel the mean of four.
     pub fn halved(&self) -> Self {
         let (w, h) = (self.w.div_ceil(2), self.h.div_ceil(2));
-        let mut of = Vec::with_capacity(w * h);
-        for y in 0..h {
-            for x in 0..w {
-                let (right, below) = ((x * 2 + 1).min(self.w - 1), (y * 2 + 1).min(self.h - 1));
-                let at = |x: usize, y: usize| self.of[y * self.w + x];
-                let four = [at(x * 2, y * 2), at(right, y * 2), at(x * 2, below), at(right, below)];
-                of.push(mean(four.into_iter().map(|pixel| (pixel, 1.0))));
+        let mut out = Self::clear(w, h);
+        Sheet { w, h, of: &mut out.of }.in_rows(|first, part| {
+            for (row, pixels) in part.chunks_exact_mut(w).enumerate() {
+                let y = (first + row) * 2;
+                let line = |y: usize| &self.of[y.min(self.h - 1) * self.w..][..self.w];
+                let (top, foot) = (line(y), line(y + 1));
+                for (x, pixel) in pixels.iter_mut().enumerate() {
+                    let right = (x * 2 + 1).min(self.w - 1);
+                    let four = [top[x * 2], top[right], foot[x * 2], foot[right]];
+                    *pixel = match four.iter().all(|pixel| pixel >> 24 == 255) {
+                        true => mean_of(four),
+                        false => mean(four.into_iter().map(|pixel| (pixel, 1.0))),
+                    };
+                }
             }
-        }
-        Self { w, h, of }
+        });
+        out
     }
+}
+
+/// The mean of four pixels of which all is seen, two of their bytes at a time.
+fn mean_of(four: [u32; 4]) -> u32 {
+    const TWO: u32 = 0x00ff_00ff;
+    let sum = |by: u32| four.iter().map(|pixel| pixel >> by & TWO).sum::<u32>() + 0x0002_0002;
+    (sum(0) >> 2 & TWO) | (sum(8) >> 2 & TWO) << 8
 }
 
 /// The mean of pixels, each with its weight. One that is not seen has no say in the colour.

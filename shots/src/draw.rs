@@ -41,9 +41,36 @@ struct Field {
     of: Vec<f32>,
 }
 
+/// How many threads are worth it for so many pixels.
+fn threads(pixels: usize) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    (pixels / 120_000 + 1).min(cores).min(6)
+}
+
+/// Has threads do all rows of something `w` wide, each some that follow each other: it is told the
+/// first of them and has what is in them.
+pub fn in_rows<T: Send>(of: &mut [T], w: usize, does: impl Fn(usize, &mut [T]) + Sync) {
+    let many = threads(of.len());
+    if many == 1 || w == 0 {
+        return does(0, of);
+    }
+    let rows = (of.len() / w).div_ceil(many).max(1);
+    std::thread::scope(|scope| {
+        for (nth, part) in of.chunks_mut(rows * w).enumerate() {
+            let does = &does;
+            scope.spawn(move || does(nth * rows, part));
+        }
+    });
+}
+
 impl Sheet<'_> {
+    /// Has threads do all of its rows ([`in_rows`]).
+    pub fn in_rows(&mut self, does: impl Fn(usize, &mut [u32]) + Sync) {
+        in_rows(self.of, self.w, does);
+    }
+
     /// The pixels that touch an area grown by `more`: the first, and the one after the last.
-    fn touched(&self, [a, b]: Area, more: f32) -> Option<[[usize; 2]; 2]> {
+    pub fn touched(&self, [a, b]: Area, more: f32) -> Option<[[usize; 2]; 2]> {
         let ends = [self.w, self.h];
         let from = [0, 1].map(|side| (a[side] - more).floor().max(0.0) as usize);
         let to = [0, 1].map(|side| ((b[side] + more).ceil().max(0.0) as usize).min(ends[side]));
@@ -87,46 +114,85 @@ impl Sheet<'_> {
         });
     }
 
+    /// The same of an oval that touches all four sides of `area`.
+    pub fn oval(&mut self, area: Area, wide: f32, is_full: bool, ink: Ink) {
+        let half = wide / 2.0;
+        let grown = [area[0].map(|v| v - half), area[1].map(|v| v + half)];
+        self.shape(grown, ink, |at| {
+            let edge = from_oval(at, area);
+            if is_full { edge - half } else { edge.abs() - half }
+        });
+    }
+
     /// One line through all of `way`, round where it turns and ends. Where it crosses itself it is
     /// no darker.
     pub fn line(&mut self, way: &[At], wide: f32, ink: Ink) {
+        let Some(&first) = way.first() else { return };
+        let whole = [[first, first]].into_iter();
+        let pieces: Vec<Area> = whole.chain(way.windows(2).map(|two| [two[0], two[1]])).collect();
+        self.lines(&pieces, wide, ink);
+    }
+
+    /// A line of strokes, as many as look even from end to end.
+    pub fn dashes(&mut self, [from, to]: Area, wide: f32, ink: Ink) {
+        let by = [to[0] - from[0], to[1] - from[1]];
+        let long = by[0].hypot(by[1]);
+        // a stroke, and the gap to the next one: its ends are round and reach into that
+        let (stroke, gap) = (wide * 2.2, wide * 2.4);
+        let many = ((long + gap) / (stroke + gap)).round().max(1.0);
+        let stretch = long / (many * (stroke + gap) - gap).max(0.01);
+        let place = |along: f32| [0, 1].map(|side| from[side] + by[side] * along / long.max(0.01));
+        let pieces: Vec<Area> = (0..many as usize)
+            .map(|nth| {
+                let at = nth as f32 * (stroke + gap) * stretch;
+                [place(at), place((at + stroke * stretch).min(long))]
+            })
+            .collect();
+        self.lines(&pieces, wide, ink);
+    }
+
+    fn lines(&mut self, pieces: &[Area], wide: f32, ink: Ink) {
         let half = wide / 2.0;
-        let Some(first) = way.first() else { return };
-        let area = way.iter().fold([*first; 2], |[a, b], at| {
+        let Some(&[first, _]) = pieces.first() else { return };
+        let area = pieces.iter().flatten().fold([first; 2], |[a, b], at| {
             [[a[0].min(at[0]), a[1].min(at[1])], [b[0].max(at[0]), b[1].max(at[1])]]
         });
         let more = half + ink.shadow + 1.0;
         let Some(mut field) = self.field(area, more) else { return };
-        let whole = [way[0], way[0]];
-        let pieces = way.windows(2).map(|two| [two[0], two[1]]);
-        for piece in std::iter::once(whole).chain(pieces) {
+        for &piece in pieces {
             field.nearer(piece, more, |at| crate::marks::beside(at, piece) - half);
         }
         self.lay(&field, ink);
     }
 
-    /// An arrow that grows from its tail to its head.
-    pub fn arrow(&mut self, [tail, tip]: Area, wide: f32, ink: Ink) {
+    /// An arrow that grows from its tail to its head, or one with a head at both ends.
+    pub fn arrow(&mut self, [tail, tip]: Area, wide: f32, has_both: bool, ink: Ink) {
         let [x, y] = [tip[0] - tail[0], tip[1] - tail[1]];
         let long = x.hypot(y).max(0.01);
         let (ahead, aside) = ([x / long, y / long], [-y / long, x / long]);
         // the corners are round, by as much as they are drawn further in
         let round = wide * 0.22;
-        let head = (wide * 4.6).min(long * 0.62);
+        let head = (wide * 4.6).min(long * if has_both { 0.42 } else { 0.62 });
         let barb = head * 0.5;
         let place = |along: f32, off: f32| {
             [0, 1].map(|side| tail[side] + ahead[side] * along + aside[side] * off)
         };
-        let neck = long - head * 0.84;
-        let corners = [
-            place(round, wide * 0.16),
-            place(neck, wide * 0.5 - round * 0.4),
-            place(long - head, barb - round),
-            place(long - round * 1.6, 0.0),
-            place(long - head, round - barb),
-            place(neck, round * 0.4 - wide * 0.5),
-            place(round, wide * -0.16),
-        ];
+        let (neck, thick) = (head * 0.84, wide * 0.5 - round * 0.4);
+        let tip_at = |from: f32, to: f32| {
+            // `to` is 1 where it points ahead and -1 where it points back
+            [
+                place(from - neck * to, thick * to),
+                place(from - head * to, (barb - round) * to),
+                place(from - round * 1.6 * to, 0.0),
+                place(from - head * to, (round - barb) * to),
+                place(from - neck * to, -thick * to),
+            ]
+        };
+        let mut corners = tip_at(long, 1.0).to_vec();
+        match has_both {
+            true => corners.extend(tip_at(0.0, -1.0)),
+            false => corners.extend([place(round, wide * -0.16), place(round, wide * 0.16)]),
+        }
         let area = corners.iter().fold([tail; 2], |[a, b], at| {
             [[a[0].min(at[0]), a[1].min(at[1])], [b[0].max(at[0]), b[1].max(at[1])]]
         });
@@ -186,11 +252,20 @@ impl Field {
 }
 
 /// How far a place is from the edge of a box, less than nothing inside.
-fn from_box(at: At, area: Area, round: f32) -> f32 {
+pub fn from_box(at: At, area: Area, round: f32) -> f32 {
     let half = sides(area).map(|side| side / 2.0);
     let round = round.min(half[0]).min(half[1]).max(0.0);
     let off = [0, 1].map(|side| (at[side] - area[0][side] - half[side]).abs() - half[side] + round);
     off[0].max(0.0).hypot(off[1].max(0.0)) + off[0].max(off[1]).min(0.0) - round
+}
+
+/// The same for the oval in it, near its edge.
+pub fn from_oval(at: At, area: Area) -> f32 {
+    let half = sides(area).map(|side| (side / 2.0).max(0.5));
+    let off = [0, 1].map(|side| at[side] - area[0][side] - half[side]);
+    let far = (off[0] / half[0]).hypot(off[1] / half[1]);
+    let steep = (off[0] / half[0].powi(2)).hypot(off[1] / half[1].powi(2));
+    if steep > 0.0 { far * (far - 1.0) / steep } else { -half[0].min(half[1]) }
 }
 
 /// How far a place is from the edge of a shape with these corners, less than nothing inside.
@@ -211,13 +286,18 @@ fn from_corners(at: At, corners: &[At]) -> f32 {
 /// A way drawn by hand without its corners: it goes from the middle of each piece to that of the
 /// next.
 pub fn smooth(way: &[At]) -> Vec<At> {
+    smooth_by(way, 3.0)
+}
+
+/// The same in pieces about so long.
+pub fn smooth_by(way: &[At], piece: f32) -> Vec<At> {
     let [first, .., last] = way else { return way.to_vec() };
     let middle = |a: At, b: At| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
     let mut out = vec![*first];
     for three in way.windows(3) {
         let (from, to) = (middle(three[0], three[1]), middle(three[1], three[2]));
         let long = (to[0] - from[0]).hypot(to[1] - from[1]);
-        let steps = (long / 3.0).ceil().clamp(1.0, 24.0) as usize;
+        let steps = (long / piece).ceil().clamp(1.0, 24.0) as usize;
         for step in 0..=steps {
             let part = step as f32 / steps as f32;
             let [before, after] = [(from, three[1]), (three[1], to)]
@@ -275,7 +355,7 @@ mod tests {
     #[test]
     fn an_arrow_is_widest_at_its_head() {
         let of = drawn(100, 40, |sheet| {
-            sheet.arrow([[5.0, 20.0], [95.0, 20.0]], 6.0, Ink::plain(RED));
+            sheet.arrow([[5.0, 20.0], [95.0, 20.0]], 6.0, false, Ink::plain(RED));
         });
         let column = |x: usize| (0..40).filter(|y| of[y * 100 + x] != WHITE).count();
         assert!(
@@ -285,7 +365,38 @@ mod tests {
         );
         assert!(column(96) == 0 && column(92) > 0);
         // and one that has just begun is drawn too
-        drawn(9, 9, |sheet| sheet.arrow([[4.0, 4.0], [4.0, 4.0]], 6.0, Ink::plain(RED)));
+        for both in [false, true] {
+            drawn(9, 9, |sheet| sheet.arrow([[4.0, 4.0], [4.0, 4.0]], 6.0, both, Ink::plain(RED)));
+        }
+        let of = drawn(100, 40, |sheet| {
+            sheet.arrow([[5.0, 20.0], [95.0, 20.0]], 6.0, true, Ink::plain(RED));
+        });
+        let column = |x: usize| (0..40).filter(|y| of[y * 100 + x] != WHITE).count();
+        assert!(column(30).abs_diff(column(69)) < 3 && column(30) > column(50));
+    }
+
+    #[test]
+    fn dashes_go_from_end_to_end() {
+        for long in [3.0, 40.0, 87.0] {
+            let of = drawn(100, 9, |sheet| {
+                sheet.dashes([[5.0, 4.5], [5.0 + long, 4.5]], 3.0, Ink::plain(RED));
+            });
+            let row: Vec<bool> = of[400..500].iter().map(|pixel| *pixel != WHITE).collect();
+            assert!(row[5] && row[4 + long as usize], "{long}");
+            let gaps = row.windows(2).filter(|two| two[0] && !two[1]).count();
+            assert_eq!(gaps > 1, long > 10.0, "{long}: {gaps}");
+        }
+    }
+
+    #[test]
+    fn an_oval_touches_its_sides() {
+        let area = [[4.0, 4.0], [56.0, 24.0]];
+        let of = drawn(60, 28, |sheet| sheet.oval(area, 2.0, false, Ink::plain(RED)));
+        let red = |x: usize, y: usize| of[y * 60 + x] != WHITE;
+        assert!(red(30, 4) && red(30, 23) && red(4, 14) && red(55, 14));
+        assert!(!red(30, 14) && !red(6, 6) && !red(1, 14));
+        let of = drawn(60, 28, |sheet| sheet.oval(area, 2.0, true, Ink::plain(RED)));
+        assert_eq!(of[14 * 60 + 30], word(RED, 255));
     }
 
     #[test]

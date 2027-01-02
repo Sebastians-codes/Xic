@@ -2,7 +2,8 @@
 
 use qxtui::terminal::{Key, KeyEvent};
 
-use super::{COLORS, Shots};
+use super::{Shots, Tool};
+use crate::layers::Kind;
 use crate::marks::{Mark, What, letters};
 use crate::view::{Area, At};
 
@@ -30,16 +31,15 @@ impl Shots {
         let room = fonts.room("", letters(wide));
         let what = What::Text { at: [at[0], at[1] - room[1] / 2.0], says: String::new(), room };
         self.history.begin();
-        self.history.now.marks.push(Mark { what, color: COLORS[self.color], wide });
-        let nth = self.history.now.marks.len() - 1;
+        let is_other = self.others[Tool::Text as usize];
+        let mark = Mark { what, color: self.ink(), wide, is_other };
+        let nth = self.history.now.push(Kind::Mark(mark), self.chosen);
         (self.chosen, self.typing) = (Some(nth), Some(Typing { nth, caret: 0 }));
     }
 
     /// Goes on with one that is there.
     pub fn write_on(&mut self, nth: usize) {
-        if let Some(What::Text { says, .. }) =
-            self.history.now.marks.get(nth).map(|mark| &mark.what)
-        {
+        if let Some(What::Text { says, .. }) = self.history.now.mark(nth).map(|mark| &mark.what) {
             self.typing = Some(Typing { nth, caret: says.chars().count() });
             self.history.begin();
         }
@@ -48,8 +48,8 @@ impl Shots {
     /// It is written. One without a letter is gone again.
     pub fn write_out(&mut self) {
         let Some(Typing { nth, .. }) = self.typing.take() else { return };
-        if self.history.now.marks.get(nth).is_some_and(|mark| mark.is_slip(0.0)) {
-            self.history.now.marks.remove(nth);
+        if self.history.now.mark(nth).is_some_and(|mark| mark.is_slip(0.0)) {
+            self.history.now.layers.remove(nth);
             self.chosen = None;
         }
         self.history.settle();
@@ -69,7 +69,7 @@ impl Shots {
         let (nth, before) = (typing.nth, typing.caret);
         typing.caret = caret;
         if let Some(What::Text { says, .. }) =
-            self.history.now.marks.get_mut(nth).map(|mark| &mut mark.what)
+            self.history.now.mark_mut(nth).map(|mark| &mut mark.what)
         {
             let at = place(says, before);
             does(says, at);
@@ -78,7 +78,7 @@ impl Shots {
     }
 
     fn written(&self) -> &str {
-        let mark = self.typing.and_then(|typing| self.history.now.marks.get(typing.nth));
+        let mark = self.typing.and_then(|typing| self.history.now.mark(typing.nth));
         match mark.map(|mark| &mark.what) {
             Some(What::Text { says, .. }) => says,
             _ => "",
@@ -149,7 +149,7 @@ impl Shots {
     /// Where the caret stands in the picture.
     pub fn caret(&self) -> Option<Area> {
         let typing = self.typing?;
-        let mark = self.history.now.marks.get(typing.nth)?;
+        let mark = self.history.now.mark(typing.nth)?;
         let What::Text { at, says, .. } = &mark.what else { return None };
         let caret = self.fonts.as_ref()?.caret(says, typing.caret, letters(mark.wide));
         Some(caret.map(|end| [at[0] + end[0], at[1] + end[1]]))

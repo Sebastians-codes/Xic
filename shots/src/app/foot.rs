@@ -8,16 +8,13 @@ use qxtui::terminal::{MouseEvent, MouseKind, PointerShape};
 
 use desk::sketch::cut;
 
-use super::{Act, Shots, Tool};
-use crate::marks::What;
-use crate::view::sides;
-
-const MARGIN: i32 = 2;
+use super::lay::MARGIN;
+use super::{Act, Shots};
 
 #[derive(Default)]
 pub struct FootView {
     laid: Vec<([i32; 2], Act)>,
-    pointer: Option<i32>,
+    pointer: Option<Act>,
 }
 
 impl Styled for FootView {}
@@ -36,22 +33,33 @@ fn words(app: &Shots) -> Vec<Word> {
         // a click beside it does the same
         return vec![("Enter", "done", Act::No), ("Shift Enter", "another line", Act::No)];
     }
-    if app.is_cutting() {
-        return vec![("Enter", "keep this piece", Act::Keep), ("Ctrl Z", "undo", Act::Back)];
+    if app.picks {
+        return vec![("Esc", "take no colour", Act::Pick)];
     }
-    let mut words = vec![("Enter", "copy and close", Act::Done), ("Ctrl S", "save", Act::Save)];
+    let is_cutting = app.is_cutting();
+    let mut words = match is_cutting {
+        true => vec![("Enter", "keep this piece", Act::Keep)],
+        false => vec![("Enter", "copy and close", Act::Done), ("Ctrl S", "save", Act::Save)],
+    };
     if app.history.can_go_back() {
         words.push(("Ctrl Z", "undo", Act::Back));
     }
-    let chosen = app.chosen.and_then(|nth| app.history.now.marks.get(nth));
-    if app.tool == Tool::Box || chosen.is_some_and(|m| matches!(m.what, What::Box { .. })) {
-        words.push(("F", if app.is_full { "outline" } else { "filled" }, Act::Full));
-    }
-    if chosen.is_some() {
-        words.push(("Del", "remove", Act::Remove));
-    }
     if app.history.can_go_again() {
         words.push(("Ctrl Y", "redo", Act::Again));
+    }
+    if app.history.now.pick.is_some() && !is_cutting {
+        words.push(("Ctrl J", "copy it to a layer", Act::Carve(false)));
+        words.push(("Del", "delete it", Act::Clear));
+        words.push(("Esc", "choose nothing", Act::PickNone));
+    } else if app.chosen.is_some() {
+        words.push(("Del", "delete", Act::Remove));
+        words.push(("Ctrl J", "double", Act::Double));
+    } else if is_cutting {
+        words.push(("Del", "all of it", Act::Remove));
+    }
+    if app.tool.looks() && !app.history.now.is_like(&app.history.now.bare()) {
+        let way = if app.looks_back { "as it is" } else { "as it was" };
+        words.push(("Y", way, Act::LookBack));
     }
     words
 }
@@ -73,8 +81,8 @@ impl Widget<Shots> for FootView {
         if event.kind != MouseKind::Motion {
             return false;
         }
-        self.pointer = Some(event.x - cx.ui.rect().x);
-        true
+        let on = self.at(event.x - cx.ui.rect().x);
+        std::mem::replace(&mut self.pointer, on) != on
     }
 
     fn pointer_left(&mut self, cx: &mut Cx<'_, Shots, Act>, _to: WidgetId) {
@@ -106,25 +114,25 @@ impl Widget<Shots> for FootView {
             canvas.text(x, 0, &cut(said, end - x), ink(fg));
             return;
         } else if app.base.is_ok() {
-            let long = sides(app.kept()).map(|side| side as i32);
-            let near = (app.view.scale * 100.0).round();
-            let told = format!("{} × {}   {near} %", long[0], long[1]);
+            let told = app.measures().join("   ");
             let wide = width::of_text(&told);
             if wide + 24 < end {
                 canvas.text(end - wide, 0, &told, ink(theme.dim));
                 end -= wide + 3;
             }
         }
-        let hover = self.pointer;
         for (key, does, act) in words(app) {
             let wide = width::of_text(key) + 1 + width::of_text(does);
             if x + wide > end {
                 break;
             }
-            let is_hover = hover.is_some_and(|at| (x..x + wide).contains(&at));
-            canvas.text(x, 0, key, ink(theme.accent));
-            let fg = if is_hover { theme.text } else { theme.dim };
-            canvas.text(x + wide - width::of_text(does), 0, does, ink(fg));
+            // what can be done is there to be read, and not to be looked at
+            let [key_ink, does_ink] = match self.pointer == Some(act) {
+                true => [theme.accent, theme.text],
+                false => [theme.text, theme.dim],
+            };
+            canvas.text(x, 0, key, ink(key_ink));
+            canvas.text(x + wide - width::of_text(does), 0, does, ink(does_ink));
             self.laid.push(([x, x + wide], act));
             x += wide + 3;
         }
