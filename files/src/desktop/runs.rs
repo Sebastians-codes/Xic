@@ -80,14 +80,17 @@ pub fn look(dirs: &Dirs, path: &Path) -> Option<Found> {
 /// table as code.
 const SCRIPT_ENDINGS: &[&str] = &[
     "sh", "bash", "zsh", "fish", "csh", "py", "pyw", "pl", "rb", "js", "mjs", "cjs", "ts", "lua",
-    "tcl", "awk", "php", "ps1",
+    "tcl", "awk", "php", "ps1", "nu", "jl", "hs", "lhs", "exs", "erl", "groovy", "gvy", "coffee",
+    "tk", "nix", "sed", "gp", "gnuplot", "scala", "sc", "scm", "ss", "el", "lisp", "ml", "vala",
+    "cr", "nim", "rs", "d", "dart", "pas", "sage", "m", "pm", "t", "php5", "mk", "py3", "mts",
+    "cts",
 ];
 
 /// Whether the name of what can be run says that it is something else; `named` is the type the
 /// name alone gives.
 pub fn is_disguised(path: &Path, named: &str, kind: Kind) -> bool {
     match kind {
-        // an entry is shown by the name it gives itself
+        // only a file whose name ends in .desktop is taken for an entry, so its name is honest
         Kind::Entry => return false,
         Kind::Script => {
             let usual =
@@ -461,6 +464,19 @@ mod tests {
             ("a.rb", "application/x-ruby"),
             ("a.JS", "text/javascript"),
             ("go.bash", unknown),
+            ("tool.nu", "application/x-nuscript"),
+            ("a.jl", "text/julia"),
+            ("a.hs", "text/x-haskell"),
+            ("a.exs", "text/x-elixir"),
+            ("a.groovy", "text/x-groovy"),
+            ("a.coffee", "application/vnd.coffeescript"),
+            ("a.tk", "text/tcl"),
+            ("a.nix", "text/x-nix"),
+            ("a.sed", "text/x-sed"),
+            ("a.gp", "application/x-gnuplot"),
+            ("a.scala", "text/x-scala"),
+            ("a.rs", "text/rust"),
+            ("a.t", "application/x-perl"),
         ];
         for (name, named) in usual {
             for named in [named, unknown] {
