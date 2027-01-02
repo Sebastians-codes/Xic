@@ -938,8 +938,11 @@ mod tests {
     fn the_menu_runs_an_ordinarily_named_script_without_a_question() {
         let (mut ui, mut app, home) = among("run-named", &[("note2", b"x")], "note2");
         let names = ["go.sh", "build.py", "a.pl", "a.rb", "a.js", "tool"];
+        // outside the shown folder: a new file there would move the rows being clicked
+        let ran = |name: &str| home.with_file_name(format!("{name}.ran"));
         for name in names {
-            testing::program(&home.join(name), &format!("#!/bin/sh\necho ran > {name}.ran\n"));
+            let script = format!("#!/bin/sh\necho ran > '{}'\n", ran(name).display());
+            testing::program(&home.join(name), &script);
         }
         until(&mut ui, &mut app, |app| app.listing().len() == 3 + names.len());
         for name in names {
@@ -947,7 +950,7 @@ mod tests {
             let row = place_of(&ui, name);
             click(&mut ui, &mut app, row, 2);
             run(&mut ui, &mut app);
-            testing::arrives(&home.join(format!("{name}.ran")), "ran\n");
+            testing::arrives(&ran(name), "ran\n");
             assert!(app.asks_to_run.is_none(), "{name}");
             says(&mut ui, &mut app, &format!("{name} ended right away."));
             ui.toast("noted");
