@@ -1,6 +1,6 @@
 //! Files that are programs themselves: what they are by their content, and starting them.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::Read;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -76,9 +76,28 @@ pub fn look(dirs: &Dirs, path: &Path) -> Option<Found> {
     Some(Found { kind, executable })
 }
 
-/// Whether a program's name says that it is something else; `named` is the type the name alone
-/// gives.
-pub fn is_disguised(path: &Path, named: &str) -> bool {
+/// Endings a script usually has: the type database marks most of them as programs, and our own
+/// table as code.
+const SCRIPT_ENDINGS: &[&str] = &[
+    "sh", "bash", "zsh", "fish", "csh", "py", "pyw", "pl", "rb", "js", "mjs", "cjs", "ts", "lua",
+    "tcl", "awk", "php", "ps1",
+];
+
+/// Whether the name of what can be run says that it is something else; `named` is the type the
+/// name alone gives.
+pub fn is_disguised(path: &Path, named: &str, kind: Kind) -> bool {
+    match kind {
+        // an entry is shown by the name it gives itself
+        Kind::Entry => return false,
+        Kind::Script => {
+            let usual =
+                |end: &OsStr| SCRIPT_ENDINGS.iter().any(|one| end.eq_ignore_ascii_case(one));
+            if path.extension().is_none_or(usual) {
+                return false;
+            }
+        }
+        Kind::Compiled | Kind::AppImage => {}
+    }
     // the icon and the word shown for it go by our own table, and a system may have no database
     let name = path.file_name().unwrap_or_default();
     if Category::of(Entry::File, name) != Category::File {
@@ -244,7 +263,7 @@ pub fn hindrance(path: &Path) -> Option<String> {
         let line = line[2..].split(|&byte| byte == b'\n').next()?;
         let mut words = line.split(|&byte| byte == b' ' || byte == b'\t');
         let loader = words.find(|word| !word.is_empty())?;
-        let loader = Path::new(std::ffi::OsStr::from_bytes(loader));
+        let loader = Path::new(OsStr::from_bytes(loader));
         let ends = if loader.as_os_str().as_bytes().ends_with(b"\r") {
             " (the script has Windows line ends)"
         } else {
@@ -416,7 +435,7 @@ mod tests {
     fn a_version_is_not_taken_for_a_man_page() {
         let man = "application/x-troff-man";
         for (name, disguised) in [("tool-1.2.3", false), ("python3.1", false), ("ls.1", true)] {
-            assert_eq!(is_disguised(Path::new(name), man), disguised, "{name}");
+            assert_eq!(is_disguised(Path::new(name), man, Kind::Compiled), disguised, "{name}");
         }
     }
 
@@ -424,11 +443,40 @@ mod tests {
     fn what_is_shown_as_something_else_is_disguised_without_the_database() {
         let unknown = "application/octet-stream";
         for name in ["x.conf", "x.ini", "invoice.pdf", "a.PNG"] {
-            assert!(is_disguised(Path::new(name), unknown), "{name}");
+            assert!(is_disguised(Path::new(name), unknown, Kind::Compiled), "{name}");
         }
         for name in ["tool", "x.AppImage", "x.bin", "x.run", "tool-1.2.3"] {
-            assert!(!is_disguised(Path::new(name), unknown), "{name}");
+            assert!(!is_disguised(Path::new(name), unknown, Kind::Compiled), "{name}");
         }
+    }
+
+    #[test]
+    fn a_script_is_disguised_unless_its_ending_is_a_scripts_or_says_nothing() {
+        // with the database and without it
+        let unknown = "application/octet-stream";
+        let usual = [
+            ("go.sh", "application/x-shellscript"),
+            ("build.py", "text/x-python"),
+            ("a.pl", "application/x-perl"),
+            ("a.rb", "application/x-ruby"),
+            ("a.JS", "text/javascript"),
+            ("go.bash", unknown),
+        ];
+        for (name, named) in usual {
+            for named in [named, unknown] {
+                assert!(!is_disguised(Path::new(name), named, Kind::Script), "{name} {named}");
+            }
+        }
+        for name in ["tool", ".profile", "x.run", "x.bin", "tool-1.2.3"] {
+            assert!(!is_disguised(Path::new(name), unknown, Kind::Script), "{name}");
+        }
+        for name in ["invoice.pdf", "x.conf", "a.png", "notes.txt"] {
+            assert!(is_disguised(Path::new(name), unknown, Kind::Script), "{name}");
+        }
+        let exe = "application/x-ms-dos-executable";
+        assert!(is_disguised(Path::new("setup.exe"), exe, Kind::Script));
+        // a compiled program is no script, whatever its name says
+        assert!(is_disguised(Path::new("go.sh"), "application/x-shellscript", Kind::Compiled));
     }
 
     #[test]

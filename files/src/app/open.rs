@@ -20,7 +20,7 @@ use crate::desktop::mime::MimeDb;
 use crate::desktop::runs;
 use crate::desktop::{self, recent, run};
 use crate::ops::Op;
-use crate::preview::{self, Preview, Viewer, ViewerEvent};
+use crate::preview::{self, Preview, Types, Viewer, ViewerEvent};
 use crate::read::{self, Category, Entry, Shown};
 use crate::settings::OpenFiles;
 
@@ -122,23 +122,27 @@ pub struct Asked {
     /// The file a link leads to: the one that gets the mark.
     real: PathBuf,
     in_terminal: bool,
+    kind: runs::Kind,
     /// It lacks the execute bit.
     unmarked: bool,
     /// Its name says it is something else.
     disguised: bool,
 }
 
-/// What is known about the file before it is looked at.
-#[derive(Clone, Copy, Default)]
-struct Before {
-    disguised: bool,
-    /// A change made just now was to mark it.
-    marked: bool,
+/// What came before this look at a file that is to run.
+#[derive(Clone, Copy, PartialEq)]
+enum Before {
+    Nothing,
+    /// A yes to [`Files::ask_run`].
+    Agreed,
+    /// That yes, and the change that was to mark the file.
+    Marked,
 }
 
 /// Runs the file, or asks first. Reads it, so call it off the main thread.
 fn run_or_ask(
     dirs: &desktop::Dirs,
+    names: &Types,
     sender: &Sender<Files>,
     path: PathBuf,
     in_terminal: bool,
@@ -146,19 +150,22 @@ fn run_or_ask(
 ) {
     let found = runs::look(dirs, &path);
     let unmarked = found.is_some_and(|found| !found.executable);
-    if unmarked && before.marked {
+    if unmarked && before == Before::Marked {
         let name = jobs::shown(&path);
         let said = format!("“{name}” can't be run: its disk does not keep the mark of a program");
         return sender.post(Msg::Say(said));
     }
-    if found.is_some() && (unmarked || before.disguised) {
+    let disguised = before == Before::Nothing
+        && found.is_some_and(|found| runs::is_disguised(&path, &names(&path), found.kind));
+    if let Some(runs::Found { kind, .. }) = found
+        && (unmarked || disguised)
+    {
         if let Some(why) = runs::hindrance(&path) {
             return sender.post(Msg::Say(why));
         }
         return match path.canonicalize() {
             Ok(real) => {
-                let disguised = before.disguised;
-                let asked = Asked { path, real, in_terminal, unmarked, disguised };
+                let asked = Asked { path, real, in_terminal, kind, unmarked, disguised };
                 sender.post(Msg::AskRun(asked))
             }
             Err(error) => sender.post(Msg::Say(error.to_string())),
@@ -252,9 +259,7 @@ impl Files {
         std::thread::spawn(move || {
             let is_program = |found: runs::Found| found.kind.opens_by_running();
             if runs && runs::look(&dirs, &path).is_some_and(is_program) {
-                let disguised = runs::is_disguised(&path, &names(&path));
-                let before = Before { disguised, ..Before::default() };
-                return run_or_ask(&dirs, &sender, path, false, before);
+                return run_or_ask(&dirs, &names, &sender, path, false, Before::Nothing);
             }
             let kind = here.then(|| preview::kind_of(&path, &types)).flatten();
             if kind.is_some_and(|kind| kind.has_view()) || !hands_on {
@@ -343,17 +348,20 @@ impl Files {
 
     /// Runs a program, a script or a desktop entry, asking first where it is not marked as one.
     pub fn run_file(&mut self, ui: &mut Ui<Self>, path: PathBuf, in_terminal: bool) {
-        self.run_after(ui, path, in_terminal, Before::default());
+        self.run_after(ui, path, in_terminal, Before::Nothing);
     }
 
     /// [`Files::run_file`] once the change that was to mark the file has gone through.
     pub fn run_marked(&mut self, ui: &mut Ui<Self>, path: PathBuf, in_terminal: bool) {
-        self.run_after(ui, path, in_terminal, Before { marked: true, ..Before::default() });
+        self.run_after(ui, path, in_terminal, Before::Marked);
     }
 
     fn run_after(&mut self, ui: &mut Ui<Self>, path: PathBuf, in_terminal: bool, before: Before) {
         let (dirs, sender) = (self.env.desktop.clone(), ui.sender());
-        std::thread::spawn(move || run_or_ask(&dirs, &sender, path, in_terminal, before));
+        let names = self.names.clone();
+        std::thread::spawn(move || {
+            run_or_ask(&dirs, &names, &sender, path, in_terminal, before);
+        });
     }
 
     pub fn ask_run(&mut self, ui: &mut Ui<Self>, asked: Asked) {
@@ -362,13 +370,18 @@ impl Files {
             return;
         }
         let mut modal = Modal::new(format!("Run “{}”?", jobs::shown(&asked.path)));
+        let what = if asked.kind == runs::Kind::Script { "script" } else { "program" };
         if asked.disguised {
-            modal = modal.line("It is really a program, whatever its name says.");
+            modal = modal.line(format!("It is really a {what}, whatever its name says."));
         }
         if asked.unmarked {
             modal = modal.line("It is not marked as a program yet.");
         }
-        let yes = if asked.unmarked { "Make it executable and run" } else { "Run the program" };
+        let yes = if asked.unmarked {
+            "Make it executable and run".to_owned()
+        } else {
+            format!("Run the {what}")
+        };
         let modal = ui.open(modal.line("Run only what you trust.").chip("No").chip(yes));
         self.asks_to_run = Some(modal);
         let mut asked = Some(asked);
@@ -385,7 +398,7 @@ impl Files {
         if unmarked {
             self.allow_run(ui, path, real, in_terminal);
         } else {
-            self.run_file(ui, path, in_terminal);
+            self.run_after(ui, path, in_terminal, Before::Agreed);
         }
     }
 
@@ -861,6 +874,84 @@ mod tests {
         picks(&mut ui, &mut app, "Make it executable and run");
         until(&mut ui, &mut app, |_| fs::read_to_string(&ran).is_ok_and(|all| all == "ran"));
         assert_eq!(mode(&program), 0o744);
+    }
+
+    #[test]
+    fn the_menu_asks_before_running_what_is_named_as_something_else() {
+        let (mut ui, mut app, home) = among("run-disguised", &[("note2", b"x")], "note2");
+        let at = home.parent().unwrap();
+        // a terminal that notes that it was used and runs what it is given
+        let (terminal, used) = (at.join("term"), home.join("used"));
+        let text = format!("#!/bin/sh\necho used >> '{}'\nshift\nexec \"$@\"\n", used.display());
+        testing::program(&terminal, &text);
+        app.env.desktop.terminal = Some(terminal.into());
+        let (script, ran) = (home.join("invoice.pdf"), home.join("ran"));
+        testing::program(&script, "#!/bin/sh\necho ran >> ran\n");
+        testing::appimage(&home.join("a.png"), testing::tracer(at).to_str().unwrap());
+        until(&mut ui, &mut app, |app| app.listing().len() == 5);
+        ui.frame(&mut app, &mut Vec::new());
+        let row = place_of(&ui, "invoice.pdf");
+        let mut times = 0;
+        for terminal in [false, true] {
+            let choose = |ui: &mut Ui<Files>, app: &mut Files| {
+                click(ui, app, row, 2);
+                if terminal {
+                    picks(ui, app, "Run in terminal")
+                } else {
+                    run(ui, app)
+                }
+                says(ui, app, "It is really a script, whatever its name says.");
+            };
+            choose(&mut ui, &mut app);
+            // a run would come from another thread, so it is given time to
+            std::thread::sleep(Duration::from_millis(300));
+            picks(&mut ui, &mut app, "No");
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(fs::read_to_string(&ran).unwrap_or_default(), "ran\n".repeat(times));
+
+            choose(&mut ui, &mut app);
+            picks(&mut ui, &mut app, "Run the script");
+            times += 1;
+            let all = "ran\n".repeat(times);
+            until(&mut ui, &mut app, |_| fs::read_to_string(&ran).is_ok_and(|read| read == all));
+            assert_eq!(used.exists(), terminal);
+            if !terminal {
+                says(&mut ui, &mut app, "invoice.pdf ended right away.");
+                // it names the menu's own words, which are looked for next
+                ui.toast("noted");
+            }
+        }
+
+        fs::remove_file(&ran).unwrap();
+        ui.frame(&mut app, &mut Vec::new());
+        let row = place_of(&ui, "a.png");
+        click(&mut ui, &mut app, row, 2);
+        run(&mut ui, &mut app);
+        says(&mut ui, &mut app, "It is really a program, whatever its name says.");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!ran.exists());
+        picks(&mut ui, &mut app, "Run the program");
+        testing::arrives(&ran, "ran");
+    }
+
+    #[test]
+    fn the_menu_runs_an_ordinarily_named_script_without_a_question() {
+        let (mut ui, mut app, home) = among("run-named", &[("note2", b"x")], "note2");
+        let names = ["go.sh", "build.py", "a.pl", "a.rb", "a.js", "tool"];
+        for name in names {
+            testing::program(&home.join(name), &format!("#!/bin/sh\necho ran > {name}.ran\n"));
+        }
+        until(&mut ui, &mut app, |app| app.listing().len() == 3 + names.len());
+        for name in names {
+            ui.frame(&mut app, &mut Vec::new());
+            let row = place_of(&ui, name);
+            click(&mut ui, &mut app, row, 2);
+            run(&mut ui, &mut app);
+            testing::arrives(&home.join(format!("{name}.ran")), "ran\n");
+            assert!(app.asks_to_run.is_none(), "{name}");
+            says(&mut ui, &mut app, &format!("{name} ended right away."));
+            ui.toast("noted");
+        }
     }
 
     #[test]
